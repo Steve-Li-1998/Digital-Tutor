@@ -1,0 +1,63 @@
+import { useEffect, useState } from 'react'
+import type { CacheActivity, CacheSettings } from '../../../shared/types'
+import { cacheStatus, formatRemaining } from '../cacheStatus'
+import { formatTokens } from '../usageStats'
+
+const R = 8
+// The pie is a circle of half the radius drawn with a stroke as wide as the
+// radius: a dash of that stroke is a filled wedge.
+const PIE_R = (R - 2.2) / 2
+const PIE_C = 2 * Math.PI * PIE_R
+
+/**
+ * A small timer next to the send button, shown while prompt caching is on.
+ * While the cached context is alive it is a pie: the filled wedge is the time
+ * left, and its edge sweeps clockwise like a clock hand until nothing is left.
+ * The tooltip says how long is left and what the last request read and wrote.
+ */
+export function CacheIndicator({ settings, last }: { settings: CacheSettings; last: CacheActivity | null }) {
+  const [now, setNow] = useState(() => Date.now())
+  const status = cacheStatus(last, settings.ttl, now)
+
+  // Tick once a second only while there is something to count down.
+  useEffect(() => {
+    setNow(Date.now())
+    if (!last) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [last, settings.ttl])
+
+  if (!settings.enabled) return null
+
+  const tokens = (a: CacheActivity): string =>
+    `上次请求从缓存读取 ${formatTokens(a.read)} tokens，写入 ${formatTokens(a.write)}。`
+  const tip =
+    status.state === 'none'
+      ? '提示词缓存已开启，这份课件还没有缓存记录。'
+      : status.state === 'warm'
+        ? `缓存有效，约 ${formatRemaining(status.remainingMs)}后过期。${tokens(status.activity)}`
+        : `缓存已过期，下次请求会把前面的内容按原价重新计费一次。${tokens(status.activity)}`
+
+  return (
+    <span className={`cache-indicator ${status.state}`} tabIndex={0} role="img" aria-label={tip} data-tip={tip}>
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <circle className="cache-track" cx="10" cy="10" r={R} strokeWidth="1.6" />
+        {status.state === 'warm' ? (
+          <circle
+            className="cache-pie"
+            cx="10"
+            cy="10"
+            r={PIE_R}
+            strokeWidth={PIE_R * 2}
+            // The wedge starts where the elapsed time ends and runs to 12 o'clock.
+            strokeDasharray={`${PIE_C * status.fraction} ${PIE_C}`}
+            strokeDashoffset={-PIE_C * (1 - status.fraction)}
+            transform="rotate(-90 10 10)"
+          />
+        ) : (
+          <path className="cache-hand" d="M10 5.6V10" strokeWidth="1.6" strokeLinecap="round" />
+        )}
+      </svg>
+    </span>
+  )
+}

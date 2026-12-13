@@ -1,0 +1,127 @@
+import { mkdtempSync, readFileSync, appendFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import type { StoreHeader } from '../shared/types'
+import {
+  appendRecords, archiveStore, chainTo, loadStore, newLine, storePathFor, threadOf, trunkChain, trunkReplies,
+} from './store'
+
+const header: StoreHeader = {
+  type: 'header', version: 1, provider: 'anthropic', model: 'm', request: {},
+  pdf: { sha256: 'abc', pages: 2 }, createdAt: '2026-01-01T00:00:00.000Z',
+}
+
+function tmpFile(): string {
+  return join(mkdtempSync(join(tmpdir(), 'tutor-')), 'lecture.tutor.jsonl')
+}
+
+/** system -> page1 user -> page1 reply -> page2 user -> page2 reply, plus a Q&A on page 1. */
+function sample() {
+  const sys = newLine(null, 'system', null, { role: 'system', content: 'S' })
+  const u1 = newLine(sys.id, 'trunk', 1, { role: 'user', content: 'p1' })
+  const a1 = newLine(u1.id, 'trunk', 1, { role: 'assistant', content: [{ type: 'text', text: 'e1' }] })
+  const u2 = newLine(a1.id, 'trunk', 2, { role: 'user', content: 'p2' })
+  const a2 = newLine(u2.id, 'trunk', 2, { role: 'assistant', content: [{ type: 'text', text: 'e2' }] })
+  const q1 = newLine(a1.id, 'branch', 1, { role: 'user', content: 'q' })
+  const r1 = newLine(q1.id, 'branch', 1, { role: 'assistant', content: [{ type: 'text', text: 'r' }] })
+  return { sys, u1, a1, u2, a2, q1, r1, all: [sys, u1, a1, u2, a2, q1, r1] }
+}
+
+describe('store path', () => {
+  it('sits next to the PDF', () => {
+    expect(storePathFor('D:\\课件\\第3讲 梯度下降.pdf')).toBe('D:\\课件\\第3讲 梯度下降.tutor.jsonl')
+    expect(storePathFor('/a/b.PDF')).toBe('/a/b.tutor.jsonl')
+  })
+})
+
+describe('jsonl round trip', () => {
+  it('keeps raw messages byte-identical, one per line', () => {
+    const path = tmpFile()
+    const signature = 'EqQBCkgIAxABGAIiQL+/=='.repeat(50)
+    const raw = {
+      role: 'assistant',
+      content: [
+        { type: 'thinking', thinking: '摘要\n第二行 "引号" \\frac{1}{2}', signature },
+        { type: 'text', text: '讲解 $\\theta$\n\n$$J(\\theta)$$' },
+      ],
+      unknown_future_field: { kept: true },
+    }
+    const line = newLine(null, 'trunk', 1, raw)
+    appendRecords(path, [header, line])
+
+    expect(readFileSync(path, 'utf8').trimEnd().split('\n')).toHaveLength(2)
+    const loaded = loadStore(path)
+    expect(loaded.header).toEqual(header)
+    expect(loaded.lines).toEqual([line])
+    expect(JSON.stringify(loaded.lines[0].raw)).toBe(JSON.stringify(raw))
+  })
+
+  it('skips a line cut off mid-write and keeps the rest', () => {
+    const path = tmpFile()
+    const line = newLine(null, 'trunk', 1, { role: 'user', content: 'p1' })
+    appendRecords(path, [header, line])
+    appendFileSync(path, '{"id":"x","parent":null,"raw":{"role":"assis', 'utf8')
+    const loaded = loadStore(path)
+    expect(loaded.header).toEqual(header)
+    expect(loaded.lines).toEqual([line])
+  })
+
+  it('returns an empty store for a missing file', () => {
+    expect(loadStore(join(tmpdir(), 'does-not-exist.tutor.jsonl'))).toEqual({ header: null, lines: [], heads: new Map() })
+  })
+
+  it('archives instead of deleting', () => {
+    const path = tmpFile()
+    appendRecords(path, [header])
+    const backup = archiveStore(path)
+    expect(existsSync(path)).toBe(false)
+    expect(backup && existsSync(backup)).toBe(true)
+    expect(archiveStore(path)).toBeNull()
+  })
+})
+
+describe('thread heads', () => {
+  it('end at the newest message of the page, unless a head record moves them', () => {
+    const path = tmpFile()
+    const s = sample()
+    appendRecords(path, [header, ...s.all])
+    expect(loadStore(path).heads).toEqual(new Map([[1, s.r1.id]]))
+
+    // A regenerated answer is appended under the same question and becomes the end.
+    const again = newLine(s.q1.id, 'branch', 1, { role: 'assistant', content: [{ type: 'text', text: 'r2' }] })
+    appendRecords(path, [again])
+    let loaded = loadStore(path)
+    expect(loaded.heads.get(1)).toBe(again.id)
+    expect(threadOf(loaded.lines, loaded.heads.get(1))).toEqual([s.q1, again])
+
+    // Deleting the question moves the end back to the explanation: the thread is empty.
+    appendRecords(path, [{ type: 'head', page: 1, leaf: s.a1.id, at: '2026-01-01T00:00:00.000Z' }])
+    loaded = loadStore(path)
+    expect(threadOf(loaded.lines, loaded.heads.get(1))).toEqual([])
+    // Nothing was removed from the file.
+    expect(loaded.lines).toHaveLength(s.all.length + 1)
+  })
+})
+
+describe('tree queries', () => {
+  it('separates trunk and branches', () => {
+    const s = sample()
+    expect(trunkChain(s.all)).toEqual([s.sys, s.u1, s.a1, s.u2, s.a2])
+    expect(trunkReplies(s.all)).toEqual([s.a1, s.a2])
+    expect(threadOf(s.all, s.r1.id)).toEqual([s.q1, s.r1])
+    // A thread that ends at the page's explanation is empty.
+    expect(threadOf(s.all, s.a1.id)).toEqual([])
+    expect(threadOf(s.all, undefined)).toEqual([])
+  })
+
+  it('a branch chain contains the trunk only up to its own page', () => {
+    const s = sample()
+    expect(chainTo(s.all, s.r1.id)).toEqual([s.sys, s.u1, s.a1, s.q1, s.r1])
+  })
+
+  it('a trunk chain never contains branch messages', () => {
+    const s = sample()
+    expect(chainTo(s.all, s.a2.id)).toEqual([s.sys, s.u1, s.a1, s.u2, s.a2])
+  })
+})

@@ -1,0 +1,386 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ApiResult, DocState, ImageAttachment, PageView, QaView, SettingsView } from '../../shared/types'
+import { AiPanel, type LiveQuestion, type LiveReply } from './components/AiPanel'
+import { lastCacheActivity } from './cacheStatus'
+import { CacheIndicator } from './components/CacheIndicator'
+import { Icon } from './components/Icon'
+import { ModelPicker } from './components/ModelPicker'
+import { SettingsPage } from './components/SettingsPage'
+import { Thumbnails } from './components/Thumbnails'
+import { Viewer } from './components/Viewer'
+import { loadPdf, pageToJpegBase64, type Pdf } from './pdf'
+
+export function App() {
+  const [doc, setDoc] = useState<DocState | null>(null)
+  const [pdf, setPdf] = useState<Pdf | null>(null)
+  const [aspect, setAspect] = useState(0.5625)
+  const [page, setPage] = useState(1)
+  const [trunk, setTrunk] = useState<PageView[]>([])
+  const [branches, setBranches] = useState<Record<number, QaView[]>>({})
+  const [liveTrunk, setLiveTrunk] = useState<LiveReply | null>(null)
+  const [liveQuestion, setLiveQuestion] = useState<LiveQuestion | null>(null)
+  const [genError, setGenError] = useState<string | null>(null)
+  const [askError, setAskError] = useState<string | null>(null)
+  const [needKey, setNeedKey] = useState(false)
+  const [run, setRun] = useState(0)
+  const [opening, setOpening] = useState(false)
+  const [openError, setOpenError] = useState<string | null>(null)
+  const [showSettings, setShowSettings] = useState(false)
+  const [settings, setSettings] = useState<SettingsView | null>(null)
+  // Text selected in the PDF or in the AI column that the reader wants to ask about.
+  const [quote, setQuote] = useState<{ n: number; text: string } | null>(null)
+  const quoteSelection = useCallback(
+    (text: string): void => setQuote((q) => ({ n: (q?.n ?? 0) + 1, text })),
+    [],
+  )
+  // Number of generated pages, readable by the generation loop without re-running it.
+  const trunkCount = useRef(0)
+
+  const readonly = doc?.status === 'pdf-changed'
+  const numPages = pdf?.numPages ?? 0
+  const lastCache = useMemo(() => lastCacheActivity(trunk, branches), [trunk, branches])
+
+  const applyState = (state: DocState): void => {
+    trunkCount.current = state.trunk.length
+    setDoc(state)
+    setTrunk(state.trunk)
+    setBranches(state.branches)
+    setLiveTrunk(null)
+    setLiveQuestion(null)
+    setGenError(null)
+    setAskError(null)
+  }
+
+  const openPath = async (path: string, keepPage = false): Promise<void> => {
+    setOpening(true)
+    setOpenError(null)
+    try {
+      const result = await window.tutor.openDocument(path)
+      if (!result.ok) {
+        setOpenError(result.message)
+        return
+      }
+      const loaded = await loadPdf(result.value.pdfData)
+      const first = (await loaded.getPage(1)).getViewport({ scale: 1 })
+      setAspect(first.height / first.width)
+      applyState(result.value.state)
+      if (!keepPage) setPage(1)
+      setPdf(loaded)
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  const open = async (): Promise<void> => {
+    const path = await window.tutor.pickPdf()
+    if (path) await openPath(path)
+  }
+
+  // Open a PDF handed to the app on launch.
+  useEffect(() => {
+    void window.tutor.getSettings().then(setSettings)
+    void window.tutor.initialPdf().then((path) => {
+      if (path) void openPath(path)
+    })
+  }, [])
+
+  // Streamed text from the main process.
+  useEffect(
+    () =>
+      window.tutor.onStream((event) => {
+        if (event.lane === 'trunk') {
+          setLiveTrunk((prev) => {
+            const base = prev && prev.page === event.page ? prev : { page: event.page, thinking: '', text: '' }
+            return { ...base, [event.kind]: base[event.kind] + event.delta }
+          })
+        } else {
+          setLiveQuestion((prev) =>
+            prev && prev.page === event.page ? { ...prev, [event.kind]: prev[event.kind] + event.delta } : prev,
+          )
+        }
+      }),
+    [],
+  )
+
+  // The trunk generates itself: one page after another until the whole PDF is explained.
+  useEffect(() => {
+    if (!pdf || readonly) return
+    let cancelled = false
+    void (async () => {
+      for (let p = trunkCount.current + 1; p <= pdf.numPages && !cancelled; p++) {
+        let imageBase64: string
+        try {
+          imageBase64 = await pageToJpegBase64(pdf, p)
+        } catch (error) {
+          if (!cancelled) setGenError(`第 ${p} 页渲染失败：${error instanceof Error ? error.message : String(error)}`)
+          return
+        }
+        if (cancelled) return
+        setLiveTrunk({ page: p, thinking: '', text: '' })
+        const result = await window.tutor.generatePage({ page: p, total: pdf.numPages, imageBase64 })
+        if (cancelled) return
+        setLiveTrunk(null)
+        if (!result.ok) {
+          if (result.code === 'auth') setNeedKey(true)
+          if (result.code !== 'aborted') setGenError(result.message)
+          return
+        }
+        trunkCount.current = p
+        setTrunk((t) => [...t, result.value])
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [pdf, readonly, run])
+
+  /**
+   * Runs one change to the current page's question thread. While the model
+   * answers, the thread shows `shown` plus the streaming reply; if the request
+   * fails, the thread goes back to what it was.
+   */
+  const runThread = async (
+    shown: QaView[],
+    question: string,
+    questionImages: ImageAttachment[],
+    call: (target: number) => Promise<ApiResult<QaView[]>>,
+  ): Promise<boolean> => {
+    const target = page
+    const before = branches[target] ?? []
+    setAskError(null)
+    setBranches((b) => ({ ...b, [target]: shown }))
+    setLiveQuestion({ page: target, question, questionImages, thinking: '', text: '' })
+    const result = await call(target)
+    setLiveQuestion(null)
+    if (!result.ok) {
+      if (result.code === 'auth') setNeedKey(true)
+      setAskError(result.message)
+      setBranches((b) => ({ ...b, [target]: before }))
+      return false
+    }
+    setBranches((b) => ({ ...b, [target]: result.value }))
+    return true
+  }
+
+  const thread = branches[page] ?? []
+
+  const ask = (text: string, images: ImageAttachment[]): Promise<boolean> =>
+    runThread(thread, text, images, (target) => window.tutor.ask({ page: target, text, images }))
+
+  const regenerate = (answerId: string): void => {
+    const index = thread.findIndex((m) => m.id === answerId)
+    if (index < 0) return
+    if (index < thread.length - 1 && !window.confirm('重新生成后，这个回答后面的问答会被丢弃。继续吗？')) return
+    void runThread(thread.slice(0, index), '', [], (target) => window.tutor.regenerateAnswer({ page: target, answerId }))
+  }
+
+  const editQuestion = (questionId: string, text: string, images: ImageAttachment[]): void => {
+    const index = thread.findIndex((m) => m.id === questionId)
+    if (index < 0) return
+    if (index < thread.length - 2 && !window.confirm('修改后会重新提问，这个问题后面的问答会被丢弃。继续吗？')) return
+    void runThread(thread.slice(0, index), text, images, (target) =>
+      window.tutor.editQuestion({ page: target, questionId, text, images }),
+    )
+  }
+
+  const deleteQuestion = async (questionId: string): Promise<void> => {
+    if (!window.confirm('删除这个问题、它的回答，以及后面的所有问答吗？')) return
+    const target = page
+    const result = await window.tutor.deleteQuestion({ page: target, questionId })
+    if (result.ok) setBranches((b) => ({ ...b, [target]: result.value }))
+    else setAskError(result.message)
+  }
+
+  const goto = useCallback(
+    (next: number): void => setPage(Math.min(Math.max(1, next), Math.max(1, numPages))),
+    [numPages],
+  )
+
+  // Arrow keys flip pages unless the user is typing.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const tag = (event.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || showSettings) return
+      if (event.key === 'ArrowRight' || event.key === 'PageDown') setPage((p) => Math.min(p + 1, Math.max(1, numPages)))
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') setPage((p) => Math.max(1, p - 1))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [numPages, showSettings])
+
+  const regenerateAll = async (): Promise<void> => {
+    if (!window.confirm('将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？')) return
+    const result = await window.tutor.resetDocument()
+    if (!result.ok) {
+      setGenError(result.message)
+      return
+    }
+    applyState(result.value)
+    setRun((r) => r + 1)
+  }
+
+  const retry = (): void => {
+    setGenError(null)
+    setAskError(null)
+    setRun((r) => r + 1)
+  }
+
+  // New settings take effect at once: the open course is reloaded with them.
+  const settingsLayer = showSettings && (
+    <SettingsPage
+      onClose={() => setShowSettings(false)}
+      onSaved={(view) => {
+        setSettings(view)
+        setShowSettings(false)
+        setNeedKey(false)
+        if (doc) void openPath(doc.pdfPath, true)
+      }}
+    />
+  )
+
+  // Switching model reloads the course; the same context continues with the new model.
+  const selectModel = async (profileId: string, model: string): Promise<void> => {
+    const result = await window.tutor.selectModel({ profileId, model })
+    if (!result.ok) {
+      setGenError(result.message)
+      return
+    }
+    setSettings(result.value)
+    setNeedKey(false)
+    if (doc) await openPath(doc.pdfPath, true)
+  }
+
+  if (!doc || !pdf) {
+    return (
+      <div className="welcome">
+        <div className="logo-mark big">
+          <Icon name="sparkles" size={26} />
+        </div>
+        <h1>Digital Tutor</h1>
+        <p>打开一份 PDF 课件，AI 会逐页为你讲解。</p>
+        <button className="primary" onClick={() => void open()} disabled={opening}>
+          {opening ? '正在打开…' : '打开 PDF 课件'}
+        </button>
+        <button className="link" onClick={() => setShowSettings(true)}>
+          设置
+        </button>
+        {openError && <p className="error-text">{openError}</p>}
+        {settingsLayer}
+      </div>
+    )
+  }
+
+  const generationDone = readonly || trunk.length >= numPages
+  const askHint = readonly ? '只读模式，无法提问' : liveQuestion ? '正在回答…' : '这一页的讲解生成后才能提问'
+
+  const notice = (
+    <>
+      {readonly && (
+        <div className="notice">
+          <Icon name="alert" size={16} />
+          <div>
+            <p>课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。</p>
+            <button className="link" onClick={() => void regenerateAll()}>
+              重新生成
+            </button>
+          </div>
+        </div>
+      )}
+      {needKey && (
+        <div className="notice error">
+          <Icon name="alert" size={16} />
+          <div>
+            <p>当前这组 API 配置没有可用的密钥，或密钥无效。</p>
+            <button className="link" onClick={() => setShowSettings(true)}>
+              打开设置
+            </button>
+          </div>
+        </div>
+      )}
+      {genError && !needKey && (
+        <div className="notice error">
+          <Icon name="alert" size={16} />
+          <div>
+            <p>讲解生成已暂停：{genError}</p>
+            <button className="link" onClick={retry}>
+              重试
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  )
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="top-left">
+          <div className="logo">
+            <div className="logo-mark">
+              <Icon name="sparkles" size={16} />
+            </div>
+            <span>Digital Tutor</span>
+          </div>
+          <span className="divider" />
+          <span className="doc-name" title={doc.pdfPath}>
+            {doc.name}
+          </span>
+        </div>
+        <div className="top-right">
+          <button className="secondary" onClick={() => void open()} disabled={opening}>
+            <Icon name="book" size={15} />
+            打开课件
+          </button>
+          <button className="icon-btn" onClick={() => setShowSettings(true)} aria-label="设置" title="设置">
+            <Icon name="settings" />
+          </button>
+        </div>
+      </header>
+      <main className="body">
+        <Thumbnails
+          pdf={pdf}
+          numPages={numPages}
+          current={page}
+          generated={trunk.length}
+          generating={liveTrunk?.page ?? null}
+          aspect={aspect}
+          onSelect={goto}
+        />
+        <Viewer
+          pdf={pdf}
+          page={page}
+          numPages={numPages}
+          onPage={goto}
+          canAsk={!readonly && page <= trunk.length && !liveQuestion}
+          onQuote={quoteSelection}
+        />
+        <AiPanel
+          page={page}
+          numPages={numPages}
+          explanation={trunk[page - 1]}
+          liveTrunk={liveTrunk}
+          generated={trunk.length}
+          generationDone={generationDone}
+          qa={branches[page] ?? []}
+          liveQuestion={liveQuestion}
+          askError={askError}
+          canAsk={!readonly && page <= trunk.length && !liveQuestion}
+          askHint={askHint}
+          onAsk={ask}
+          canEdit={!readonly && !liveQuestion}
+          onRegenerate={regenerate}
+          onEditQuestion={editQuestion}
+          onDeleteQuestion={(id) => void deleteQuestion(id)}
+          notice={notice}
+          quote={quote}
+          onQuote={quoteSelection}
+          picker={settings && <ModelPicker settings={settings} onSelect={selectModel} />}
+          cacheIndicator={settings && <CacheIndicator settings={settings.cache} last={lastCache} />}
+        />
+      </main>
+      {settingsLayer}
+    </div>
+  )
+}

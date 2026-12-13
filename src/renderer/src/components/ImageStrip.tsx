@@ -1,0 +1,44 @@
+import { useEffect, useState } from 'react'
+import type { ImageAttachment } from '../../../shared/types'
+import { dataUrl } from '../images'
+import { Icon } from './Icon'
+
+/**
+ * A row of image thumbnails. With `onRemove` each one gets an "x" (before
+ * sending, or while editing a question); clicking a thumbnail shows it large.
+ */
+export function ImageStrip({ images, onRemove }: { images: ImageAttachment[]; onRemove?: (index: number) => void }) {
+  const [open, setOpen] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (open === null) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
+  if (images.length === 0) return null
+  return (
+    <div className="image-strip">
+      {images.map((image, i) => (
+        <span className="thumbnail" key={i}>
+          <button className="thumbnail-open" onClick={() => setOpen(i)} aria-label={`查看图片 ${i + 1}`}>
+            <img src={dataUrl(image)} alt="" />
+          </button>
+          {onRemove && (
+            <button className="thumbnail-remove" onClick={() => onRemove(i)} aria-label={`移除图片 ${i + 1}`} title="移除图片">
+              <Icon name="x" size={12} />
+            </button>
+          )}
+        </span>
+      ))}
+      {open !== null && images[open] && (
+        <div className="lightbox" role="dialog" aria-label="图片" onClick={() => setOpen(null)}>
+          <img src={dataUrl(images[open])} alt="" />
+        </div>
+      )}
+    </div>
+  )
+}

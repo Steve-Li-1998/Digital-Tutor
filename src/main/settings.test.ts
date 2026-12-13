@@ -1,0 +1,143 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import type { SettingsDraft } from '../shared/types'
+import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, fillPagePrompt } from './config'
+import { SettingsStore, defaultSettings, normalize, validateDraft, type SecretStore } from './settings'
+
+class MemorySecrets implements SecretStore {
+  readonly keys = new Map<string, string>()
+  get = (id: string): string | null => this.keys.get(id) ?? null
+  set = (id: string, key: string): void => void this.keys.set(id, key)
+  delete = (id: string): void => void this.keys.delete(id)
+}
+
+const tmpFile = (): string => join(mkdtempSync(join(tmpdir(), 'tutor-settings-')), 'settings.json')
+
+function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
+  return {
+    profiles: [
+      { id: 'default', name: 'Anthropic', urlMode: 'base', url: '', model: 'm1' },
+      { id: 'proxy', name: '代理', urlMode: 'full', url: 'https://proxy.example/v1/messages', model: 'm2' },
+    ],
+    activeProfileId: 'proxy',
+    systemPrompt: 'S',
+    pagePrompt: 'page {page}/{total}',
+    cache: { enabled: true, ttl: '1h' },
+    ...overrides,
+  }
+}
+
+describe('fillPagePrompt', () => {
+  it('fills every placeholder', () => {
+    expect(fillPagePrompt('第 {page} 页，共 {total} 页（{page}）', 3, 48)).toBe('第 3 页，共 48 页（3）')
+    expect(fillPagePrompt('没有占位符', 1, 2)).toBe('没有占位符')
+  })
+})
+
+describe('normalize', () => {
+  it('falls back to defaults for junk', () => {
+    expect(normalize(null)).toEqual(defaultSettings())
+    expect(normalize({ profiles: 'x', systemPrompt: '  ' })).toEqual(defaultSettings())
+  })
+  it('drops broken and duplicate profiles and repairs the active id', () => {
+    const result = normalize({
+      profiles: [{ id: 'a', name: 'A', url: ' https://a.example ', model: '' }, { id: 'a', name: 'dup' }, { name: 'no id' }, 7],
+      activeProfileId: 'gone',
+      systemPrompt: 'S',
+      pagePrompt: 'P',
+    })
+    expect(result.profiles).toEqual([{ id: 'a', name: 'A', urlMode: 'base', url: 'https://a.example', model: 'claude-opus-5-5' }])
+    expect(result.activeProfileId).toBe('a')
+    expect(result.systemPrompt).toBe('S')
+    expect(result.cache).toEqual({ enabled: true, ttl: '5m' })
+  })
+  it('keeps valid cache settings and repairs invalid ones', () => {
+    expect(normalize({ cache: { enabled: false, ttl: '1h' } }).cache).toEqual({ enabled: false, ttl: '1h' })
+    expect(normalize({ cache: { enabled: 'yes', ttl: '2d' } }).cache).toEqual({ enabled: true, ttl: '5m' })
+  })
+})
+
+describe('validateDraft', () => {
+  it('accepts a good draft', () => expect(validateDraft(draft())).toBeNull())
+  it('rejects bad input with a message', () => {
+    expect(validateDraft(draft({ profiles: [] }))).toMatch('至少')
+    expect(validateDraft(draft({ activeProfileId: 'nope' }))).toMatch('正在使用')
+    expect(validateDraft(draft({ systemPrompt: ' ' }))).toMatch('系统提示词')
+    expect(validateDraft(draft({ pagePrompt: '' }))).toMatch('用户提示词')
+    const bad = (patch: object): SettingsDraft => draft({ profiles: [{ ...draft().profiles[1], ...patch }], activeProfileId: 'proxy' })
+    expect(validateDraft(bad({ url: '' }))).toMatch('完整 URL')
+    expect(validateDraft(bad({ url: 'ftp://x' }))).toMatch('有效')
+    expect(validateDraft(bad({ url: 'not a url' }))).toMatch('有效')
+    expect(validateDraft(bad({ model: ' ' }))).toMatch('模型')
+    expect(validateDraft(bad({ name: '' }))).toMatch('名称')
+  })
+})
+
+describe('SettingsStore', () => {
+  it('starts with defaults and reports no key', () => {
+    const store = new SettingsStore(tmpFile(), new MemorySecrets())
+    const view = store.view()
+    expect(view.profiles).toEqual([{ ...defaultSettings().profiles[0], hasKey: false }])
+    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: 'claude-opus-5-5' })
+  })
+
+  it('saves settings without ever writing a key to the file', () => {
+    const file = tmpFile()
+    const secrets = new MemorySecrets()
+    const store = new SettingsStore(file, secrets)
+    const d = draft()
+    d.profiles[1].key = ' sk-secret '
+    const view = store.save(d)
+
+    expect(view.activeProfileId).toBe('proxy')
+    expect(view.profiles.map((p) => p.hasKey)).toEqual([false, true])
+    expect(secrets.keys.get('proxy')).toBe('sk-secret')
+    expect(readFileSync(file, 'utf8')).not.toContain('sk-secret')
+    expect(store.activeProfile().model).toBe('m2')
+    expect(store.activeKey()).toBe('sk-secret')
+
+    // A new store reads the same settings back from disk.
+    expect(new SettingsStore(file, secrets).get()).toEqual(store.get())
+  })
+
+  it('keeps, replaces and clears keys as the draft says', () => {
+    const secrets = new MemorySecrets()
+    const store = new SettingsStore(tmpFile(), secrets)
+    const first = draft()
+    first.profiles[0].key = 'k-default'
+    first.profiles[1].key = 'k-proxy'
+    store.save(first)
+
+    const second = draft()
+    second.profiles[1].key = null // clear; profile 0 has no `key` field, so it is kept
+    store.save(second)
+    expect(secrets.keys.get('default')).toBe('k-default')
+    expect(secrets.keys.has('proxy')).toBe(false)
+  })
+
+  it('removes the key of a deleted profile', () => {
+    const secrets = new MemorySecrets()
+    const store = new SettingsStore(tmpFile(), secrets)
+    const first = draft()
+    first.profiles[1].key = 'k-proxy'
+    store.save(first)
+    store.save(draft({ profiles: [draft().profiles[0]], activeProfileId: 'default' }))
+    expect(secrets.keys.has('proxy')).toBe(false)
+  })
+
+  it('refuses an invalid draft and leaves everything unchanged', () => {
+    const file = tmpFile()
+    const store = new SettingsStore(file, new MemorySecrets())
+    const before = store.get()
+    expect(() => store.save(draft({ systemPrompt: '' }))).toThrow('系统提示词')
+    expect(store.get()).toBe(before)
+  })
+
+  it('survives a corrupt settings file', () => {
+    const file = tmpFile()
+    writeFileSync(file, '{ not json', 'utf8')
+    expect(new SettingsStore(file, new MemorySecrets()).get()).toEqual(defaultSettings())
+  })
+})

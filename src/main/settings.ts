@@ -1,0 +1,180 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import type { ApiProfile, CacheSettings, SettingsDraft, SettingsView } from '../shared/types'
+import { DEFAULT_MODEL, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
+
+/** Where API keys live. In the app this is the operating system's credential store. */
+export interface SecretStore {
+  get(profileId: string): string | null
+  set(profileId: string, key: string): void
+  delete(profileId: string): void
+}
+
+export type StoredProfile = Omit<ApiProfile, 'hasKey'>
+
+/** What is written to settings.json. It never contains a key. */
+export interface StoredSettings {
+  profiles: StoredProfile[]
+  activeProfileId: string
+  systemPrompt: string
+  pagePrompt: string
+  cache: CacheSettings
+}
+
+export function defaultSettings(): StoredSettings {
+  return {
+    profiles: [{ id: 'default', name: 'Anthropic', urlMode: 'base', url: '', model: DEFAULT_MODEL }],
+    activeProfileId: 'default',
+    systemPrompt: DEFAULT_SYSTEM_PROMPT,
+    pagePrompt: DEFAULT_PAGE_PROMPT,
+    cache: { enabled: true, ttl: '5m' },
+  }
+}
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+/** Turns whatever is on disk into valid settings, falling back to defaults field by field. */
+export function normalize(raw: unknown): StoredSettings {
+  const base = defaultSettings()
+  if (typeof raw !== 'object' || raw === null) return base
+  const input = raw as Record<string, unknown>
+  const seen = new Set<string>()
+  const profiles: StoredProfile[] = []
+  for (const item of Array.isArray(input.profiles) ? input.profiles : []) {
+    if (typeof item !== 'object' || item === null) continue
+    const p = item as Record<string, unknown>
+    const id = text(p.id).trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    profiles.push({
+      id,
+      name: text(p.name).trim() || '未命名',
+      urlMode: p.urlMode === 'full' ? 'full' : 'base',
+      url: text(p.url).trim(),
+      model: text(p.model).trim() || DEFAULT_MODEL,
+    })
+  }
+  if (profiles.length === 0) profiles.push(...base.profiles)
+  const active = text(input.activeProfileId)
+  const cache = (typeof input.cache === 'object' && input.cache !== null ? input.cache : {}) as Record<string, unknown>
+  return {
+    profiles,
+    activeProfileId: seen.has(active) ? active : profiles[0].id,
+    systemPrompt: text(input.systemPrompt).trim() ? text(input.systemPrompt) : base.systemPrompt,
+    pagePrompt: text(input.pagePrompt).trim() ? text(input.pagePrompt) : base.pagePrompt,
+    cache: {
+      enabled: typeof cache.enabled === 'boolean' ? cache.enabled : base.cache.enabled,
+      ttl: cache.ttl === '1h' ? '1h' : '5m',
+    },
+  }
+}
+
+/** Returns a message for the first problem in a draft, or null when it can be saved. */
+export function validateDraft(draft: SettingsDraft): string | null {
+  if (!Array.isArray(draft.profiles) || draft.profiles.length === 0) return '至少需要一组 API 配置。'
+  const ids = new Set<string>()
+  for (const p of draft.profiles) {
+    const label = p.name?.trim() || '未命名'
+    if (!p.id?.trim() || ids.has(p.id)) return `配置“${label}”的标识重复或为空。`
+    ids.add(p.id)
+    if (!p.name?.trim()) return '每组配置都需要一个名称。'
+    if (!p.model?.trim()) return `配置“${label}”需要填写模型。`
+    const url = p.url?.trim() ?? ''
+    if (p.urlMode === 'full' && !url) return `配置“${label}”选择了完整 URL，但没有填写地址。`
+    if (url) {
+      let parsed: URL | null = null
+      try {
+        parsed = new URL(url)
+      } catch {
+        parsed = null
+      }
+      if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) {
+        return `配置“${label}”的地址不是有效的 http(s) 网址。`
+      }
+    }
+  }
+  if (!ids.has(draft.activeProfileId)) return '请选择一组正在使用的配置。'
+  if (!draft.systemPrompt?.trim()) return '系统提示词不能为空。'
+  if (!draft.pagePrompt?.trim()) return '用户提示词不能为空。'
+  return null
+}
+
+/** Settings on disk (settings.json) plus the keys in the secret store. */
+export class SettingsStore {
+  private current: StoredSettings
+
+  constructor(
+    private readonly file: string,
+    private readonly secrets: SecretStore,
+  ) {
+    this.current = this.read()
+  }
+
+  private read(): StoredSettings {
+    if (!existsSync(this.file)) return defaultSettings()
+    try {
+      return normalize(JSON.parse(readFileSync(this.file, 'utf8')))
+    } catch {
+      return defaultSettings()
+    }
+  }
+
+  get(): StoredSettings {
+    return this.current
+  }
+
+  activeProfile(): StoredProfile {
+    return this.current.profiles.find((p) => p.id === this.current.activeProfileId) ?? this.current.profiles[0]
+  }
+
+  activeKey(): string | null {
+    return this.secrets.get(this.activeProfile().id)
+  }
+
+  view(): SettingsView {
+    return {
+      ...this.current,
+      profiles: this.current.profiles.map((p) => ({ ...p, hasKey: this.secrets.get(p.id) !== null })),
+      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: DEFAULT_MODEL },
+    }
+  }
+
+  profile(id: string): StoredProfile | undefined {
+    return this.current.profiles.find((p) => p.id === id)
+  }
+
+  keyOf(id: string): string | null {
+    return this.secrets.get(id)
+  }
+
+  /** Makes a profile the active one and sets its model, keeping everything else. */
+  select(profileId: string, model: string): SettingsView {
+    return this.save({
+      ...this.current,
+      activeProfileId: profileId,
+      profiles: this.current.profiles.map((p) => (p.id === profileId ? { ...p, model: model.trim() } : p)),
+    })
+  }
+
+  /** Validates and saves a draft. Throws an Error with a user-facing message if it is invalid. */
+  save(draft: SettingsDraft): SettingsView {
+    const problem = validateDraft(draft)
+    if (problem) throw new Error(problem)
+    const next = normalize({
+      ...draft,
+      profiles: draft.profiles.map(({ key: _key, ...profile }) => profile),
+    })
+    // Write through a temporary file so a crash cannot leave half a settings file.
+    const temp = `${this.file}.tmp`
+    writeFileSync(temp, JSON.stringify(next, null, 2), 'utf8')
+    renameSync(temp, this.file)
+
+    const kept = new Set(next.profiles.map((p) => p.id))
+    for (const old of this.current.profiles) if (!kept.has(old.id)) this.secrets.delete(old.id)
+    for (const p of draft.profiles) {
+      if (p.key === null || p.key?.trim() === '') this.secrets.delete(p.id)
+      else if (typeof p.key === 'string') this.secrets.set(p.id, p.key.trim())
+    }
+    this.current = next
+    return this.view()
+  }
+}
