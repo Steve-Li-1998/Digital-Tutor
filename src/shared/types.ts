@@ -343,6 +343,8 @@ export interface TutorApi {
   getUsage(): Promise<UsageDay[]>
   /** Deletes the recorded usage of one model, or of all models when `model` is null. Returns what is left. */
   resetUsage(model: string | null): Promise<UsageDay[]>
+  /** Stops the answer being written; nothing of it is saved. */
+  stopAnswer(): Promise<void>
   /**
    * Saves the notes from the editor. `base` is the text the editor started from; when the model changed the
    * file in the meantime the two are combined if possible. Resolves with what is now on disk, and `kept: false`

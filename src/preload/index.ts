@@ -21,6 +21,7 @@ const api: TutorApi = {
   selectModel: (args) => ipcRenderer.invoke('selectModel', args),
   getUsage: () => ipcRenderer.invoke('getUsage'),
   resetUsage: (model) => ipcRenderer.invoke('resetUsage', model),
+  stopAnswer: () => ipcRenderer.invoke('stopAnswer'),
   saveNotes: (args) => ipcRenderer.invoke('saveNotes', args),
   onNotesChanged: (listener) => {
     const handler = (_event: unknown, text: string): void => listener(text)

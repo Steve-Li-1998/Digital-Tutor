@@ -296,7 +296,8 @@ export function App() {
     setLiveQuestion(null)
     if (!result.ok) {
       if (result.code === 'auth') setNeedKey(true)
-      setAskError(result.message)
+      // Stopped by the reader: not an error to report.
+      if (result.code !== 'aborted') setAskError(result.message)
       setBranches((b) => ({ ...b, [target]: before }))
       return false
     }
@@ -535,6 +536,8 @@ export function App() {
           canAsk={!readonly && page <= trunk.length && !liveQuestion}
           askHint={askHint}
           onAsk={ask}
+          answering={liveQuestion !== null}
+          onStop={() => void window.tutor.stopAnswer()}
           canEdit={!readonly && !liveQuestion}
           onRegenerate={regenerate}
           onEditQuestion={editQuestion}

@@ -162,6 +162,8 @@ function registerIpc(): void {
     },
   )
 
+  ipcMain.handle('stopAnswer', (): void => session?.stopAnswer())
+
   ipcMain.handle('saveNotes', (_e, args: { text: string; base: string }): ApiResult<{ text: string; kept: boolean }> => {
     if (!session) return NO_SESSION
     return session.saveNotes({ text: String(args?.text ?? ''), base: String(args?.base ?? '') })

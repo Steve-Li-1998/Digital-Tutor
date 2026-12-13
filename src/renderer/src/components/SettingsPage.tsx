@@ -37,6 +37,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [keyFocused, setKeyFocused] = useState(false)
+  const [searchKeyFocused, setSearchKeyFocused] = useState(false)
 
   useEffect(() => {
     void window.tutor.getSettings().then((loaded) => {
@@ -322,36 +323,42 @@ export function SettingsPage({ onClose, onSaved }: Props) {
           </label>
           {web.search !== 'off' && (() => {
             const provider = web.search
-            const saved = view.searchKeys[provider] && searchKeys[provider] !== null
+            const typed = searchKeys[provider]
+            // Same as a profile's key: a saved key shows as dots until the field is entered or a new one typed.
+            const saved = view.searchKeys[provider] && typed !== null
+            const masked = saved && typed === undefined && !searchKeyFocused
             return (
-              <label className="field">
-                <span>{provider === 'tavily' ? 'Tavily' : 'Brave Search'} API Key</span>
-                <input
-                  type="password"
-                  value={searchKeys[provider] ?? ''}
-                  onChange={(e) =>
-                    setSearchKeys((keys) => {
-                      const next = { ...keys }
-                      if (e.target.value === '') delete next[provider]
-                      else next[provider] = e.target.value
-                      return next
-                    })
-                  }
-                  placeholder={saved ? '已保存，留空则不修改' : '填入后才会向模型提供搜索工具'}
-                  autoComplete="off"
-                />
-                <small className="muted">
-                  密钥保存在系统凭据管理器里，不会写入设置文件。搜索词会发送给这家搜索服务。
-                  {saved && (
-                    <>
-                      {' '}
-                      <button className="link" onClick={() => setSearchKeys((keys) => ({ ...keys, [provider]: null }))}>
-                        清除已保存的密钥
-                      </button>
-                    </>
-                  )}
-                </small>
-              </label>
+              <>
+                <label className="field">
+                  <span>{provider === 'tavily' ? 'Tavily' : 'Brave Search'} API Key</span>
+                  <input
+                    type="password"
+                    value={masked ? SAVED_KEY_MASK : (typed ?? '')}
+                    onFocus={() => setSearchKeyFocused(true)}
+                    onBlur={() => setSearchKeyFocused(false)}
+                    onChange={(e) =>
+                      setSearchKeys((keys) => {
+                        const next = { ...keys }
+                        if (e.target.value === '') delete next[provider]
+                        else next[provider] = e.target.value
+                        return next
+                      })
+                    }
+                    placeholder={saved ? '已保存，留空则不修改' : typed === null ? '保存后将清除已保存的密钥' : '填入后才会向模型提供搜索工具'}
+                    autoComplete="off"
+                  />
+                  <small className="muted">
+                    {saved && typed === undefined ? '已保存。' : ''}密钥保存在系统凭据管理器里，不会写入设置文件。搜索词会发送给这家搜索服务。
+                  </small>
+                </label>
+                {saved && (
+                  <div className="profile-actions">
+                    <button className="link" onClick={() => setSearchKeys((keys) => ({ ...keys, [provider]: null }))}>
+                      清除已保存的密钥
+                    </button>
+                  </div>
+                )}
+              </>
             )
           })()}
           {web.search !== 'off' && (

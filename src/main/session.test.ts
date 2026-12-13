@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type Anthropic from '@anthropic-ai/sdk'
+import Anthropic from '@anthropic-ai/sdk'
 import { describe, expect, it } from 'vitest'
 import type { StreamEvent } from '../shared/types'
 import { Session, type RunConfig } from './session'
@@ -960,6 +960,41 @@ describe('Session', () => {
         ok: true, value: { text: '我写的，又改了\n\nAI 写的\n', kept: false },
       })
     })
+  })
+
+  it('stops an answer on request, saves nothing of it, and leaves page generation alone', async () => {
+    const pdf = tmpPdf()
+    const { session } = Session.open(pdf, config())
+    await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+    const before = readFileSync(storePathFor(pdf), 'utf8')
+
+    // A client that keeps streaming until it is aborted.
+    const hanging = (seen: AbortSignal[]): Anthropic =>
+      ({
+        messages: {
+          stream(_params: unknown, options: { signal: AbortSignal }) {
+            seen.push(options.signal)
+            return {
+              async *[Symbol.asyncIterator]() {
+                yield { type: 'content_block_delta', delta: { type: 'text_delta', text: 'partial' } }
+                await new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Anthropic.APIUserAbortError())))
+              },
+              finalMessage: async () => ({}),
+            }
+          },
+        },
+      }) as unknown as Anthropic
+    const signals: AbortSignal[] = []
+    const asking = session.ask(hanging(signals), { page: 1, text: 'Q1' }, noEmit)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    session.stopAnswer()
+    expect(await asking).toMatchObject({ ok: false, code: 'aborted' })
+    expect(readFileSync(storePathFor(pdf), 'utf8')).toBe(before)
+    expect(session.state().branches[1]).toBeUndefined()
+
+    // The next question and the next page are not affected by the earlier stop.
+    expect((await session.ask(fakeClient(['A1'], []), { page: 1, text: 'Q2' }, noEmit)).ok).toBe(true)
+    expect((await session.generatePage(fakeClient(['E2'], []), page(2), noEmit)).ok).toBe(true)
   })
 
   it('is read-only when the PDF changed', async () => {

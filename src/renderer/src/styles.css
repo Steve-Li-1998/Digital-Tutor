@@ -357,8 +357,8 @@ button:disabled { cursor: default; }
 .qa-title { margin: 0; font-size: 12px; font-weight: 500; color: var(--ink-3); }
 
 /* ---- per-message actions ---- */
-.reply-foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
-.msg-actions { display: flex; align-items: center; gap: 2px; }
+.reply-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; margin-top: 8px; }
+.msg-actions { display: flex; flex: none; align-items: center; gap: 2px; }
 .msg-btn { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: var(--ink-3); }
 .msg-btn:hover:not(:disabled) { background: var(--bg-app); color: var(--ink); }
 .msg-btn:disabled { color: var(--border); }
@@ -441,7 +441,7 @@ button:disabled { cursor: default; }
 
 
 /* ---- "< 2 / 3 >" between versions of a message ---- */
-.version-switch { display: inline-flex; align-items: center; gap: 0; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.version-switch { display: inline-flex; flex: none; align-items: center; gap: 0; white-space: nowrap; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .version-switch .msg-btn { width: 24px; }
 
 /* ---- generation mode in settings ---- */
@@ -499,3 +499,21 @@ button:disabled { cursor: default; }
 
 /* A tool use shown between two stretches of thinking. */
 .thinking .viewed-note { margin: 0; padding: 0 12px 10px; }
+
+/* A code block and the copy button in its corner. */
+.code-block { position: relative; margin: 0 0 10px; }
+.code-block pre { margin: 0; }
+.code-copy {
+  position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--ink-2); opacity: 0; transition: opacity 0.12s;
+}
+/* Faint over the code while the block is hovered, so it does not hide the text; solid only under the pointer. */
+.code-block:hover .code-copy { opacity: 0.35; }
+.code-block .code-copy:hover, .code-copy:focus-visible { opacity: 1; }
+.code-copy:hover { color: var(--accent-ink); border-color: var(--accent); }
+.send.stop { background: var(--ink); }
+
+/* A drawn Mermaid diagram. */
+.mermaid-diagram { margin: 0 0 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow-x: auto; text-align: center; }
+.mermaid-diagram svg { max-width: 100%; height: auto; }
+.mermaid-error { margin: -4px 0 10px; font-size: 12px; }

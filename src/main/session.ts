@@ -73,6 +73,8 @@ export class Session {
   private trunkAborter = new AbortController()
   /** The segment (by its system line) whose last request the API refused over stale thinking, until the reader decides. */
   private refusedSegment: string | null = null
+  /** Stops only the question being answered right now; generation of pages is not affected. */
+  private askAborter = new AbortController()
   /** Page count of the PDF, known from the header or from the first page generated. */
   private totalPages = 0
 
@@ -219,6 +221,14 @@ export class Session {
     for (let waited = 0; this.generating && waited < 5000; waited += 20) {
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
+  }
+
+  /**
+   * Stops the answer being written. Like a page stopped half way, nothing of it is saved: the thread stays
+   * as it was before the question was sent.
+   */
+  stopAnswer(): void {
+    this.askAborter.abort()
   }
 
   reset(): DocState {
@@ -540,6 +550,7 @@ export class Session {
     const explanation = trunkReplies(this.lines)[page - 1]
     if (!explanation) return { ok: false, code: 'error', message: '这一页的讲解还没有生成。' }
     this.asking = true
+    this.askAborter = new AbortController()
     try {
       return await run(explanation)
     } finally {
@@ -571,7 +582,8 @@ export class Session {
       const tools = toolsFor({ search: web.search !== null, fetch: web.fetch !== null })
       // Set once the reader agreed to go on without thinking the API no longer accepts in this segment.
       const dropStale = chain[0].meta.dropStaleThinking === true
-      const signal = lane === 'branch' ? this.aborter.signal : AbortSignal.any([this.aborter.signal, this.trunkAborter.signal])
+      const stop = lane === 'branch' ? this.askAborter : this.trunkAborter
+      const signal = AbortSignal.any([this.aborter.signal, stop.signal])
       const added: StoreLine[] = []
       for (let round = 0; ; round++) {
         const message = await streamReply(client, model, effort, cache, toRequest([...chain, ...added]), tools, dropStale, signal, (d) => {

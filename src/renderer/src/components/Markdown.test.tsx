@@ -102,4 +102,15 @@ describe('Markdown', () => {
     expect(html).toContain('<a href="https://example.com/p" target="_blank" rel="noreferrer">论文</a>')
     expect(html).toContain('<a href="other.md">别的</a>')
   })
+  it('gives a code block a copy button and leaves inline code alone', () => {
+    const html = renderToStaticMarkup(<Markdown text={'行内 `x`\n\n```cpp\nint main() {}\n```'} />)
+    expect(html.match(/class="code-copy"/g)).toHaveLength(1)
+    expect(html).toContain('<div class="code-block"><pre><code class="language-cpp">int main() {}')
+  })
+  it('shows a Mermaid block as its source until the diagram is drawn', () => {
+    // Drawing happens in the browser after mounting; a static render shows what is there before that.
+    const html = renderToStaticMarkup(<Markdown text={'```mermaid\ngraph TD\n  A --> B\n```'} />)
+    expect(html).toContain('<code class="language-mermaid">graph TD')
+    expect(html).not.toContain('mermaid-error')
+  })
 })

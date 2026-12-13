@@ -47,6 +47,7 @@ const PATHS: Record<string, ReactElement> = {
       <rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" />
     </>
   ),
+  stop: <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" />,
   play: <path d="M6 3 20 12 6 21z" />,
   reply: (
     <>

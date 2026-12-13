@@ -1,4 +1,6 @@
-import { memo, useContext, type ComponentProps } from 'react'
+import { isValidElement, memo, useContext, useEffect, useRef, useState, type ComponentProps } from 'react'
+import { MermaidDiagram } from './Mermaid'
+import { Icon } from './Icon'
 import ReactMarkdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
@@ -113,7 +115,48 @@ function Link({ href, children, node: _node, ...rest }: ComponentProps<'a'> & { 
   )
 }
 
-const COMPONENTS = { a: Link }
+/** The text of a code block's `<code>` child when the block is written in `language`, otherwise null. */
+function codeIn(children: React.ReactNode, language: string): string | null {
+  if (!isValidElement<{ className?: string; children?: unknown }>(children)) return null
+  if (!String(children.props.className ?? '').split(' ').includes(`language-${language}`)) return null
+  return String(children.props.children ?? '').replace(/\n$/, '')
+}
+
+/** A fenced block: a Mermaid diagram is drawn, anything else is shown as code. */
+function Fence(props: ComponentProps<'pre'> & { node?: unknown }) {
+  const diagram = codeIn(props.children, 'mermaid')
+  const code = <CodeBlock {...props} />
+  return diagram === null ? code : <MermaidDiagram code={diagram} fallback={code} />
+}
+
+/** A code block, with a button in its corner that copies the code. */
+function CodeBlock({ children, node: _node, ...rest }: ComponentProps<'pre'> & { node?: unknown }) {
+  const pre = useRef<HTMLPreElement>(null)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1500)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  const label = copied ? '已复制' : '复制代码'
+  return (
+    <div className="code-block">
+      <pre {...rest} ref={pre}>
+        {children}
+      </pre>
+      <button
+        className="code-copy"
+        onClick={() => void window.tutor.copyText((pre.current?.textContent ?? '').replace(/\n$/, '')).then(() => setCopied(true))}
+        aria-label={label}
+        title={label}
+      >
+        <Icon name={copied ? 'check' : 'copy'} size={14} />
+      </button>
+    </div>
+  )
+}
+
+const COMPONENTS = { a: Link, pre: Fence }
 
 const NO_SOURCES: Source[] = []
 

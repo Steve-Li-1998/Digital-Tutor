@@ -43,6 +43,9 @@ interface Props {
   canAsk: boolean
   askHint: string
   onAsk: (text: string, images: ImageAttachment[]) => Promise<boolean>
+  /** A question is being answered: the send button stops it. */
+  answering: boolean
+  onStop: () => void
   /** Whether the thread can be changed right now (not read-only, nothing being answered). */
   canEdit: boolean
   onRegenerate: (answerId: string) => void
@@ -177,6 +180,8 @@ export function AiPanel(props: Props) {
         canAsk={props.canAsk}
         hint={props.askHint}
         onAsk={props.onAsk}
+        answering={props.answering}
+        onStop={props.onStop}
         picker={props.picker}
         cacheIndicator={props.cacheIndicator}
         quote={props.quote}
@@ -594,8 +599,10 @@ function Reply({ reply, streaming = false, actions }: { reply: ReplyView; stream
 }
 
 function Composer({
-  page, canAsk, hint, onAsk, picker, cacheIndicator, quote,
+  page, canAsk, hint, onAsk, answering, onStop, picker, cacheIndicator, quote,
 }: {
+  answering: boolean
+  onStop: () => void
   page: number
   canAsk: boolean
   hint: string
@@ -658,9 +665,16 @@ function Composer({
           />
         </div>
         {cacheIndicator}
-        <button className="send" onClick={() => void send()} disabled={!canAsk || empty} aria-label="发送">
-          <Icon name="arrow-up" size={16} />
-        </button>
+        {answering ? (
+          // While an answer is being written the same button stops it.
+          <button className="send stop" onClick={onStop} aria-label="停止回答" title="停止回答（已输出的内容不会保存）">
+            <Icon name="stop" size={14} />
+          </button>
+        ) : (
+          <button className="send" onClick={() => void send()} disabled={!canAsk || empty} aria-label="发送">
+            <Icon name="arrow-up" size={16} />
+          </button>
+        )}
       </div>
       {picker}
     </footer>
