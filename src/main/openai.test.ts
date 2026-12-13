@@ -106,7 +106,7 @@ function conversation(api: keyof typeof written, model = 'gpt-x'): StoreLine[] {
 
 describe('toChatMessages', () => {
   it('gives a conversation written by Anthropic to Chat Completions without its thinking', () => {
-    const messages = toChatMessages(conversation('anthropic'))
+    const messages = toChatMessages(conversation('anthropic'), 'gpt-x')
     expect(messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user', 'assistant', 'user'])
     expect(messages[0]).toEqual({ role: 'system', content: 'SYSTEM' })
     expect(messages[1].content).toEqual([
@@ -127,10 +127,26 @@ describe('toChatMessages', () => {
     expect(JSON.stringify(messages)).not.toContain('sig')
   })
 
-  it('sends its own replies back as text and tool calls, leaving the reasoning a gateway added out', () => {
-    const messages = toChatMessages(conversation('openai'))
-    expect(messages[2]).toMatchObject({ role: 'assistant', content: '我看看第 2 页', tool_calls: [{ id: 'call-1' }] })
-    expect(JSON.stringify(messages)).not.toContain('pondering')
+  it('hands the reasoning a provider attached back to the model that wrote it, under the same name', () => {
+    // DeepSeek refuses a request with tools when the earlier replies come back without it.
+    const messages = toChatMessages(conversation('openai'), 'gpt-x')
+    expect(messages[2]).toEqual({
+      role: 'assistant',
+      content: '我看看第 2 页',
+      reasoning_content: 'pondering',
+      tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'view_page', arguments: '{"page":2}' } }],
+    })
+    expect(messages[5]).toEqual({ role: 'assistant', content: '讲解', reasoning_content: 'pondering' })
+    // Some providers call it `reasoning`.
+    const renamed = conversation('openai')
+    const message = (renamed[4].raw as { choices: Array<{ message: Record<string, unknown> }> }).choices[0].message
+    message.reasoning = message.reasoning_content
+    delete message.reasoning_content
+    expect(toChatMessages(renamed, 'gpt-x')[5]).toEqual({ role: 'assistant', content: '讲解', reasoning: 'pondering' })
+  })
+
+  it('leaves that reasoning out for another model', () => {
+    expect(JSON.stringify(toChatMessages(conversation('openai'), 'another-model'))).not.toContain('pondering')
   })
 })
 
@@ -224,7 +240,7 @@ describe('a session that changes API on the way', () => {
     const chat = scripted('openai', [written.openai('看一下', 'call-1'), written.openai('E1')], sent)
     const first = await session.generatePage(chat, { page: 1, total: 3, imageBase64: 'img1' }, () => {})
     expect(first).toMatchObject({ ok: true, value: { text: '看一下\n\nE1', thinking: 'pondering\n\npondering', actions: [{ kind: 'page', detail: '2' }] } })
-    expect(toChatMessages(sent[1].chain).map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user'])
+    expect(toChatMessages(sent[1].chain, 'm').map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user'])
     expect(used).toEqual([['m', 100], ['m', 100]])
 
     // Page 2 through the Responses API, page 3 through Anthropic: each gets everything before it.

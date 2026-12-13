@@ -59,8 +59,24 @@ function chatParts(parts: Part[]): ChatPart[] {
   })
 }
 
-/** The conversation as Chat Completions takes it. */
-export function toChatMessages(chain: StoreLine[]): ChatMessage[] {
+/**
+ * The reasoning a provider attached to a reply of its own, under the name it used. Chat Completions has no
+ * field for it, but providers that think out loud (DeepSeek, Kimi and others) send it as `reasoning_content`
+ * or `reasoning`, and want it back: DeepSeek refuses a request with tools whose earlier replies lack it.
+ */
+function ownReasoning(line: StoreLine, model: string): Record<string, string> {
+  // Only to the model that wrote it: to another it means nothing, and an API that does not know the field may refuse it.
+  if (apiOf(line) !== 'openai' || line.meta.by?.model !== model) return {}
+  const message = (line.raw as { choices?: Array<{ message?: Record<string, unknown> }> }).choices?.[0]?.message
+  for (const key of ['reasoning_content', 'reasoning']) {
+    const value = message?.[key]
+    if (typeof value === 'string' && value) return { [key]: value }
+  }
+  return {}
+}
+
+/** The conversation as Chat Completions takes it, for `model`. */
+export function toChatMessages(chain: StoreLine[], model: string): ChatMessage[] {
   const messages: ChatMessage[] = []
   for (const line of chain) {
     const raw = line.raw as { role?: string; content?: unknown }
@@ -70,6 +86,7 @@ export function toChatMessages(chain: StoreLine[]): ChatMessage[] {
       messages.push({
         role: 'assistant',
         content: reply.text || null,
+        ...ownReasoning(line, model),
         ...(reply.calls.length
           ? { tool_calls: reply.calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } })) }
           : {}),
@@ -120,7 +137,7 @@ export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ ra
   const stream = await client.chat.completions.create(
     {
       model: args.model,
-      messages: toChatMessages(args.chain),
+      messages: toChatMessages(args.chain, args.model),
       tools: args.tools.map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown> } })),
       stream: true,
       stream_options: { include_usage: true },
@@ -129,7 +146,7 @@ export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ ra
     },
     { signal: args.signal },
   )
-  const message: { role: 'assistant'; content: string | null; refusal?: string; reasoning_content?: string; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> } = {
+  const message: { role: 'assistant'; content: string | null; refusal?: string; reasoning_content?: string; reasoning?: string; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> } = {
     role: 'assistant',
     content: null,
   }
@@ -144,9 +161,11 @@ export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ ra
     if (choice.finish_reason) completion.finish_reason = choice.finish_reason
     // The reasoning is not part of the API: providers that show it send it under one of these names.
     const delta = choice.delta as typeof choice.delta & { reasoning_content?: unknown; reasoning?: unknown }
-    const thinking = typeof delta.reasoning_content === 'string' ? delta.reasoning_content : typeof delta.reasoning === 'string' ? delta.reasoning : ''
-    if (thinking) {
-      message.reasoning_content = (message.reasoning_content ?? '') + thinking
+    // It is kept under the name it came with, since that is the name it has to go back under.
+    const named = typeof delta.reasoning_content === 'string' ? 'reasoning_content' : typeof delta.reasoning === 'string' ? 'reasoning' : null
+    const thinking = named ? (delta[named] as string) : ''
+    if (named && thinking) {
+      message[named] = (message[named] ?? '') + thinking
       args.onDelta({ kind: 'thinking', delta: thinking })
     }
     if (delta.content) {
