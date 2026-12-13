@@ -33,6 +33,18 @@ export function toRecord(model: string, usage: ApiUsage | null | undefined, at: 
   }
 }
 
+/** A request's usage as the session reports it, whichever API it came from. */
+export function recordOf(model: string, usage: { input: number; output: number; cacheRead: number; cacheWrite5m: number; cacheWrite1h: number }, at: Date = new Date()): UsageRecord {
+  return {
+    at: at.toISOString(),
+    model,
+    input: count(usage.input),
+    output: count(usage.output),
+    cacheRead: count(usage.cacheRead),
+    cacheWrite: count(usage.cacheWrite5m) + count(usage.cacheWrite1h),
+  }
+}
+
 /** The calendar day of a timestamp in this computer's time zone, as YYYY-MM-DD. */
 export function localDate(iso: string): string {
   const d = new Date(iso)

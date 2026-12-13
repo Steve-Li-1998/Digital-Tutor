@@ -1,6 +1,8 @@
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
+import OpenAI from 'openai'
 import type { CacheSettings, Effort, ImageAttachment, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
 import { FETCH_TOOL, NOTES_TOOL, REQUEST, SEARCH_TOOL, TIME_TOOL, VIEW_PAGE_TOOL, isTimeTag } from './config'
+import { apiOf, replyOf } from './replies'
 import { roleOf } from './store'
 
 // Adapter between the provider-neutral tree in the store and the Claude API.
@@ -27,19 +29,37 @@ export function makeClient(profile: { urlMode: 'base' | 'full'; url: string }, a
   return new Anthropic(options)
 }
 
+/** A tool as the app defines it. Each API gets it in its own form. */
+export interface ToolDefinition {
+  name: string
+  description: string
+  input_schema: object
+}
+
 export interface ClaudeRequest {
   system: string
   messages: Anthropic.MessageParam[]
 }
 
-/** Builds the request from a chain of stored lines, passing every raw message back unchanged. */
+/**
+ * Builds the request from a chain of stored lines, passing every raw message back unchanged. A reply that
+ * another API wrote is given as its text and its tool calls: its thinking does not cross.
+ */
 export function toRequest(chain: StoreLine[]): ClaudeRequest {
   let system = ''
   const messages: Anthropic.MessageParam[] = []
   for (const line of chain) {
     const raw = line.raw as { role: string; content: unknown }
     if (raw.role === 'system') system = String(raw.content)
-    else if (raw.role === 'assistant') {
+    else if (raw.role === 'assistant' && apiOf(line) !== 'anthropic') {
+      const reply = replyOf(line)
+      const content: Anthropic.ContentBlockParam[] = [
+        ...(reply.text ? [{ type: 'text' as const, text: reply.text }] : []),
+        ...reply.calls.map((c) => ({ type: 'tool_use' as const, id: c.id, name: c.name, input: c.input ?? {} })),
+      ]
+      // A message cannot be empty.
+      messages.push({ role: 'assistant', content: content.length ? content : [{ type: 'text', text: '（无内容）' }] })
+    } else if (raw.role === 'assistant') {
       // Stored as the full API response; only role + content go back.
       messages.push({ role: 'assistant', content: raw.content as Anthropic.ContentBlockParam[] })
     } else messages.push({ role: 'user', content: raw.content as Anthropic.MessageParam['content'] })
@@ -75,9 +95,8 @@ export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
       used.push({ kind, detail })
       if (!actions.some((x) => x.kind === kind && x.detail === detail)) actions.push({ kind, detail })
     }
-    type Call = { type: string; name?: string; input?: { page?: unknown; query?: unknown; url?: unknown; action?: unknown } }
-    for (const block of (step.raw as { content: Call[] }).content) {
-      if (block.type !== 'tool_use') continue
+    for (const call of replyOf(step).calls) {
+      const block = { name: call.name, input: (call.input ?? {}) as { page?: unknown; query?: unknown; url?: unknown; action?: unknown } }
       if (block.name === VIEW_PAGE_TOOL && Number.isInteger(Number(block.input?.page))) add('page', String(block.input?.page))
       else if (block.name === SEARCH_TOOL) add('search', String(block.input?.query ?? '').trim())
       else if (block.name === FETCH_TOOL) add('fetch', String(block.input?.url ?? '').trim())
@@ -94,64 +113,40 @@ export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
   return view
 }
 
-/** Extracts the thinking summary, the visible text and the writing model from one stored raw message. */
+/** Extracts the thinking summary, the visible text and the writing model from one stored line. */
 function lineDisplay(line: StoreLine): ReplyView {
-  const raw = line.raw as {
-    content: unknown
-    role?: string
-    model?: unknown
-    usage?: {
-      input_tokens?: number | null
-      output_tokens?: number | null
-      cache_read_input_tokens?: number | null
-      cache_creation_input_tokens?: number | null
-      cost?: unknown
-      cache_creation?: { ephemeral_5m_input_tokens?: number | null; ephemeral_1h_input_tokens?: number | null } | null
+  if (roleOf(line) === 'assistant') {
+    // A reply has the shape of the API that wrote it.
+    const reply = replyOf(line)
+    const view: ReplyView = { thinking: reply.thinking, text: reply.text, at: line.at }
+    // Prefer what the app asked for: some gateways answer under a different model name.
+    if (line.meta.by) {
+      view.model = line.meta.by.model
+      view.profile = line.meta.by.profile
+      if (line.meta.by.effort) view.effort = line.meta.by.effort
+    } else if (reply.model) view.model = reply.model
+    if (reply.usage) {
+      view.usage = reply.usage
+      const write = reply.usage.cacheWrite5m + reply.usage.cacheWrite1h
+      if (reply.usage.cacheRead > 0 || write > 0) view.cache = { at: line.at, read: reply.usage.cacheRead, write }
     }
+    return view
   }
-  const content = raw.content
+  // A message the app wrote: text and images, in the one form they are stored in.
+  const content = (line.raw as { content: unknown }).content
   if (typeof content === 'string') return { thinking: '', text: content }
-  let thinking = ''
   let text = ''
   const images: ImageAttachment[] = []
-  type Block = { type: string; thinking?: string; text?: string; source?: { type?: string; media_type?: string; data?: string } }
-  for (const block of content as Block[]) {
-    if (block.type === 'thinking') thinking += block.thinking ?? ''
+  type Block = { type: string; text?: string; source?: { type?: string; media_type?: string; data?: string } }
+  for (const block of Array.isArray(content) ? (content as Block[]) : []) {
     // The time stamp on a message is for the model; the reader does not see it.
-    else if (block.type === 'text') text += raw.role === 'user' && isTimeTag(block.text ?? '') ? '' : (block.text ?? '')
+    if (block.type === 'text') text += isTimeTag(block.text ?? '') ? '' : (block.text ?? '')
     else if (block.type === 'image' && block.source?.type === 'base64' && block.source.data) {
       images.push({ mediaType: block.source.media_type as ImageAttachment['mediaType'], data: block.source.data })
     }
   }
-  const view: ReplyView = { thinking, text }
+  const view: ReplyView = { thinking: '', text }
   if (images.length) view.images = images
-  if (raw.role !== 'assistant') return view
-  view.at = line.at
-  // Replies are stored as the full API response: it names the model and reports cache use.
-  // Prefer what the app asked for: some gateways answer under a different model name.
-  if (line.meta.by) {
-    view.model = line.meta.by.model
-    view.profile = line.meta.by.profile
-    if (line.meta.by.effort) view.effort = line.meta.by.effort
-  } else if (typeof raw.model === 'string') view.model = raw.model
-  const read = raw.usage?.cache_read_input_tokens ?? 0
-  const write = raw.usage?.cache_creation_input_tokens ?? 0
-  if (read > 0 || write > 0) view.cache = { at: line.at, read, write }
-  if (raw.usage) {
-    const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
-    const hour = count(raw.usage.cache_creation?.ephemeral_1h_input_tokens)
-    view.usage = {
-      requests: 1,
-      input: count(raw.usage.input_tokens),
-      output: count(raw.usage.output_tokens),
-      cacheRead: read,
-      cacheWrite1h: hour,
-      // Whatever was written and not said to be for an hour.
-      cacheWrite5m: Math.max(0, write - hour),
-    }
-    // Not part of the Anthropic API: some gateways add what they charged.
-    if (typeof raw.usage.cost === 'number' && Number.isFinite(raw.usage.cost) && raw.usage.cost >= 0) view.usage.reportedCost = raw.usage.cost
-  }
   return view
 }
 
@@ -222,7 +217,7 @@ export async function streamReply(
       // Without an effort the model uses its own default.
       ...(effort ? { output_config: { effort } } : {}),
       // Caches the growing prefix so each next page / question re-reads it cheaply.
-      ...(cache.enabled ? { cache_control: { type: 'ephemeral' as const, ttl: cache.ttl } } : {}),
+      ...(cache.enabled ? { cache_control: { type: 'ephemeral' as const, ttl: cache.ttl === '1h' ? ('1h' as const) : ('5m' as const) } } : {}),
       tools: tools as Anthropic.ToolUnion[],
       system: request.system,
       messages: request.messages,
@@ -261,7 +256,7 @@ export function isStaleThinking(error: unknown): boolean {
 export type FailureCode = 'auth' | 'aborted' | 'error'
 
 /** What the API itself said went wrong, when it said anything. */
-function apiDetail(error: InstanceType<typeof Anthropic.APIError>): string {
+function apiDetail(error: { error?: unknown; message: string }): string {
   const body = error.error as { error?: { message?: unknown } } | undefined
   const detail = typeof body?.error?.message === 'string' ? body.error.message : error.message
   return detail ? `：${detail}` : ''
@@ -273,6 +268,7 @@ function apiDetail(error: InstanceType<typeof Anthropic.APIError>): string {
  * which, and quotes the API's own words where there are any.
  */
 export function classifyError(error: unknown): { code: FailureCode; message: string } {
+  if (error instanceof OpenAI.APIError) return classifyOpenAi(error)
   if (error instanceof Anthropic.APIUserAbortError) return { code: 'aborted', message: '已取消' }
   if (error instanceof Anthropic.AuthenticationError) {
     return { code: 'auth', message: `接口拒绝了这个密钥（401）${apiDetail(error)}` }
@@ -288,6 +284,20 @@ export function classifyError(error: unknown): { code: FailureCode; message: str
   if (error instanceof Anthropic.APIConnectionError) return { code: 'error', message: '网络连接失败，请检查网络和接口地址后重试。' }
   if (error instanceof Anthropic.APIError) return { code: 'error', message: `接口错误 ${error.status ?? ''}${apiDetail(error)}` }
   return { code: 'error', message: error instanceof Error ? error.message : String(error) }
+}
+
+/** The same for the OpenAI SDK, whose errors have the same names but are classes of their own. */
+function classifyOpenAi(error: InstanceType<typeof OpenAI.APIError>): { code: FailureCode; message: string } {
+  // Its body is the error object itself, where Anthropic's wraps it once more.
+  const own = (error.error as { message?: unknown } | undefined)?.message
+  const detail = typeof own === 'string' && own ? `：${own}` : error.message ? `：${error.message}` : ''
+  if (error instanceof OpenAI.APIUserAbortError) return { code: 'aborted', message: '已取消' }
+  if (error instanceof OpenAI.AuthenticationError) return { code: 'auth', message: `接口拒绝了这个密钥（401）${detail}` }
+  if (error instanceof OpenAI.PermissionDeniedError) return { code: 'error', message: `密钥有效，但没有权限（403）${detail}` }
+  if (error instanceof OpenAI.NotFoundError) return { code: 'error', message: `接口返回 404，通常是模型名或接口地址不对${detail}` }
+  if (error instanceof OpenAI.RateLimitError) return { code: 'error', message: `请求过于频繁或额度不足（429）${detail}` }
+  if (error instanceof OpenAI.APIConnectionError) return { code: 'error', message: '网络连接失败，请检查网络和接口地址后重试。' }
+  return { code: 'error', message: `接口错误 ${error.status ?? ''}${detail}` }
 }
 
 /** The failure to report when a request cannot even be sent because no key is available. */

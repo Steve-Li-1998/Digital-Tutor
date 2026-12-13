@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
-    "@napi-rs/keyring": "^2.1.2"
+    "@napi-rs/keyring": "^2.1.2",
+    "openai": "^7.74.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

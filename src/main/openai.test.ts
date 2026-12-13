@@ -1,0 +1,263 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type Anthropic from '@anthropic-ai/sdk'
+import { describe, expect, it } from 'vitest'
+import type { StoreLine } from '../shared/types'
+import { anthropicBackend, type Backend, type SendArgs } from './backend'
+import { toRequest } from './claude'
+import { responseCacheOptions, toChatMessages, toResponseInput } from './openai'
+import { readReply } from './replies'
+import { Session, type RunConfig } from './session'
+import { loadStore, storePathFor } from './store'
+
+let seq = 0
+function line(raw: unknown, meta: Partial<StoreLine['meta']> = {}): StoreLine {
+  return { id: `l${++seq}`, parent: null, at: '2026-12-13T10:00:00.000Z', meta: { lane: 'trunk', page: 1, ...meta }, raw }
+}
+
+const image = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AAAA' } }
+
+/** A reply as each API returns it, saying `text` and, when `call` is given, asking for a page. */
+const written = {
+  anthropic: (text: string, call?: string): unknown => ({
+    role: 'assistant',
+    model: 'claude-x',
+    stop_reason: call ? 'tool_use' : 'end_turn',
+    content: [
+      { type: 'thinking', thinking: 'hm', signature: 'sig' },
+      { type: 'text', text },
+      ...(call ? [{ type: 'tool_use', id: call, name: 'view_page', input: { page: 2 } }] : []),
+    ],
+    usage: { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 100, cache_creation_input_tokens: 30, cache_creation: { ephemeral_1h_input_tokens: 10 } },
+  }),
+  openai: (text: string, call?: string): unknown => ({
+    role: 'assistant',
+    object: 'chat.completion',
+    model: 'gpt-x',
+    choices: [
+      {
+        index: 0,
+        finish_reason: call ? 'tool_calls' : 'stop',
+        message: {
+          role: 'assistant',
+          content: text,
+          reasoning_content: 'pondering',
+          ...(call ? { tool_calls: [{ id: call, type: 'function', function: { name: 'view_page', arguments: '{"page":2}' } }] } : {}),
+        },
+      },
+    ],
+    usage: { prompt_tokens: 150, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 100, cache_write_tokens: 30 }, cost: 0.002 },
+  }),
+  'openai-responses': (text: string, call?: string): unknown => ({
+    role: 'assistant',
+    object: 'response',
+    model: 'gpt-x',
+    output: [
+      { type: 'reasoning', id: 'rs_1', summary: [{ type: 'summary_text', text: 'first' }, { type: 'summary_text', text: 'second' }], encrypted_content: 'sealed' },
+      { type: 'message', id: 'msg_1', role: 'assistant', content: [{ type: 'output_text', text, annotations: [] }] },
+      ...(call ? [{ type: 'function_call', id: 'fc_1', call_id: call, name: 'view_page', arguments: '{"page":2}' }] : []),
+    ],
+    usage: { input_tokens: 150, output_tokens: 20, input_tokens_details: { cached_tokens: 100, cache_write_tokens: 30 } },
+  }),
+}
+
+describe('readReply', () => {
+  it('reads the same things out of a reply, whichever API wrote it', () => {
+    expect(readReply('anthropic', written.anthropic('A', 'c1'))).toMatchObject({
+      thinking: 'hm', text: 'A', calls: [{ id: 'c1', name: 'view_page', input: { page: 2 } }], wantsTools: true, refused: false, model: 'claude-x',
+      usage: { requests: 1, input: 5, output: 2, cacheRead: 100, cacheWrite5m: 20, cacheWrite1h: 10 },
+    })
+    // OpenAI counts what came from the cache as input; here it is kept apart.
+    expect(readReply('openai', written.openai('B', 'c2'))).toMatchObject({
+      thinking: 'pondering', text: 'B', calls: [{ id: 'c2', name: 'view_page', input: { page: 2 } }], wantsTools: true, model: 'gpt-x',
+      usage: { requests: 1, input: 20, output: 20, cacheRead: 100, cacheWrite5m: 30, cacheWrite1h: 0, reportedCost: 0.002 },
+    })
+    expect(readReply('openai-responses', written['openai-responses']('C', 'c3'))).toMatchObject({
+      thinking: 'first\n\nsecond', text: 'C', calls: [{ id: 'c3', name: 'view_page', input: { page: 2 } }], wantsTools: true,
+      usage: { requests: 1, input: 20, output: 20, cacheRead: 100 },
+    })
+    expect(readReply('openai', written.openai('B'))).toMatchObject({ calls: [], wantsTools: false })
+  })
+
+  it('tells a refusal, and takes arguments that are not JSON as none', () => {
+    expect(readReply('openai', { choices: [{ finish_reason: 'stop', message: { content: null, refusal: 'no' } }] }).refused).toBe(true)
+    expect(readReply('openai', { choices: [{ finish_reason: 'content_filter', message: { content: '' } }] }).refused).toBe(true)
+    expect(readReply('openai-responses', { output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'no' }] }] }).refused).toBe(true)
+    const broken = { choices: [{ message: { tool_calls: [{ id: 'c', function: { name: 'notes', arguments: '{"action":' } }] } }] }
+    expect(readReply('openai', broken).calls).toEqual([{ id: 'c', name: 'notes', input: {} }])
+  })
+})
+
+/** A page, a reply that asks to see another page, the page handed back, and the reply after that. */
+function conversation(api: keyof typeof written, model = 'gpt-x'): StoreLine[] {
+  const by = { profile: 'P', model }
+  // A reply stored before other APIs were supported has no mark, and is Anthropic's.
+  const mark = api === 'anthropic' ? {} : { api_type: api }
+  return [
+    line({ role: 'system', content: 'SYSTEM' }, { lane: 'system', page: null }),
+    line({ role: 'user', content: [{ type: 'text', text: '<current_time>now</current_time>' }, image, { type: 'text', text: '第 1 页' }] }),
+    line(written[api]('我看看第 2 页', 'call-1'), { step: true, by, ...mark }),
+    line({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-1', content: [image, { type: 'text', text: '第 2 页的截图。' }] }] }, { step: true }),
+    line(written[api]('讲解'), { by, ...mark }),
+    line({ role: 'user', content: '一个问题' }, { lane: 'branch' }),
+  ]
+}
+
+describe('toChatMessages', () => {
+  it('gives a conversation written by Anthropic to Chat Completions without its thinking', () => {
+    const messages = toChatMessages(conversation('anthropic'))
+    expect(messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user', 'assistant', 'user'])
+    expect(messages[0]).toEqual({ role: 'system', content: 'SYSTEM' })
+    expect(messages[1].content).toEqual([
+      { type: 'text', text: '<current_time>now</current_time>' },
+      { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAAA' } },
+      { type: 'text', text: '第 1 页' },
+    ])
+    expect(messages[2]).toEqual({
+      role: 'assistant',
+      content: '我看看第 2 页',
+      tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'view_page', arguments: '{"page":2}' } }],
+    })
+    // The tool's answer is text; the page it returned follows in a message of its own.
+    expect(messages[3]).toEqual({ role: 'tool', tool_call_id: 'call-1', content: '第 2 页的截图。' })
+    expect((messages[4].content as Array<{ type: string }>).map((p) => p.type)).toEqual(['text', 'image_url'])
+    expect(messages[5]).toEqual({ role: 'assistant', content: '讲解' })
+    expect(messages[6]).toEqual({ role: 'user', content: '一个问题' })
+    expect(JSON.stringify(messages)).not.toContain('sig')
+  })
+
+  it('sends its own replies back as text and tool calls, leaving the reasoning a gateway added out', () => {
+    const messages = toChatMessages(conversation('openai'))
+    expect(messages[2]).toMatchObject({ role: 'assistant', content: '我看看第 2 页', tool_calls: [{ id: 'call-1' }] })
+    expect(JSON.stringify(messages)).not.toContain('pondering')
+  })
+})
+
+describe('toResponseInput', () => {
+  it('sends its own items back as they came, reasoning included, to the model that wrote them', () => {
+    const { instructions, input } = toResponseInput(conversation('openai-responses'), 'gpt-x')
+    expect(instructions).toBe('SYSTEM')
+    const kinds = input.map((item) => ('type' in item && item.type !== 'message' ? item.type : (item as { role: string }).role))
+    expect(kinds).toEqual(['user', 'reasoning', 'assistant', 'function_call', 'function_call_output', 'reasoning', 'assistant', 'user'])
+    expect(input[1]).toMatchObject({ type: 'reasoning', encrypted_content: 'sealed' })
+    expect(input[0]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'input_text', text: '<current_time>now</current_time>' },
+        { type: 'input_image', image_url: 'data:image/jpeg;base64,AAAA', detail: 'auto' },
+        { type: 'input_text', text: '第 1 页' },
+      ],
+    })
+    // A page handed back keeps its picture: this API takes images in a tool's answer.
+    expect(input[4]).toEqual({
+      type: 'function_call_output',
+      call_id: 'call-1',
+      output: [{ type: 'input_image', image_url: 'data:image/jpeg;base64,AAAA', detail: 'auto' }, { type: 'input_text', text: '第 2 页的截图。' }],
+    })
+  })
+
+  it('leaves the reasoning out for another model, and takes replies of other APIs as text and calls', () => {
+    const other = toResponseInput(conversation('openai-responses'), 'gpt-y').input
+    expect(other.some((item) => 'type' in item && item.type === 'reasoning')).toBe(false)
+    const foreign = toResponseInput(conversation('anthropic'), 'gpt-x').input
+    expect(foreign[1]).toEqual({ role: 'assistant', content: '我看看第 2 页' })
+    expect(foreign[2]).toEqual({ type: 'function_call', call_id: 'call-1', name: 'view_page', arguments: '{"page":2}' })
+    expect(foreign[4]).toEqual({ role: 'assistant', content: '讲解' })
+  })
+})
+
+describe('responseCacheOptions', () => {
+  it('sends nothing for the short lifetime, asks for 12 hours for the long one, and names no cache point when off', () => {
+    expect(responseCacheOptions({ enabled: true, ttl: '30m' })).toEqual({})
+    expect(responseCacheOptions({ enabled: true, ttl: '12h' })).toEqual({ prompt_cache_options: { ttl: '12h' } })
+    expect(responseCacheOptions({ enabled: false, ttl: '12h' })).toEqual({ prompt_cache_options: { mode: 'explicit' } })
+  })
+})
+
+describe('toRequest', () => {
+  it('gives a conversation written through an OpenAI API to Anthropic as text and tool calls', () => {
+    for (const api of ['openai', 'openai-responses'] as const) {
+      const { system, messages } = toRequest(conversation(api))
+      expect(system).toBe('SYSTEM')
+      expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user'])
+      expect(messages[1].content).toEqual([
+        { type: 'text', text: '我看看第 2 页' },
+        { type: 'tool_use', id: 'call-1', name: 'view_page', input: { page: 2 } },
+      ])
+      // What the app wrote goes as it is stored.
+      expect(messages[2].content).toEqual([{ type: 'tool_result', tool_use_id: 'call-1', content: [image, { type: 'text', text: '第 2 页的截图。' }] }])
+      expect(messages[3].content).toEqual([{ type: 'text', text: '讲解' }])
+    }
+  })
+
+  it('still passes what Anthropic wrote back untouched', () => {
+    const chain = conversation('anthropic')
+    expect(toRequest(chain).messages[1].content).toBe((chain[2].raw as { content: unknown }).content)
+  })
+})
+
+describe('a session that changes API on the way', () => {
+  const config = (): RunConfig => ({
+    profile: 'P', model: 'm', effort: null, systemPrompt: 'SYSTEM', pagePrompt: 'page {page}', cache: { enabled: true, ttl: '5m' },
+    summary: { enabled: false, every: 30, keep: 0 }, web: { search: null, fetch: null },
+  })
+  /** A stand-in for an OpenAI backend: answers with the next scripted reply and records what it was asked. */
+  const scripted = (api: 'openai' | 'openai-responses', script: unknown[], seen: SendArgs[]): Backend => ({
+    api,
+    async send(args) {
+      seen.push(args)
+      const raw = script.shift()
+      const reply = readReply(api, raw)
+      return { raw, calls: reply.wantsTools ? reply.calls : [], refused: reply.refused, usage: reply.usage }
+    },
+    models: async () => [],
+  })
+
+  it('stores each reply as its API returned it and hands the whole conversation to the next API', async () => {
+    const pdf = join(mkdtempSync(join(tmpdir(), 'tutor-openai-')), 'lecture.pdf')
+    writeFileSync(pdf, 'not really a pdf')
+    const used: Array<[string, number]> = []
+    const { session } = Session.open(pdf, config, (model, usage) => used.push([model, usage.cacheRead]), async () => 'PAGE2')
+    const sent: SendArgs[] = []
+    // Page 1 through Chat Completions: the model looks at page 2 first.
+    const chat = scripted('openai', [written.openai('看一下', 'call-1'), written.openai('E1')], sent)
+    const first = await session.generatePage(chat, { page: 1, total: 3, imageBase64: 'img1' }, () => {})
+    expect(first).toMatchObject({ ok: true, value: { text: '看一下\n\nE1', thinking: 'pondering\n\npondering', actions: [{ kind: 'page', detail: '2' }] } })
+    expect(toChatMessages(sent[1].chain).map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user'])
+    expect(used).toEqual([['m', 100], ['m', 100]])
+
+    // Page 2 through the Responses API, page 3 through Anthropic: each gets everything before it.
+    const responses = scripted('openai-responses', [written['openai-responses']('E2')], sent)
+    expect((await session.generatePage(responses, { page: 2, total: 3, imageBase64: 'img2' }, () => {})).ok).toBe(true)
+    expect(toResponseInput(sent[2].chain, 'm').input.filter((i) => 'role' in i && i.role === 'assistant')).toEqual([
+      { role: 'assistant', content: '看一下' },
+      { role: 'assistant', content: 'E1' },
+    ])
+    const asked: Array<{ messages: Array<{ role: string; content: unknown }> }> = []
+    const claude = anthropicBackend({
+      messages: {
+        stream(params: { messages: Array<{ role: string; content: unknown }> }) {
+          asked.push(structuredClone(params))
+          return {
+            async *[Symbol.asyncIterator]() {},
+            finalMessage: async () => written.anthropic('E3'),
+          }
+        },
+      },
+    } as unknown as Anthropic)
+    expect((await session.generatePage(claude, { page: 3, total: 3, imageBase64: 'img3' }, () => {})).ok).toBe(true)
+    expect(asked[0].messages.filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual([
+      [{ type: 'text', text: '看一下' }, { type: 'tool_use', id: 'call-1', name: 'view_page', input: { page: 2 } }],
+      [{ type: 'text', text: 'E1' }],
+      [{ type: 'text', text: 'E2' }],
+    ])
+
+    // In the file every reply says which API's shape it has; and it reads back the same.
+    const marks = loadStore(storePathFor(pdf)).lines.filter((l) => (l.raw as { role: string }).role === 'assistant').map((l) => l.meta.api_type)
+    expect(marks).toEqual(['openai', 'openai', 'openai-responses', 'anthropic'])
+    const again = Session.open(pdf, config).result.state.trunk
+    expect(again.map((p) => p.text)).toEqual(['看一下\n\nE1', 'E2', 'E3'])
+    expect(again[1].thinking).toBe('first\n\nsecond')
+  })
+})

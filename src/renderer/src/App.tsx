@@ -106,6 +106,8 @@ export function App() {
 
   const readonly = doc?.status === 'pdf-changed'
   const numPages = pdf?.numPages ?? 0
+  // Caching goes with the profile in use: each API has its own lifetimes.
+  const activeCache = settings?.profiles.find((p) => p.id === settings.activeProfileId)?.cache
   const lastCache = useMemo(() => lastCacheActivity(trunk, branches), [trunk, branches])
 
   const applyState = (state: DocState): void => {
@@ -662,7 +664,7 @@ export function App() {
           quote={quote}
           onQuote={quoteSelection}
           picker={settings && <ModelPicker settings={settings} onSelect={selectModel} onEffort={selectEffort} />}
-          cacheIndicator={settings && <CacheIndicator settings={settings.cache} last={lastCache} />}
+          cacheIndicator={activeCache && <CacheIndicator settings={activeCache} last={lastCache} />}
         />
       </main>
       {settingsLayer}

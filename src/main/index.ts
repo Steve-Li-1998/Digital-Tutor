@@ -1,19 +1,19 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import Anthropic from '@anthropic-ai/sdk'
 import { Entry } from '@napi-rs/keyring'
 import type {
   Effort,
   ApiResult, DocState, SegmentState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
-import { NO_KEY, classifyError, makeClient } from './claude'
+import { envKey, makeBackend, type Backend } from './backend'
+import { NO_KEY, classifyError } from './claude'
 import { PausedStore, opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS } from './config'
 import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
 import { SettingsStore, type SecretStore, type StoredProfile } from './settings'
-import { UsageLog, toRecord } from './usage'
+import { UsageLog, recordOf } from './usage'
 import { applyChoice, choiceOf, type Choice, pdfArgument, pdfKey } from './windows'
 
 /** One window: it shows at most one PDF, with its own session. Settings, keys and usage are shared by all. */
@@ -41,8 +41,8 @@ function show(window: BrowserWindow): void {
   window.focus()
 }
 
-/** One client per profile, rebuilt after the settings change. */
-const clients = new Map<string, Anthropic>()
+/** One backend per profile, rebuilt after the settings change. */
+const clients = new Map<string, Backend>()
 
 let settings: SettingsStore
 let usageLog: UsageLog
@@ -89,25 +89,26 @@ function viewFor(pane: Pane | undefined): SettingsView {
   return { ...view, activeProfileId: mine.id, profiles: view.profiles.map((p) => (p.id === mine.id ? applyChoice(p, pane.choice) : p)) }
 }
 
-/** The client for a window's profile. */
-function getClient(pane: Pane): Anthropic {
+/** The backend for a window's profile: the API it speaks, at its address, with its key. */
+function getClient(pane: Pane): Backend {
   const profile = profileOf(pane)
   let client = clients.get(profile.id)
-  if (!client) clients.set(profile.id, (client = makeClient(profile, settings.keyOf(profile.id))))
+  if (!client) clients.set(profile.id, (client = makeBackend(profile, settings.keyOf(profile.id))))
   return client
 }
 
 /** Whether a window can send a request at all: a saved key for its profile, or one in the environment. */
 function hasKey(pane: Pane): boolean {
-  return Boolean(settings.keyOf(profileOf(pane).id) || process.env['ANTHROPIC_API_KEY'] || process.env['ANTHROPIC_AUTH_TOKEN'])
+  const profile = profileOf(pane)
+  return Boolean(settings.keyOf(profile.id) || envKey(profile.apiType))
 }
 
 function runConfig(pane: Pane): RunConfig {
-  const { systemPrompt, pagePrompt, cache, summary, web } = settings.get()
+  const { systemPrompt, pagePrompt, summary, web } = settings.get()
   // The search tool is only offered when there is a key to search with.
   const provider = web.search === 'off' ? null : web.search
   const searchKey = provider && settings.searchKey(provider)
-  const { name, model, effort, effortEnabled } = profileOf(pane)
+  const { name, model, effort, effortEnabled, cache } = profileOf(pane)
   return {
     profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, cache, summary,
     web: {
@@ -203,7 +204,7 @@ function registerIpc(): void {
       const opened = Session.open(
         pdfPath,
         () => runConfig(pane),
-        (model, usage) => usageLog.add(toRecord(model, usage)),
+        (model, usage) => usageLog.add(recordOf(model, usage)),
         (page) => renderPage(pane, page),
         (text) => send(pane, 'notesChanged', text),
       )
@@ -289,7 +290,7 @@ function registerIpc(): void {
   // Thread operations that call the model share one shape.
   const threadCall = <A>(
     channel: string,
-    run: (current: Session, client: Anthropic, args: A, emit: (event: StreamEvent) => void) => Promise<ApiResult<QaView[]>>,
+    run: (current: Session, client: Backend, args: A, emit: (event: StreamEvent) => void) => Promise<ApiResult<QaView[]>>,
   ): void => {
     ipcMain.handle(channel, async (e, args: A): Promise<ApiResult<QaView[]>> => {
       const pane = paneOf(e)
@@ -349,11 +350,7 @@ function registerIpc(): void {
       return failure('完整 URL 只指向对话接口，无法从它获取模型列表，请手动填写模型。')
     }
     try {
-      const models: ModelInfo[] = []
-      for await (const model of makeClient(profile, settings.keyOf(profileId)).models.list()) {
-        models.push({ id: model.id, name: model.display_name || model.id })
-      }
-      return { ok: true, value: models }
+      return { ok: true, value: await makeBackend(profile, settings.keyOf(profileId)).models() }
     } catch (error) {
       return { ok: false, ...classifyError(error) }
     }

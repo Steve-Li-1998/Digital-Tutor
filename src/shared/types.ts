@@ -9,8 +9,8 @@ export interface StoreHeader {
   type: 'header'
   /** 2: files that may hold segments, summaries and tool rounds. */
   version: 1 | 2
-  /** The wire format of the stored messages. */
-  provider: 'anthropic'
+  /** Written by earlier versions, when every reply came from Anthropic. Each reply now says its own API (`meta.api_type`). */
+  provider?: 'anthropic'
   /** Request parameters that shape the output; reused when the file is continued. */
   request: Record<string, unknown>
   pdf: { sha256: string; pages: number }
@@ -53,6 +53,12 @@ export interface StoreLine {
   meta: {
     lane: Lane
     page: number | null
+    /**
+     * On a reply: the API it was written by, whose shape `raw` has. Absent on replies from before other APIs
+     * were supported: those are Anthropic's. Messages the app writes itself (pages, questions, tool results)
+     * are in one form whatever the API, and say nothing here.
+     */
+    api_type?: ApiType
     /** On a reply: the API profile and the model that were asked to write it. */
     by?: { profile: string; model: string; effort?: Effort }
     /**
@@ -220,7 +226,8 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
 /** The wire format an endpoint speaks. Only `anthropic` is implemented so far. */
-export type ApiType = 'anthropic' | 'openai' | 'gemini'
+/** `openai`: Chat Completions, which most other providers speak too. `openai-responses`: OpenAI's Responses API. */
+export type ApiType = 'anthropic' | 'openai' | 'openai-responses' | 'gemini'
 
 /** One API endpoint the app can talk to. The key itself never leaves the main process. */
 export interface ApiProfile {
@@ -236,15 +243,20 @@ export interface ApiProfile {
   effort: Effort
   /** Off: no effort is sent and the model uses its own default. */
   effortEnabled: boolean
+  /** Prompt caching with this profile. Each API has its own lifetimes, so it belongs to the profile. */
+  cache: CacheSettings
   hasKey: boolean
 }
 
 /** Prompt caching: re-reading the already-sent part of a conversation at a lower price. */
 export interface CacheSettings {
   enabled: boolean
-  /** How long a cached prefix stays usable after it was last read. */
-  ttl: '5m' | '1h'
+  /** How long a cached prefix stays usable after it was last read. Which two an API offers: see `CACHE_TTLS`. */
+  ttl: CacheTtl
 }
+
+/** Anthropic keeps a cached prefix for 5 minutes or an hour, OpenAI's Responses API for 30 minutes or 12 hours. */
+export type CacheTtl = '5m' | '1h' | '30m' | '12h'
 
 /** How far ahead explanations are generated automatically. */
 export interface GenerationSettings {
@@ -287,7 +299,6 @@ export interface Settings {
   systemPrompt: string
   /** Sent with each page screenshot; `{page}` and `{total}` are filled in. */
   pagePrompt: string
-  cache: CacheSettings
   generation: GenerationSettings
   summary: SummarySettings
   web: WebSettings

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ApiType, CacheSettings, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings } from '../../../shared/types'
+import { CACHE_TTLS, fitCache } from '../../../shared/cache'
+import type { ApiType, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings } from '../../../shared/types'
 import { Icon } from './Icon'
 import { UsageStats } from './UsageStats'
 
@@ -9,9 +10,36 @@ type EditProfile = ProfileDraft & { hasKey: boolean }
 /** Interface types offered in the settings; only the supported ones can be chosen. */
 const API_TYPES: Array<{ value: ApiType; label: string; supported: boolean }> = [
   { value: 'anthropic', label: 'Anthropic', supported: true },
-  { value: 'openai', label: 'OpenAI', supported: false },
+  { value: 'openai', label: 'OpenAI 兼容（Chat Completions）', supported: true },
+  { value: 'openai-responses', label: 'OpenAI（Responses）', supported: true },
   { value: 'gemini', label: 'Gemini', supported: false },
 ]
+
+/** What each interface type means for the address fields, and the model a profile of that type starts with. */
+const API_HINTS: Record<ApiType, { note: string; official: string; path: string; full: string; model: string }> = {
+  anthropic: {
+    note: 'Anthropic 的 Messages 接口，以及兼容它的网关。',
+    official: 'https://api.anthropic.com',
+    path: '/v1/messages',
+    full: 'https://example.com/v1/messages',
+    model: 'claude-opus-5-5',
+  },
+  openai: {
+    note: 'OpenAI 的 Chat Completions 接口。OpenRouter、DeepSeek 等大多数其他服务也用这种格式。模型不支持推理时，请在模型选择器里关掉思考强度。',
+    official: 'https://api.openai.com/v1',
+    path: '/chat/completions',
+    full: 'https://example.com/v1/chat/completions',
+    model: 'gpt-5.5',
+  },
+  'openai-responses': {
+    note: 'OpenAI 较新的 Responses 接口：能显示推理摘要，并把推理内容带到后面的请求里。其他服务大多不支持，一般只用于 OpenAI 官方。',
+    official: 'https://api.openai.com/v1',
+    path: '/responses',
+    full: 'https://example.com/v1/responses',
+    model: 'gpt-5.5',
+  },
+  gemini: { note: '', official: '', path: '', full: '', model: '' },
+}
 
 /** Shown as dots in the key field when a key is saved. It is not the key and is never sent anywhere. */
 const SAVED_KEY_MASK = '•'.repeat(24)
@@ -28,7 +56,6 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [selectedId, setSelectedId] = useState('')
   const [systemPrompt, setSystemPrompt] = useState('')
   const [pagePrompt, setPagePrompt] = useState('')
-  const [cache, setCache] = useState<CacheSettings>({ enabled: true, ttl: '5m' })
   const [generation, setGeneration] = useState<GenerationSettings>({ mode: 'all', ahead: 3, autoStart: false })
   const [summary, setSummary] = useState<SummarySettings>({ enabled: true, every: 30, keep: 3 })
   const [web, setWeb] = useState<WebSettings>({ search: 'off', maxResults: 5, fetch: false })
@@ -53,7 +80,6 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       setSelectedId(loaded.activeProfileId)
       setSystemPrompt(loaded.systemPrompt)
       setPagePrompt(loaded.pagePrompt)
-      setCache(loaded.cache)
       setGeneration(loaded.generation)
       setSummary(loaded.summary)
       setWeb(loaded.web)
@@ -81,7 +107,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     const id = crypto.randomUUID()
     setProfiles((list) => [
       ...list,
-      { id, name: `配置 ${list.length + 1}`, apiType: 'anthropic', urlMode: 'base', url: '', model: view.defaults.model, effort: view.defaults.effort, effortEnabled: true, hasKey: false },
+      { id, name: `配置 ${list.length + 1}`, apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: view.defaults.model, effort: view.defaults.effort, effortEnabled: true, hasKey: false },
     ])
     setSelectedId(id)
   }
@@ -102,7 +128,6 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       activeProfileId: activeId,
       systemPrompt,
       pagePrompt,
-      cache,
       generation,
       summary,
       web,
@@ -113,6 +138,10 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     if (result.ok) onSaved(result.value)
     else setError(result.message)
   }
+
+  // The lifetimes the selected profile's API offers for its cache, or null when it offers no choice.
+  const ttls = CACHE_TTLS[selected.apiType]
+  const TTL_LABELS = { '5m': '5 分钟', '1h': '1 小时', '30m': '30 分钟', '12h': '12 小时' } as const
 
   // A saved key never comes back to the interface. Its field shows a row of dots as a stand-in,
   // which gives way to an empty box as soon as the field is focused to type a new key.
@@ -159,14 +188,24 @@ export function SettingsPage({ onClose, onSaved }: Props) {
 
               <label className="field">
                 <span>接口类型</span>
-                <select value={selected.apiType} onChange={(e) => patch({ apiType: e.target.value as ApiType })}>
+                <select
+                  value={selected.apiType}
+                  onChange={(e) => {
+                    const apiType = e.target.value as ApiType
+                    // A model of the other family would not exist there: start from that type's usual one.
+                    const family = (t: ApiType): string => (t === 'anthropic' ? 'anthropic' : 'openai')
+                    // Each API has its own cache lifetimes: the short or long one that was chosen carries over as such.
+                    const cache = fitCache(apiType, selected.cache)
+                    patch(family(apiType) === family(selected.apiType) ? { apiType, cache } : { apiType, cache, model: API_HINTS[apiType].model })
+                  }}
+                >
                   {API_TYPES.map((type) => (
                     <option key={type.value} value={type.value} disabled={!type.supported}>
                       {type.supported ? type.label : `${type.label}（暂未支持）`}
                     </option>
                   ))}
                 </select>
-                <small className="muted">这个接口使用哪家的请求格式。目前只支持 Anthropic 格式。</small>
+                <small className="muted">{API_HINTS[selected.apiType].note}</small>
               </label>
 
               <div className="field">
@@ -197,13 +236,13 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                   value={selected.url}
                   onChange={(e) => patch({ url: e.target.value })}
                   placeholder={
-                    selected.urlMode === 'base' ? '留空使用官方地址 https://api.anthropic.com' : 'https://example.com/v1/messages'
+                    selected.urlMode === 'base' ? `留空使用官方地址 ${API_HINTS[selected.apiType].official}` : API_HINTS[selected.apiType].full
                   }
                   spellCheck={false}
                 />
                 <small className="muted">
                   {selected.urlMode === 'base'
-                    ? '程序会在后面自动加上 /v1/messages。'
+                    ? `程序会在后面自动加上 ${API_HINTS[selected.apiType].path}。${selected.apiType === 'anthropic' ? '' : '地址通常以 /v1 结尾。'}`
                     : '请求会原样发到这个地址，不做任何拼接。'}
                 </small>
               </label>
@@ -224,6 +263,49 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                   {selected.hasKey && selected.key === undefined ? '已保存。' : ''}密钥保存在系统凭据管理器里，不会写入设置文件。
                 </small>
               </label>
+
+              <div className="field">
+                <span>提示词缓存</span>
+                {ttls ? (
+                  <>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={selected.cache.enabled}
+                        onChange={(e) => patch({ cache: { ...selected.cache, enabled: e.target.checked } })}
+                      />
+                      <span>开启，保留</span>
+                      <select
+                        value={selected.cache.ttl}
+                        disabled={!selected.cache.enabled}
+                        onChange={(e) => patch({ cache: { ...selected.cache, ttl: e.target.value === ttls[1] ? ttls[1] : ttls[0] } })}
+                        aria-label="缓存保留时间"
+                      >
+                        {ttls.map((ttl) => (
+                          <option key={ttl} value={ttl}>
+                            {TTL_LABELS[ttl]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <small className="muted">
+                      每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。
+                      {selected.apiType === 'anthropic'
+                        ? selected.cache.ttl === '1h'
+                          ? '保留 1 小时：写入缓存约为正常输入价格的 2 倍，适合两次提问之间经常隔很久的情况。'
+                          : '保留 5 分钟：写入缓存约为正常输入价格的 1.25 倍；停顿超过 5 分钟后，前面的内容会按原价重新计费一次。'
+                        : selected.cache.ttl === '12h'
+                          ? '保留 12 小时：写入缓存约为正常输入价格的 2.5 倍。'
+                          : '保留 30 分钟：写入缓存约为正常输入价格的 1.25 倍；这是 OpenAI 的默认行为，程序不发送任何缓存参数。'}
+                      {selected.apiType === 'anthropic'
+                        ? '中转接口不支持缓存参数并因此报错时，可以关掉。'
+                        : '这里的设置只支持 GPT-5.6 及以后的模型。更早的模型请保持“开启、30 分钟”：选 12 小时或关闭缓存会被接口拒绝。'}
+                    </small>
+                  </>
+                ) : (
+                  <small className="muted">这种接口由服务端自动缓存，约保留 30 分钟，没有可以设置的开关和保留时间。</small>
+                )}
+              </div>
 
               <div className="profile-actions">
                 {selected.id === activeId ? (
@@ -424,32 +506,6 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               开关这里的工具会改变发给模型的工具列表。对已经生成了一部分的课件，这会让已有的上下文缓存不再命中（前文按原价重新计费一次），并可能使模型丢失之前的思考内容；遇到后一种情况时会先询问你。
             </span>
           </p>
-        </section>
-
-        <section className="settings-section">
-          <h2>提示词缓存</h2>
-          <p className="muted">
-            每次请求都会带上前面所有页的截图和讲解。开启缓存后，这些重复的部分按约十分之一的价格计费，响应也更快。
-          </p>
-          <label className="check">
-            <input type="checkbox" checked={cache.enabled} onChange={(e) => setCache({ ...cache, enabled: e.target.checked })} />
-            <span>开启提示词缓存</span>
-          </label>
-          {cache.enabled && (
-            <label className="field inline">
-              <span>缓存保留时间</span>
-              <select value={cache.ttl} onChange={(e) => setCache({ ...cache, ttl: e.target.value === '1h' ? '1h' : '5m' })}>
-                <option value="5m">5 分钟</option>
-                <option value="1h">1 小时</option>
-              </select>
-              <small className="muted">
-                {cache.ttl === '5m'
-                  ? '写入缓存约为正常输入价格的 1.25 倍。停顿超过 5 分钟后再提问，前面的内容会按原价重新计费一次。'
-                  : '写入缓存约为正常输入价格的 2 倍。适合边看边想、两次提问之间经常隔很久的情况。'}
-              </small>
-            </label>
-          )}
-          <p className="muted" style={{ margin: '12px 0 0' }}>如果你用的中转接口不支持缓存参数并因此报错，可以关掉它。</p>
         </section>
 
         <section className="settings-section">

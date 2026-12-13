@@ -3,18 +3,19 @@ import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import type Anthropic from '@anthropic-ai/sdk'
 import type {
-  Effort,
+  Effort, ReplyUsage,
   ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, StoreHeader, StoreLine, StreamEvent,
   SegmentState, SummarySettings,
 } from '../shared/types'
-import { classifyError, isAssistant, isStaleThinking, questionContent, streamReply, toDisplay, toRequest } from './claude'
+import type { Backend } from './backend'
+import { classifyError, isAssistant, isStaleThinking, questionContent, toDisplay } from './claude'
+import { replyOf } from './replies'
 import {
   NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
   FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, carriedNote, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { formatHits, formatPage, nextSourceId, sourcesIn, type SearchHit } from './sources'
 import { MAX_NOTES_READ, appendTo, mergeSave, notesPathFor, readNotes, replaceIn, writeNotes } from './notes'
-import type { ApiUsage } from './usage'
 import {
   appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf,
   trunkReplies, type Segment,
@@ -29,7 +30,7 @@ export type PageRenderer = (page: number) => Promise<string | null>
 type Start = { header: StoreHeader | null; system: StoreLine; carried?: StoreLine[] }
 
 /** Called with the token counts of every completed request. */
-export type UsageSink = (model: string, usage: ApiUsage) => void
+export type UsageSink = (model: string, usage: ReplyUsage) => void
 
 /**
  * The settings a session generates with, read fresh for every request. The
@@ -63,10 +64,7 @@ export interface WebTools {
 
 /** Whether the model already called `tool` somewhere in a conversation. */
 function usesTool(chain: StoreLine[], tool: string): boolean {
-  return chain.some((line) => {
-    const content = (line.raw as { content?: unknown } | null)?.content
-    return Array.isArray(content) && content.some((b: { type?: string; name?: string }) => b.type === 'tool_use' && b.name === tool)
-  })
+  return chain.some((line) => roleOf(line) === 'assistant' && replyOf(line).calls.some((call) => call.name === tool))
 }
 
 /** One open PDF and its context file. */
@@ -248,7 +246,6 @@ export class Session {
     const header: StoreHeader = {
       type: 'header',
       version: 2,
-      provider: 'anthropic',
       request: REQUEST,
       pdf: { sha256: this.sha256, pages },
       createdAt: new Date().toISOString(),
@@ -268,7 +265,7 @@ export class Session {
    * request continues the segment, so it reads the cached pages; the reply is
    * kept beside the trunk and stands in for these pages in later segments.
    */
-  private async summarize(client: Anthropic, segment: Segment): Promise<ApiResult<StoreLine>> {
+  private async summarize(client: Backend, segment: Segment): Promise<ApiResult<StoreLine>> {
     const last = segment.replies[segment.replies.length - 1]
     const from = segment.replies[0].meta.page ?? 1
     const to = last.meta.page ?? from
@@ -302,7 +299,10 @@ export class Session {
       const note = `${summaries}\n\n${carriedNote(pages[0].page ?? 0, pages[pages.length - 1].page ?? 0)}`
       const content = i === 0 ? [{ type: 'text' as const, text: note }, ...blocks] : blocks
       const user = newLine((lines.at(-1) ?? system).id, 'carried', page, { role: 'user', content })
-      lines.push(user, newLine(user.id, 'carried', page, { role: 'assistant', content: [{ type: 'text', text }] }))
+      const answer = newLine(user.id, 'carried', page, { role: 'assistant', content: [{ type: 'text', text }] })
+      // Written here as plain text in Anthropic's shape, whichever API the explanation first came from.
+      answer.meta.api_type = 'anthropic'
+      lines.push(user, answer)
     }
     return lines
   }
@@ -417,7 +417,7 @@ export class Session {
    * Summarises the segment that has just been filled, unless that was done. Asking for the next page does the
    * same; this is for stopping at the end of a segment with nothing left to do for it.
    */
-  async summarizeSegment(client: Anthropic, emit: Emit): Promise<ApiResult<true>> {
+  async summarizeSegment(client: Backend, emit: Emit): Promise<ApiResult<true>> {
     if (this.readonly) return { ok: false, code: 'error', message: '这份讲解是只读的。' }
     if (this.generating) return { ok: false, code: 'busy', message: '正在生成中。' }
     const { summary } = this.config()
@@ -433,7 +433,7 @@ export class Session {
   }
 
   /** Summarises a segment, telling the interface so on the page that comes after it. */
-  private async summarizeNoting(client: Anthropic, segment: Segment, page: number, emit: Emit): Promise<ApiResult<StoreLine>> {
+  private async summarizeNoting(client: Backend, segment: Segment, page: number, emit: Emit): Promise<ApiResult<StoreLine>> {
     const from = segment.replies[0].meta.page ?? 1
     const to = segment.replies.at(-1)?.meta.page ?? from
     emit({ lane: 'trunk', page, kind: 'summary', delta: from === to ? `第 ${from} 页` : `第 ${from}–${to} 页` })
@@ -444,7 +444,7 @@ export class Session {
 
   /** Extends the trunk by one page: page screenshot in, explanation out. */
   async generatePage(
-    client: Anthropic,
+    client: Backend,
     args: { page: number; total: number; imageBase64: string },
     emit: Emit,
   ): Promise<ApiResult<PageView>> {
@@ -502,7 +502,7 @@ export class Session {
 
   /** Adds a question to the end of one page's thread. The thread only sees the trunk up to that page. */
   async ask(
-    client: Anthropic,
+    client: Backend,
     args: { page: number; text: string; images?: ImageAttachment[] },
     emit: Emit,
   ): Promise<ApiResult<QaView[]>> {
@@ -514,7 +514,7 @@ export class Session {
 
   /** Writes another answer to the same question. The earlier answer, and what followed it, stay as another version. */
   async regenerateAnswer(
-    client: Anthropic,
+    client: Backend,
     args: { page: number; answerId: string },
     emit: Emit,
   ): Promise<ApiResult<QaView[]>> {
@@ -529,7 +529,7 @@ export class Session {
 
   /** Asks a reworded question in place of an earlier one. The earlier wording, and what followed it, stay as another version. */
   async editQuestion(
-    client: Anthropic,
+    client: Backend,
     args: { page: number; questionId: string; text: string; images?: ImageAttachment[] },
     emit: Emit,
   ): Promise<ApiResult<QaView[]>> {
@@ -591,7 +591,7 @@ export class Session {
 
   /** Sends a new question after `parent` and returns the thread with it and its answer at the end. */
   private async question(
-    client: Anthropic,
+    client: Backend,
     parent: string,
     page: number,
     text: string,
@@ -639,7 +639,7 @@ export class Session {
    * an unanswered message and a failed regeneration changes nothing.
    */
   private async complete(
-    client: Anthropic,
+    client: Backend,
     chain: StoreLine[],
     lane: 'trunk' | 'branch' | 'summary',
     page: number,
@@ -659,19 +659,24 @@ export class Session {
         // Worked out for every request: a tool the model has just called must be defined in the next one.
         const sent = [...chain, ...added]
         const tools = toolsFor({ search: web.search !== null, fetch: web.fetch !== null, clock: usesTool(sent, TIME_TOOL) })
-        const message = await streamReply(client, model, effort, cache, toRequest(sent), tools, dropStale, signal, (d) => {
-          if (lane !== 'summary') emit({ lane, page, ...d })
+        const turn = await client.send({
+          model, effort, cache, chain: sent, tools, dropStaleThinking: dropStale, signal,
+          onDelta: (d) => {
+            if (lane !== 'summary') emit({ lane, page, ...d })
+          },
         })
         // A refused request was still billed, so it counts too.
-        this.onUsage(model, message.usage)
-        if (message.stop_reason === 'refusal') {
+        if (turn.usage) this.onUsage(model, turn.usage)
+        if (turn.refused) {
           return { ok: false, code: 'refusal', message: '模型拒绝了这次请求，没有保存任何内容。' }
         }
-        const line = newLine((added.at(-1) ?? user).id, lane, page, message)
+        const line = newLine((added.at(-1) ?? user).id, lane, page, turn.raw)
+        // The reply has the shape of the API that wrote it, and says which.
+        line.meta.api_type = client.api
         line.meta.by = effort ? { profile, model, effort } : { profile, model }
         added.push(line)
-        const calls = message.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
-        if (message.stop_reason !== 'tool_use' || calls.length === 0) break
+        const calls = turn.calls
+        if (calls.length === 0) break
         if (round >= MAX_TOOL_ROUNDS) {
           return { ok: false, code: 'error', message: '模型连续查看页面的次数过多，已停止，没有保存任何内容。' }
         }

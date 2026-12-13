@@ -1,6 +1,5 @@
-import type { CacheActivity, PageView, QaView } from '../../shared/types'
-
-const TTL_MS = { '5m': 5 * 60_000, '1h': 60 * 60_000 } as const
+import { TTL_MS } from '../../shared/cache'
+import type { CacheActivity, CacheTtl, PageView, QaView } from '../../shared/types'
 
 /** The most recent reply that read from or wrote to the prompt cache. */
 export function lastCacheActivity(trunk: PageView[], branches: Record<number, QaView[]>): CacheActivity | null {
@@ -19,7 +18,7 @@ export type CacheStatus =
   | { state: 'warm'; activity: CacheActivity; remainingMs: number; fraction: number }
 
 /** Whether the cached prefix is still alive at `now`, given the retention time in the settings. */
-export function cacheStatus(activity: CacheActivity | null, ttl: '5m' | '1h', now: number): CacheStatus {
+export function cacheStatus(activity: CacheActivity | null, ttl: CacheTtl, now: number): CacheStatus {
   if (!activity) return { state: 'none' }
   const total = TTL_MS[ttl]
   const remainingMs = new Date(activity.at).getTime() + total - now

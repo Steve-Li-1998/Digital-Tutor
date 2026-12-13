@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
-  ApiProfile, ApiType, CacheSettings, Effort, GenerationSettings, SearchProvider, SummarySettings, WebSettings, SettingsDraft, SettingsView,
+  ApiProfile, ApiType, Effort, GenerationSettings, SearchProvider, SummarySettings, WebSettings, SettingsDraft, SettingsView,
 } from '../shared/types'
 import { EFFORTS } from '../shared/types'
+import { fitCache } from '../shared/cache'
 import { PREVIOUS_SYSTEM_PROMPTS } from './config'
 import { DEFAULT_EFFORT, DEFAULT_MODEL, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
 
@@ -21,7 +22,6 @@ export interface StoredSettings {
   activeProfileId: string
   systemPrompt: string
   pagePrompt: string
-  cache: CacheSettings
   generation: GenerationSettings
   summary: SummarySettings
   web: WebSettings
@@ -38,16 +38,15 @@ export const MIN_SEGMENT_PAGES = 5
 export const MAX_SEGMENT_PAGES = 100
 
 /** Interface types the app can actually talk to. */
-export const SUPPORTED_API_TYPES: ApiType[] = ['anthropic']
-const API_TYPES: ApiType[] = ['anthropic', 'openai', 'gemini']
+export const SUPPORTED_API_TYPES: ApiType[] = ['anthropic', 'openai', 'openai-responses']
+const API_TYPES: ApiType[] = ['anthropic', 'openai', 'openai-responses', 'gemini']
 
 export function defaultSettings(): StoredSettings {
   return {
-    profiles: [{ id: 'default', name: 'Anthropic', apiType: 'anthropic', urlMode: 'base', url: '', model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, effortEnabled: true }],
+    profiles: [{ id: 'default', name: 'Anthropic', apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, effortEnabled: true }],
     activeProfileId: 'default',
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     pagePrompt: DEFAULT_PAGE_PROMPT,
-    cache: { enabled: true, ttl: '5m' },
     // Nothing is generated (and nothing is spent) until the reader presses start, unless they opt in.
     generation: { mode: 'all', ahead: 3, autoStart: false },
     // Long PDFs are cut into segments so that no request has to carry every page.
@@ -65,17 +64,21 @@ export function normalize(raw: unknown): StoredSettings {
   const input = raw as Record<string, unknown>
   const seen = new Set<string>()
   const profiles: StoredProfile[] = []
+  // Caching used to be one setting for all profiles: a profile saved then starts with what that said.
+  const shared = typeof input.cache === 'object' && input.cache !== null ? (input.cache as Record<string, unknown>) : null
   for (const item of Array.isArray(input.profiles) ? input.profiles : []) {
     if (typeof item !== 'object' || item === null) continue
     const p = item as Record<string, unknown>
     const id = text(p.id).trim()
     if (!id || seen.has(id)) continue
     seen.add(id)
+    // Settings saved before this field existed are Anthropic profiles.
+    const apiType = API_TYPES.includes(p.apiType as ApiType) ? (p.apiType as ApiType) : 'anthropic'
     profiles.push({
       id,
       name: text(p.name).trim() || '未命名',
-      // Settings saved before this field existed are Anthropic profiles.
-      apiType: API_TYPES.includes(p.apiType as ApiType) ? (p.apiType as ApiType) : 'anthropic',
+      apiType,
+      cache: fitCache(apiType, typeof p.cache === 'object' && p.cache !== null ? (p.cache as Record<string, unknown>) : shared),
       urlMode: p.urlMode === 'full' ? 'full' : 'base',
       url: text(p.url).trim(),
       model: text(p.model).trim() || DEFAULT_MODEL,
@@ -85,7 +88,6 @@ export function normalize(raw: unknown): StoredSettings {
   }
   if (profiles.length === 0) profiles.push(...base.profiles)
   const active = text(input.activeProfileId)
-  const cache = (typeof input.cache === 'object' && input.cache !== null ? input.cache : {}) as Record<string, unknown>
   const generation = (
     typeof input.generation === 'object' && input.generation !== null ? input.generation : {}
   ) as Record<string, unknown>
@@ -103,10 +105,6 @@ export function normalize(raw: unknown): StoredSettings {
     systemPrompt:
       text(input.systemPrompt).trim() && !PREVIOUS_SYSTEM_PROMPTS.includes(text(input.systemPrompt)) ? text(input.systemPrompt) : base.systemPrompt,
     pagePrompt: text(input.pagePrompt).trim() ? text(input.pagePrompt) : base.pagePrompt,
-    cache: {
-      enabled: typeof cache.enabled === 'boolean' ? cache.enabled : base.cache.enabled,
-      ttl: cache.ttl === '1h' ? '1h' : '5m',
-    },
     generation: {
       mode: generation.mode === 'ahead' ? 'ahead' : 'all',
       ahead: Number.isFinite(ahead) ? Math.min(50, Math.max(0, ahead)) : base.generation.ahead,

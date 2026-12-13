@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { describe, expect, it } from 'vitest'
 import type { StreamEvent } from '../shared/types'
+import { anthropicBackend, type Backend } from './backend'
 import { Session, type RunConfig } from './session'
 import { notesPathFor } from './notes'
 import { loadStore, storePathFor } from './store'
@@ -48,7 +49,7 @@ type Use = { use: string; input: Record<string, unknown> }
 type Many = { many: Array<{ name: string; input: Record<string, unknown> }> }
 
 /** A stand-in client: each call takes the next scripted outcome and records the request. */
-function fakeClient(script: Array<'fail' | 'refuse' | 'bound' | string | Look | Use | Many>, seen: SeenRequest[]): Anthropic {
+function fakeClient(script: Array<'fail' | 'refuse' | 'bound' | string | Look | Use | Many>, seen: SeenRequest[]): Backend {
   const messages = {
       stream(params: SeenRequest) {
         seen.push(unstamp(structuredClone(params)))
@@ -82,7 +83,7 @@ function fakeClient(script: Array<'fail' | 'refuse' | 'bound' | string | Look | 
       },
   }
   // Requests that ask for stale thinking to be dropped go through the beta endpoint.
-  return { messages, beta: { messages } } as unknown as Anthropic
+  return anthropicBackend({ messages, beta: { messages } } as unknown as Anthropic)
 }
 
 function tmpPdf(): string {
@@ -140,7 +141,11 @@ describe('Session', () => {
 
     const stored = loadStore(storePathFor(pdf))
     // The header describes the file, not who wrote it: that is on each reply.
-    expect(stored.header).toMatchObject({ type: 'header', provider: 'anthropic', pdf: { pages: 2 } })
+    expect(stored.header).toMatchObject({ type: 'header', pdf: { pages: 2 } })
+    // The file as a whole names no API: each reply says its own.
+    expect(stored.header).not.toHaveProperty('provider')
+    expect(stored.lines.filter((l) => (l.raw as { role: string }).role === 'assistant').map((l) => l.meta.api_type)).toEqual(['anthropic'])
+    expect(stored.lines.filter((l) => (l.raw as { role: string }).role !== 'assistant').every((l) => l.meta.api_type === undefined)).toBe(true)
     expect(stored.header).not.toHaveProperty('model')
     expect(stored.lines[2].meta.by).toEqual({ profile: 'Profile A', model: 'model-a', effort: 'medium' })
     expect(stored.lines.map((l) => [l.meta.lane, (l.raw as { role: string }).role])).toEqual([
@@ -169,8 +174,8 @@ describe('Session', () => {
     await session.generatePage(client, page(1), noEmit)
     await session.generatePage(client, page(2), noEmit)
     expect(used).toEqual([
-      ['model-a', { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 40, cache_creation_input_tokens: 9 }],
-      ['model-a', { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 40, cache_creation_input_tokens: 9 }],
+      ['model-a', { requests: 1, input: 7, output: 3, cacheRead: 40, cacheWrite5m: 9, cacheWrite1h: 0 }],
+      ['model-a', { requests: 1, input: 7, output: 3, cacheRead: 40, cacheWrite5m: 9, cacheWrite1h: 0 }],
     ])
   })
 
@@ -1125,8 +1130,8 @@ describe('Session', () => {
     const before = readFileSync(storePathFor(pdf), 'utf8')
 
     // A client that keeps streaming until it is aborted.
-    const hanging = (seen: AbortSignal[]): Anthropic =>
-      ({
+    const hanging = (seen: AbortSignal[]): Backend =>
+      anthropicBackend({
         messages: {
           stream(_params: unknown, options: { signal: AbortSignal }) {
             seen.push(options.signal)
@@ -1139,7 +1144,7 @@ describe('Session', () => {
             }
           },
         },
-      }) as unknown as Anthropic
+      } as unknown as Anthropic)
     const signals: AbortSignal[] = []
     const asking = session.ask(hanging(signals), { page: 1, text: 'Q1' }, noEmit)
     await new Promise((resolve) => setTimeout(resolve, 10))

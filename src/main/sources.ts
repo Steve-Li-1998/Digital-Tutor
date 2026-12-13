@@ -1,5 +1,6 @@
 import type { Source, StoreLine } from '../shared/types'
 import { FETCH_TOOL, SEARCH_TOOL } from './config'
+import { replyOf } from './replies'
 import { roleOf } from './store'
 
 // Everything the model gets from the web carries a number in square brackets.
@@ -42,13 +43,13 @@ export function sourcesIn(chain: StoreLine[]): Source[] {
   const tools = new Map<string, string>()
   const sources: Source[] = []
   for (const line of chain) {
+    if (roleOf(line) === 'assistant') {
+      for (const call of replyOf(line).calls) tools.set(call.id, call.name)
+      continue
+    }
     const content = (line.raw as { content?: unknown } | null)?.content
     if (!Array.isArray(content)) continue
-    for (const block of content as Array<{ type?: string; id?: string; name?: string; tool_use_id?: string; is_error?: boolean; content?: unknown }>) {
-      if (roleOf(line) === 'assistant') {
-        if (block.type === 'tool_use' && block.id && block.name) tools.set(block.id, block.name)
-        continue
-      }
+    for (const block of content as Array<{ type?: string; tool_use_id?: string; is_error?: boolean; content?: unknown }>) {
       if (block.type !== 'tool_result' || block.is_error || typeof block.content !== 'string') continue
       const tool = tools.get(block.tool_use_id ?? '')
       if (tool === SEARCH_TOOL) {

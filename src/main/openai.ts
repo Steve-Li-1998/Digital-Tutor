@@ -1,0 +1,252 @@
+import OpenAI, { type ClientOptions } from 'openai'
+import type { CacheSettings, Effort, StoreLine } from '../shared/types'
+import { apiOf, readReply, replyOf, type Reply } from './replies'
+import type { Delta, ToolDefinition } from './claude'
+
+// Adapter between the stored conversation and OpenAI's two APIs: Chat Completions, which most other
+// providers speak too, and Responses. Messages the app writes itself (pages, questions, tool results) are
+// stored in one form whatever the API, so they are translated here on the way out; a reply is stored as
+// the API returned it, and one written by another API is translated as well. What cannot cross is
+// thinking: it belongs to the API and model that wrote it.
+
+/**
+ * Builds a client for one API profile.
+ * - no URL: the official endpoint;
+ * - base URL: used as it is, the SDK appends `/chat/completions` or `/responses` (so it usually ends in `/v1`);
+ * - full URL: every request is sent to exactly that address.
+ */
+export function makeOpenAI(profile: { urlMode: 'base' | 'full'; url: string }, apiKey: string | null): OpenAI {
+  // The SDK refuses to start without a key; a request without one is stopped before it gets here.
+  const options: ClientOptions = { apiKey: apiKey || process.env['OPENAI_API_KEY'] || 'missing' }
+  const url = profile.url.trim()
+  if (url && profile.urlMode === 'base') options.baseURL = url.replace(/\/+$/, '')
+  if (url && profile.urlMode === 'full') options.fetch = (_input, init) => fetch(url, init)
+  return new OpenAI(options)
+}
+
+type Part = { type?: string; text?: string; source?: { type?: string; media_type?: string; data?: string } }
+type ToolResult = { type?: string; tool_use_id?: string; content?: unknown; is_error?: boolean }
+
+const dataUrl = (part: Part): string | null =>
+  part.type === 'image' && part.source?.type === 'base64' && part.source.data ? `data:${part.source.media_type};base64,${part.source.data}` : null
+
+/** The parts of a message the app wrote: its own content, and the tool results among it. */
+function userParts(raw: unknown): { parts: Part[]; results: ToolResult[] } {
+  const content = (raw as { content?: unknown }).content
+  if (typeof content === 'string') return { parts: [{ type: 'text', text: content }], results: [] }
+  const blocks = Array.isArray(content) ? (content as Array<Part & ToolResult>) : []
+  return { parts: blocks.filter((b) => b.type !== 'tool_result'), results: blocks.filter((b) => b.type === 'tool_result') }
+}
+
+/** A tool result's text and images. A result is plain text, or parts like a message's. */
+function resultParts(result: ToolResult): Part[] {
+  if (typeof result.content === 'string') return [{ type: 'text', text: result.content }]
+  return Array.isArray(result.content) ? (result.content as Part[]) : []
+}
+
+const textOf = (parts: Part[]): string => parts.filter((p) => p.type === 'text').map((p) => p.text ?? '').join('\n\n')
+
+// ---- Chat Completions ----
+
+type ChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam
+type ChatPart = OpenAI.Chat.Completions.ChatCompletionContentPart
+
+function chatParts(parts: Part[]): ChatPart[] {
+  return parts.flatMap((part): ChatPart[] => {
+    const url = dataUrl(part)
+    if (url) return [{ type: 'image_url', image_url: { url } }]
+    return part.type === 'text' && part.text ? [{ type: 'text', text: part.text }] : []
+  })
+}
+
+/** The conversation as Chat Completions takes it. */
+export function toChatMessages(chain: StoreLine[]): ChatMessage[] {
+  const messages: ChatMessage[] = []
+  for (const line of chain) {
+    const raw = line.raw as { role?: string; content?: unknown }
+    if (raw.role === 'system') messages.push({ role: 'system', content: String(raw.content) })
+    else if (raw.role === 'assistant') {
+      const reply = replyOf(line)
+      messages.push({
+        role: 'assistant',
+        content: reply.text || null,
+        ...(reply.calls.length
+          ? { tool_calls: reply.calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } })) }
+          : {}),
+      })
+    } else {
+      const { parts, results } = userParts(raw)
+      // A tool's answer can only be text here. Images it returned (a page of the PDF) follow in a message of
+      // their own, after all the answers: those have to come right after the calls.
+      const shown: ChatPart[] = []
+      for (const result of results) {
+        const answer = resultParts(result)
+        const images = chatParts(answer.filter((p) => p.type === 'image'))
+        messages.push({ role: 'tool', tool_call_id: result.tool_use_id ?? '', content: textOf(answer) || (images.length ? '图片见下一条消息。' : '') })
+        shown.push(...images)
+      }
+      if (shown.length) messages.push({ role: 'user', content: [{ type: 'text', text: '以上工具返回的图片：' }, ...shown] })
+      const content = chatParts(parts)
+      if (content.length) messages.push({ role: 'user', content: content.every((p) => p.type === 'text') ? content.map((p) => (p as { text: string }).text).join('\n\n') : content })
+    }
+  }
+  return messages
+}
+
+/**
+ * What a profile's cache setting means for the Responses API. OpenAI caches by itself and keeps a prompt for
+ * 30 minutes, so that lifetime sends nothing. The long one asks for 12 hours; switched off, the request
+ * names no place to cache at, which leaves it uncached. Both need a model that knows these options
+ * (GPT-5.6 or later). Chat Completions has no such choice and other providers may refuse the field, so
+ * there nothing is ever sent.
+ */
+export function responseCacheOptions(cache: CacheSettings): { prompt_cache_options?: { mode?: 'explicit'; ttl?: '12h' } } {
+  if (!cache.enabled) return { prompt_cache_options: { mode: 'explicit' } }
+  return cache.ttl === '12h' ? { prompt_cache_options: { ttl: '12h' } } : {}
+}
+
+export interface OpenAiArgs {
+  model: string
+  effort: Effort | null
+  cache: CacheSettings
+  chain: StoreLine[]
+  tools: ToolDefinition[]
+  signal: AbortSignal
+  onDelta: (delta: Delta) => void
+}
+
+/** Streams one reply through Chat Completions and resolves with the completion put together from the stream. */
+export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ raw: unknown; reply: Reply }> {
+  const stream = await client.chat.completions.create(
+    {
+      model: args.model,
+      messages: toChatMessages(args.chain),
+      tools: args.tools.map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown> } })),
+      stream: true,
+      stream_options: { include_usage: true },
+      // Without an effort the model uses its own default. Models that do not reason refuse the field.
+      ...(args.effort ? { reasoning_effort: args.effort } : {}),
+    },
+    { signal: args.signal },
+  )
+  const message: { role: 'assistant'; content: string | null; refusal?: string; reasoning_content?: string; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> } = {
+    role: 'assistant',
+    content: null,
+  }
+  const completion: { id?: string; object: string; created?: number; model?: string; usage?: unknown; finish_reason: string | null } = { object: 'chat.completion', finish_reason: null }
+  for await (const chunk of stream) {
+    completion.id ??= chunk.id
+    completion.created ??= chunk.created
+    completion.model ??= chunk.model
+    if (chunk.usage) completion.usage = chunk.usage
+    const choice = chunk.choices?.[0]
+    if (!choice) continue
+    if (choice.finish_reason) completion.finish_reason = choice.finish_reason
+    // The reasoning is not part of the API: providers that show it send it under one of these names.
+    const delta = choice.delta as typeof choice.delta & { reasoning_content?: unknown; reasoning?: unknown }
+    const thinking = typeof delta.reasoning_content === 'string' ? delta.reasoning_content : typeof delta.reasoning === 'string' ? delta.reasoning : ''
+    if (thinking) {
+      message.reasoning_content = (message.reasoning_content ?? '') + thinking
+      args.onDelta({ kind: 'thinking', delta: thinking })
+    }
+    if (delta.content) {
+      message.content = (message.content ?? '') + delta.content
+      args.onDelta({ kind: 'text', delta: delta.content })
+    }
+    if (delta.refusal) message.refusal = (message.refusal ?? '') + delta.refusal
+    for (const part of delta.tool_calls ?? []) {
+      const calls = (message.tool_calls ??= [])
+      const call = (calls[part.index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } })
+      if (part.id) call.id = part.id
+      if (part.function?.name) call.function.name += part.function.name
+      if (part.function?.arguments) call.function.arguments += part.function.arguments
+    }
+  }
+  if (message.tool_calls) message.tool_calls = message.tool_calls.filter(Boolean)
+  const { finish_reason, ...rest } = completion
+  // `role` is how the store tells a reply from the other lines.
+  const raw = { role: 'assistant', ...rest, choices: [{ index: 0, finish_reason, message }] }
+  return { raw, reply: readReply('openai', raw) }
+}
+
+// ---- Responses ----
+
+type InputItem = OpenAI.Responses.ResponseInputItem
+type InputContent = OpenAI.Responses.ResponseInputContent
+
+function inputParts(parts: Part[]): InputContent[] {
+  return parts.flatMap((part): InputContent[] => {
+    const url = dataUrl(part)
+    if (url) return [{ type: 'input_image', image_url: url, detail: 'auto' }]
+    return part.type === 'text' && part.text ? [{ type: 'input_text', text: part.text }] : []
+  })
+}
+
+/** The conversation as the Responses API takes it: the system prompt apart, the rest a list of items. */
+export function toResponseInput(chain: StoreLine[], model: string): { instructions: string; input: InputItem[] } {
+  let instructions = ''
+  const input: InputItem[] = []
+  for (const line of chain) {
+    const raw = line.raw as { role?: string; content?: unknown; output?: unknown }
+    if (raw.role === 'system') instructions = String(raw.content)
+    else if (raw.role === 'assistant') {
+      if (apiOf(line) === 'openai-responses' && Array.isArray(raw.output)) {
+        // Its own items go back as they came. The reasoning among them only means something to the model
+        // that wrote it, so another model gets the rest.
+        const same = line.meta.by?.model === model
+        input.push(...(raw.output as InputItem[]).filter((item) => same || (item as { type?: string }).type !== 'reasoning'))
+        continue
+      }
+      const reply = replyOf(line)
+      if (reply.text) input.push({ role: 'assistant', content: reply.text })
+      for (const call of reply.calls) input.push({ type: 'function_call', call_id: call.id, name: call.name, arguments: JSON.stringify(call.input ?? {}) })
+    } else {
+      const { parts, results } = userParts(raw)
+      for (const result of results) {
+        const answer = resultParts(result)
+        const output = answer.some((p) => p.type === 'image') ? inputParts(answer) : textOf(answer)
+        input.push({ type: 'function_call_output', call_id: result.tool_use_id ?? '', output: output as string })
+      }
+      const content = inputParts(parts)
+      if (content.length) input.push({ role: 'user', content })
+    }
+  }
+  return { instructions, input }
+}
+
+/** Streams one reply through the Responses API and resolves with the response as it came back. */
+export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<{ raw: unknown; reply: Reply }> {
+  const { instructions, input } = toResponseInput(args.chain, args.model)
+  const stream = await client.responses.create(
+    {
+      model: args.model,
+      instructions,
+      input,
+      tools: args.tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown>, strict: false })),
+      stream: true,
+      // Nothing is kept on OpenAI's side: the conversation lives in the context file and is sent each time.
+      store: false,
+      ...responseCacheOptions(args.cache),
+      // With an effort the model reasons: a summary of the reasoning is shown, and the reasoning itself comes
+      // back sealed so that it can be handed to the model again. Models that do not reason refuse these fields.
+      ...(args.effort ? { reasoning: { effort: args.effort, summary: 'auto' as const }, include: ['reasoning.encrypted_content' as const] } : {}),
+    },
+    { signal: args.signal },
+  )
+  let response: unknown = null
+  let summaries = 0
+  for await (const event of stream) {
+    if (event.type === 'response.output_text.delta') args.onDelta({ kind: 'text', delta: event.delta })
+    else if (event.type === 'response.reasoning_summary_part.added') {
+      // A summary comes in parts: a blank line between them, as they are stored.
+      if (summaries++ > 0) args.onDelta({ kind: 'thinking', delta: '\n\n' })
+    } else if (event.type === 'response.reasoning_summary_text.delta') args.onDelta({ kind: 'thinking', delta: event.delta })
+    else if (event.type === 'response.completed' || event.type === 'response.incomplete') response = event.response
+    else if (event.type === 'response.failed') throw new Error(event.response.error?.message || '接口报告这次生成失败，没有说明原因。')
+    else if (event.type === 'error') throw new Error(event.message || '接口返回了错误。')
+  }
+  if (!response) throw new Error('接口的回复没有正常结束。')
+  // `role` is how the store tells a reply from the other lines.
+  const raw = { role: 'assistant', ...(response as object) }
+  return { raw, reply: readReply('openai-responses', raw) }
+}
