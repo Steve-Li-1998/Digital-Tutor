@@ -14,7 +14,6 @@ const api: TutorApi = {
   editQuestion: (args) => ipcRenderer.invoke('editQuestion', args),
   deleteQuestion: (args) => ipcRenderer.invoke('deleteQuestion', args),
   switchVersion: (args) => ipcRenderer.invoke('switchVersion', args),
-  setGeneration: (generation) => ipcRenderer.invoke('setGeneration', generation),
   copyText: (text) => ipcRenderer.invoke('copyText', text),
   getSettings: () => ipcRenderer.invoke('getSettings'),
   saveSettings: (draft) => ipcRenderer.invoke('saveSettings', draft),

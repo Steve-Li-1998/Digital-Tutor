@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
-  ApiResult, DocState, GenerationSettings, ImageAttachment, PageView, QaView, SettingsView,
+  ApiResult, DocState, ImageAttachment, PageView, QaView, SettingsView,
 } from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply } from './components/AiPanel'
 import { lastCacheActivity } from './cacheStatus'
@@ -292,12 +292,6 @@ export function App() {
     else setAskError(result.message)
   }
 
-  const changeGeneration = async (generation: GenerationSettings): Promise<void> => {
-    const result = await window.tutor.setGeneration(generation)
-    if (result.ok) setSettings(result.value)
-    else setGenError(result.message)
-  }
-
   if (!doc || !pdf) {
     return (
       <div className="welcome">
@@ -340,7 +334,7 @@ export function App() {
         <div className="notice error">
           <Icon name="alert" size={16} />
           <div>
-            <p>当前这组 API 配置没有可用的密钥，或密钥无效。</p>
+            <p>{genError ?? askError ?? '当前这组 API 配置没有可用的密钥，或密钥无效。'}</p>
             <button className="link" onClick={() => setShowSettings(true)}>
               打开设置
             </button>
@@ -413,8 +407,6 @@ export function App() {
           generationDone={generationDone}
           generationIdle={generationIdle}
           generationStopped={!paused && (genError !== null || needKey)}
-          generation={settings?.generation ?? null}
-          onGeneration={(generation) => void changeGeneration(generation)}
           onSwitchVersion={(id, direction) => void switchVersion(id, direction)}
           paused={paused}
           pausing={pausing}

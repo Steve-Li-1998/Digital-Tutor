@@ -13,6 +13,9 @@ const API_TYPES: Array<{ value: ApiType; label: string; supported: boolean }> = 
   { value: 'gemini', label: 'Gemini', supported: false },
 ]
 
+/** Shown as dots in the key field when a key is saved. It is not the key and is never sent anywhere. */
+const SAVED_KEY_MASK = '•'.repeat(24)
+
 interface Props {
   onClose: () => void
   onSaved: (view: SettingsView) => void
@@ -26,10 +29,10 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [systemPrompt, setSystemPrompt] = useState('')
   const [pagePrompt, setPagePrompt] = useState('')
   const [cache, setCache] = useState<CacheSettings>({ enabled: true, ttl: '5m' })
-  // Chosen in the panel header, not here; kept only so saving this page does not change it.
   const [generation, setGeneration] = useState<GenerationSettings>({ mode: 'all', ahead: 3 })
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [keyFocused, setKeyFocused] = useState(false)
 
   useEffect(() => {
     void window.tutor.getSettings().then((loaded) => {
@@ -91,8 +94,11 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     else setError(result.message)
   }
 
+  // A saved key never comes back to the interface. Its field shows a row of dots as a stand-in,
+  // which gives way to an empty box as soon as the field is focused to type a new key.
+  const showMask = selected.hasKey && selected.key === undefined && !keyFocused
   const keyPlaceholder =
-    selected.key === null ? '保存后将清除' : selected.hasKey ? '已保存；留空则不修改' : '未保存；留空则使用环境变量'
+    selected.key === null ? '保存后将清除' : selected.hasKey ? '输入新密钥以替换；留空则保持不变' : '未保存；留空则使用环境变量'
 
   return (
     <div className="settings" role="dialog" aria-label="设置">
@@ -186,12 +192,17 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                 <span>API Key</span>
                 <input
                   type="password"
-                  value={selected.key ?? ''}
+                  value={showMask ? SAVED_KEY_MASK : (selected.key ?? '')}
+                  onFocus={() => setKeyFocused(true)}
+                  onBlur={() => setKeyFocused(false)}
                   onChange={(e) => patch({ key: e.target.value === '' ? undefined : e.target.value })}
                   placeholder={keyPlaceholder}
                   autoComplete="off"
+                  aria-describedby="key-note"
                 />
-                <small className="muted">密钥保存在系统凭据管理器里，不会写入设置文件。</small>
+                <small className="muted" id="key-note">
+                  {selected.hasKey && selected.key === undefined ? '已保存。' : ''}密钥保存在系统凭据管理器里，不会写入设置文件。
+                </small>
               </label>
 
               <div className="profile-actions">
@@ -213,6 +224,34 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               </div>
             </div>
           </div>
+        </section>
+
+        <section className="settings-section">
+          <h2>讲解生成方式</h2>
+          <p className="muted">讲解总是从第一页开始按顺序生成。这里决定打开课件后一次生成多少。</p>
+          <label className="check">
+            <input type="radio" name="generation-mode" checked={generation.mode === 'all'} onChange={() => setGeneration({ ...generation, mode: 'all' })} />
+            <span>打开课件后生成全部页</span>
+          </label>
+          <small className="muted option-note">翻到哪一页都不用等，但没看的页也会花费用。</small>
+          <label className="check">
+            <input type="radio" name="generation-mode" checked={generation.mode === 'ahead'} onChange={() => setGeneration({ ...generation, mode: 'ahead' })} />
+            <span>
+              按阅读进度生成，提前生成到当前页之后
+              <input
+                className="number-input"
+                type="number"
+                min={0}
+                max={50}
+                value={generation.ahead}
+                disabled={generation.mode !== 'ahead'}
+                onChange={(e) => setGeneration({ ...generation, ahead: Math.min(50, Math.max(0, Math.round(Number(e.target.value) || 0))) })}
+                aria-label="提前生成的页数"
+              />
+              页
+            </span>
+          </label>
+          <small className="muted option-note">只为读到的部分花费用。直接跳到后面的页时，需要先把中间的页补上，会等一会儿。</small>
         </section>
 
         <section className="settings-section">

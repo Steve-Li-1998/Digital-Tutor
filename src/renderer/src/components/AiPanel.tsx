@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { GenerationSettings, ImageAttachment, PageView, QaView, ReplyView } from '../../../shared/types'
+import type { ImageAttachment, PageView, QaView, ReplyView } from '../../../shared/types'
 import { imageFiles, sameImages, toAttachment } from '../images'
 import { ImageStrip } from './ImageStrip'
 import { Icon } from './Icon'
@@ -29,9 +29,6 @@ interface Props {
   generationIdle: boolean
   /** Generation stopped on an error (shown in the notice); nothing is running. */
   generationStopped: boolean
-  /** How far ahead explanations are generated; chosen right here in the header. */
-  generation: GenerationSettings | null
-  onGeneration: (generation: GenerationSettings) => void
   onSwitchVersion: (messageId: string, direction: -1 | 1) => void
   /** Automatic generation was interrupted by the reader. */
   paused: boolean
@@ -108,10 +105,7 @@ export function AiPanel(props: Props) {
   return (
     <aside className="ai">
       <header className="ai-head">
-        <div className="ai-head-left">
-          <span className="pill">第 {page} 页</span>
-          {props.generation && <GenerationSelect value={props.generation} onChange={props.onGeneration} />}
-        </div>
+        <span className="pill">第 {page} 页</span>
         {!generationDone && numPages > 0 && (
           <div className={props.paused || props.generationStopped ? 'gen-status paused' : 'gen-status'} role="status">
             {!props.paused && !props.generationIdle && !props.generationStopped && <Icon name="loader" size={14} spin />}
@@ -411,31 +405,6 @@ function VersionSwitch({ message, disabled, onSwitch }: { message: QaView; disab
         <Icon name="chevron-right" size={15} />
       </button>
     </span>
-  )
-}
-
-const AHEAD_CHOICES = [1, 3, 5, 10]
-
-/** How far ahead explanations are generated: everything at once, or a few pages past the one being read. */
-function GenerationSelect({ value, onChange }: { value: GenerationSettings; onChange: (next: GenerationSettings) => void }) {
-  const choices = AHEAD_CHOICES.includes(value.ahead) ? AHEAD_CHOICES : [...AHEAD_CHOICES, value.ahead].sort((a, b) => a - b)
-  return (
-    <select
-      className="gen-mode"
-      value={value.mode === 'all' ? 'all' : String(value.ahead)}
-      onChange={(e) =>
-        onChange(e.target.value === 'all' ? { ...value, mode: 'all' } : { mode: 'ahead', ahead: Number(e.target.value) })
-      }
-      aria-label="讲解生成方式"
-      title="讲解总是从第一页按顺序生成；这里决定一次生成多少"
-    >
-      <option value="all">生成全部页</option>
-      {choices.map((n) => (
-        <option key={n} value={n}>
-          生成到当前页后 {n} 页
-        </option>
-      ))}
-    </select>
   )
 }
 

@@ -4,9 +4,9 @@ import { join, resolve } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { Entry } from '@napi-rs/keyring'
 import type {
-  ApiResult, DocState, GenerationSettings, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
+  ApiResult, DocState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
-import { classifyError, makeClient } from './claude'
+import { NO_KEY, classifyError, makeClient } from './claude'
 import { PausedStore } from './paused'
 import { Session, type RunConfig } from './session'
 import { SettingsStore, type SecretStore } from './settings'
@@ -49,6 +49,11 @@ const keyring: SecretStore = {
 function getClient(): Anthropic {
   client ??= makeClient(settings.activeProfile(), settings.activeKey())
   return client
+}
+
+/** Whether a request can be sent at all: a saved key for the active profile, or one in the environment. */
+function hasKey(): boolean {
+  return Boolean(settings.activeKey() || process.env['ANTHROPIC_API_KEY'] || process.env['ANTHROPIC_AUTH_TOKEN'])
 }
 
 function runConfig(): RunConfig {
@@ -110,6 +115,7 @@ function registerIpc(): void {
     'generatePage',
     async (_e, args: { page: number; total: number; imageBase64: string }): Promise<ApiResult<PageView>> => {
       if (!session) return NO_SESSION
+      if (!hasKey()) return NO_KEY
       try {
         return await session.generatePage(getClient(), args, emit)
       } catch (error) {
@@ -135,6 +141,7 @@ function registerIpc(): void {
   ): void => {
     ipcMain.handle(channel, async (_e, args: A): Promise<ApiResult<QaView[]>> => {
       if (!session) return NO_SESSION
+      if (!hasKey()) return NO_KEY
       try {
         return await run(session, getClient(), args)
       } catch (error) {
@@ -166,14 +173,6 @@ function registerIpc(): void {
       }
     },
   )
-
-  ipcMain.handle('setGeneration', (_e, generation: GenerationSettings): ApiResult<SettingsView> => {
-    try {
-      return { ok: true, value: settings.setGeneration(generation) }
-    } catch (error) {
-      return failure(error)
-    }
-  })
 
   ipcMain.handle('copyText', async (_e, text: string): Promise<void> => {
     await clipboard.writeText(String(text))

@@ -270,7 +270,7 @@ button:disabled { cursor: default; }
 .reply-model { font-size: 11px; color: var(--ink-3); }
 
 .check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
-.check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.check input[type='checkbox'], .check input[type='radio'] { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
 .field.inline { margin-top: 14px; }
 .field select { padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 
@@ -424,10 +424,11 @@ button:disabled { cursor: default; }
 .placeholder .secondary { margin-top: 10px; }
 
 
-/* ---- panel header: page, generation mode ---- */
-.ai-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.gen-mode { min-width: 0; max-width: 170px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 12px; color: var(--ink-2); }
-.gen-mode:hover { color: var(--ink); }
 /* ---- "< 2 / 3 >" between versions of a message ---- */
 .version-switch { display: inline-flex; align-items: center; gap: 0; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .version-switch .msg-btn { width: 24px; }
+
+/* ---- generation mode in settings ---- */
+.option-note { display: block; margin: 2px 0 12px 24px; font-size: 12px; }
+.number-input { width: 64px; height: auto; margin: 0 6px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); text-align: center; }
+.number-input:disabled { color: var(--ink-3); background: var(--bg-app); }

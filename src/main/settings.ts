@@ -174,11 +174,6 @@ export class SettingsStore {
     })
   }
 
-  /** Changes only how far ahead explanations are generated. */
-  setGeneration(generation: GenerationSettings): SettingsView {
-    return this.save({ ...this.current, generation })
-  }
-
   /** Validates and saves a draft. Throws an Error with a user-facing message if it is invalid. */
   save(draft: SettingsDraft): SettingsView {
     const problem = validateDraft(draft)

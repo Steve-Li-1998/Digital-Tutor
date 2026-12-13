@@ -1,7 +1,8 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { makeClient } from './claude'
+import Anthropic from '@anthropic-ai/sdk'
+import { classifyError, makeClient } from './claude'
 
 interface Seen {
   path: string
@@ -60,5 +61,23 @@ describe('makeClient', () => {
     await makeClient({ urlMode: 'base', url: origin }, 'K3').messages.create(request)
     expect(seen[0].apiKey).toBe('K3')
     expect(seen[0].authorization).toBe('Bearer K3')
+  })
+})
+
+describe('classifyError', () => {
+  const apiError = (status: number, message: string) =>
+    Anthropic.APIError.generate(status, { type: 'error', error: { type: 'x', message } }, undefined, new Headers())
+
+  it('blames the key only when the API rejected it, and quotes what the API said', () => {
+    expect(classifyError(apiError(401, 'invalid x-api-key'))).toEqual({ code: 'auth', message: '接口拒绝了这个密钥（401）：invalid x-api-key' })
+  })
+  it('does not blame the key for a permission, model or quota problem', () => {
+    expect(classifyError(apiError(403, 'model not allowed'))).toMatchObject({ code: 'error', message: expect.stringContaining('403') })
+    expect(classifyError(apiError(404, 'model: nope'))).toMatchObject({ code: 'error', message: expect.stringContaining('model: nope') })
+    expect(classifyError(apiError(429, 'credit balance too low'))).toMatchObject({ code: 'error', message: expect.stringContaining('credit balance too low') })
+    expect(classifyError(apiError(500, 'overloaded'))).toMatchObject({ code: 'error' })
+  })
+  it('does not call an unrelated SDK error a missing key', () => {
+    expect(classifyError(new Anthropic.AnthropicError('stream ended unexpectedly'))).toEqual({ code: 'error', message: 'stream ended unexpectedly' })
   })
 })

@@ -222,8 +222,6 @@ export interface TutorApi {
   deleteQuestion(args: { page: number; questionId: string }): Promise<ApiResult<QaView[]>>
   /** Shows the previous (-1) or next (+1) version of a regenerated answer or an edited question. */
   switchVersion(args: { page: number; messageId: string; direction: -1 | 1 }): Promise<ApiResult<QaView[]>>
-  /** Changes how far ahead explanations are generated. */
-  setGeneration(generation: GenerationSettings): Promise<ApiResult<SettingsView>>
   copyText(text: string): Promise<void>
   getSettings(): Promise<SettingsView>
   saveSettings(draft: SettingsDraft): Promise<ApiResult<SettingsView>>

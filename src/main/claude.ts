@@ -139,15 +139,39 @@ export async function streamReply(
 
 export type FailureCode = 'auth' | 'aborted' | 'error'
 
+/** What the API itself said went wrong, when it said anything. */
+function apiDetail(error: InstanceType<typeof Anthropic.APIError>): string {
+  const body = error.error as { error?: { message?: unknown } } | undefined
+  const detail = typeof body?.error?.message === 'string' ? body.error.message : error.message
+  return detail ? `：${detail}` : ''
+}
+
+/**
+ * Turns a failure into a code and a message for the reader. `auth` means the
+ * key is the thing to fix (missing or rejected); the message always says
+ * which, and quotes the API's own words where there are any.
+ */
 export function classifyError(error: unknown): { code: FailureCode; message: string } {
   if (error instanceof Anthropic.APIUserAbortError) return { code: 'aborted', message: '已取消' }
-  if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
-    return { code: 'auth', message: 'API 密钥无效或没有权限。' }
+  if (error instanceof Anthropic.AuthenticationError) {
+    return { code: 'auth', message: `接口拒绝了这个密钥（401）${apiDetail(error)}` }
   }
-  if (error instanceof Anthropic.RateLimitError) return { code: 'error', message: '请求过于频繁，请稍后重试。' }
-  if (error instanceof Anthropic.APIConnectionError) return { code: 'error', message: '网络连接失败，请检查网络后重试。' }
-  if (error instanceof Anthropic.APIError) return { code: 'error', message: `接口错误 ${error.status ?? ''}：${error.message}` }
-  // Not an API error: the SDK could not find any credentials to send.
-  if (error instanceof Anthropic.AnthropicError) return { code: 'auth', message: '没有找到 API 密钥。' }
+  // The key was accepted but may not do this: usually the model or the endpoint is not available to it.
+  if (error instanceof Anthropic.PermissionDeniedError) {
+    return { code: 'error', message: `密钥有效，但没有权限（403）${apiDetail(error)}` }
+  }
+  if (error instanceof Anthropic.NotFoundError) {
+    return { code: 'error', message: `接口返回 404，通常是模型名或接口地址不对${apiDetail(error)}` }
+  }
+  if (error instanceof Anthropic.RateLimitError) return { code: 'error', message: `请求过于频繁或额度不足（429）${apiDetail(error)}` }
+  if (error instanceof Anthropic.APIConnectionError) return { code: 'error', message: '网络连接失败，请检查网络和接口地址后重试。' }
+  if (error instanceof Anthropic.APIError) return { code: 'error', message: `接口错误 ${error.status ?? ''}${apiDetail(error)}` }
   return { code: 'error', message: error instanceof Error ? error.message : String(error) }
 }
+
+/** The failure to report when a request cannot even be sent because no key is available. */
+export const NO_KEY = {
+  ok: false,
+  code: 'auth',
+  message: '这组 API 配置没有保存密钥，系统环境变量里也没有找到。',
+} as const
