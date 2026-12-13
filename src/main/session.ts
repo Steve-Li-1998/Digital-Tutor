@@ -289,6 +289,19 @@ export class Session {
     return this.complete(client, [...chainTo(this.lines, last.id), user], 'summary', to, () => {})
   }
 
+  /**
+   * Removes the summary messages of a segment from the file for good. Called once a page has been added to
+   * a segment that already had a summary: that summary no longer covers the segment and will never be sent.
+   */
+  private dropSummaries(system: StoreLine): void {
+    const stale = new Set(
+      this.lines.filter((l) => l.meta.lane === 'summary' && chainTo(this.lines, l.id)[0]?.id === system.id).map((l) => l.id),
+    )
+    if (stale.size === 0 || !this.header) return
+    this.lines = this.lines.filter((l) => !stale.has(l.id))
+    rewriteStore(this.storePath, this.header, this.lines, this.heads)
+  }
+
   /** The summaries of all closed segments, each covering only its own pages, as the text that opens a new segment. */
   private summariesText(): string {
     const parts = segmentsOf(this.lines).flatMap((s) => (s.summary ? [toDisplay(s.summary).text] : []))
@@ -420,6 +433,7 @@ export class Session {
       ]
       let start: Start | null = null
       let trunk: StoreLine[]
+      let outdated: StoreLine | null = null
       if (!this.header) {
         start = this.startRecords(args.total)
         trunk = [start.system]
@@ -437,10 +451,14 @@ export class Session {
         content.splice(1, 0, { type: 'text', text: this.summariesText() })
       } else {
         trunk = chainTo(this.lines, (current.replies.at(-1) ?? current.system).id)
+        // The segment goes on (its length was raised, or summaries were switched off): a summary written for
+        // it so far will not cover it any more.
+        outdated = current.system
       }
       const user = newLine(trunk[trunk.length - 1].id, 'trunk', args.page, { role: 'user', content })
       const reply = await this.complete(client, [...trunk, user], 'trunk', args.page, emit, start)
       if (!reply.ok) return reply
+      if (outdated) this.dropSummaries(outdated)
       return { ok: true, value: { page: args.page, ...this.display(reply.value) } }
     } finally {
       this.generating = false
