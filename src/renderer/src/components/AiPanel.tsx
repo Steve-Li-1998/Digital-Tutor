@@ -444,6 +444,14 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
+/** Local date and time to the minute, e.g. 2026-12-13 12:07. Empty when the time cannot be read. */
+function formatTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
 function Reply({ reply, streaming = false, actions }: { reply: ReplyView; streaming?: boolean; actions?: ReactNode }) {
   const thinkingOnly = streaming && !reply.text
   // The thinking summary is shown while the model is still thinking and folds
@@ -467,12 +475,17 @@ function Reply({ reply, streaming = false, actions }: { reply: ReplyView; stream
         </p>
       )}
       {reply.text && <Markdown text={reply.text} streaming={streaming} />}
-      {!streaming && (reply.model || actions) && (
+      {!streaming && (reply.model || reply.at || actions) && (
         <div className="reply-foot">
           {actions && <div className="msg-actions">{actions}</div>}
-          {reply.model && (
+          {(reply.model || reply.at) && (
             <span className="reply-model">
-              由 {reply.profile ? `${reply.profile} · ${reply.model}` : reply.model} 生成
+              {[
+                reply.model && `由 ${reply.profile ? `${reply.profile} · ${reply.model}` : reply.model} 生成`,
+                reply.at && formatTime(reply.at),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
           )}
         </div>

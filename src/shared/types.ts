@@ -74,6 +74,8 @@ export interface ReplyView {
   model?: string
   /** Name of the API profile the reply was requested through, when recorded. */
   profile?: string
+  /** When the reply was stored, as an ISO time. */
+  at?: string
   /** Set when the reply read from or wrote to the prompt cache. */
   cache?: CacheActivity
   /** Images attached to a question. */

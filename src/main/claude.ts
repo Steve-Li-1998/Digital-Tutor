@@ -71,6 +71,7 @@ export function toDisplay(line: StoreLine): ReplyView {
   const view: ReplyView = { thinking, text }
   if (images.length) view.images = images
   if (raw.role !== 'assistant') return view
+  view.at = line.at
   // Replies are stored as the full API response: it names the model and reports cache use.
   // Prefer what the app asked for: some gateways answer under a different model name.
   if (line.meta.by) {
