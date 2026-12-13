@@ -2,7 +2,8 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import Anthropic from '@anthropic-ai/sdk'
-import { classifyError, makeClient } from './claude'
+import { classifyError, makeClient, toDisplay } from './claude'
+import { newLine } from './store'
 
 interface Seen {
   path: string
@@ -79,5 +80,26 @@ describe('classifyError', () => {
   })
   it('does not call an unrelated SDK error a missing key', () => {
     expect(classifyError(new Anthropic.AnthropicError('stream ended unexpectedly'))).toEqual({ code: 'error', message: 'stream ended unexpectedly' })
+  })
+})
+
+describe('toDisplay usage', () => {
+  const reply = (usage: Record<string, unknown>) => newLine('p', 'branch', 1, { role: 'assistant', content: [{ type: 'text', text: 'A' }], usage })
+  const tokens = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 30 }
+
+  it('reads the token counts, splitting cache writes by how long they last', () => {
+    const view = toDisplay(reply({ ...tokens, cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 20 } }))
+    expect(view.usage).toEqual({ requests: 1, input: 10, output: 5, cacheRead: 100, cacheWrite5m: 10, cacheWrite1h: 20 })
+  })
+  it('passes on a cost the endpoint reported, and adds it up only when every request has one', () => {
+    expect(toDisplay(reply({ ...tokens, cost: 0.0123 })).usage?.reportedCost).toBe(0.0123)
+    expect(toDisplay(reply(tokens)).usage?.reportedCost).toBeUndefined()
+    const step = (usage: Record<string, unknown>) => {
+      const line = reply(usage)
+      line.meta.step = true
+      return line
+    }
+    expect(toDisplay(reply({ ...tokens, cost: 0.01 }), [step({ ...tokens, cost: 0.02 })]).usage).toMatchObject({ requests: 2, reportedCost: 0.03 })
+    expect(toDisplay(reply({ ...tokens, cost: 0.01 }), [step(tokens)]).usage?.reportedCost).toBeUndefined()
   })
 })

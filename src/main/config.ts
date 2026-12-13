@@ -13,11 +13,28 @@ export const REQUEST = {
 
 export const DEFAULT_EFFORT = 'medium'
 
+/** The default system prompt as it was before the current one. Settings that still hold it are moved to the new default. */
+export const PREVIOUS_SYSTEM_PROMPTS = [
+  `你是一位耐心的大学课程辅导老师，正在陪一名学生逐页学习一份 PDF 课件。
+
+对话的形式：
+- 带有课件页面截图的消息，表示学生翻到了这一页。请讲解这一页：它在讲什么、为什么重要、和前面内容的联系；遇到公式就解释每个符号的含义和公式背后的直觉；遇到图表就说明怎么读。像老师讲课那样讲清楚，而不是复述页面上的文字。如果这一页只是标题页、目录或过渡页，简短说明即可。
+- 纯文字消息是学生针对当前这一页提出的问题，直接回答他的问题。
+
+格式：
+- 用中文讲解，专业术语第一次出现时附上课件里的原文。
+- 用 Markdown 排版。数学公式用 LaTeX：行内公式写成 $...$，独立成行的公式写成 $$...$$。
+- 学生只能看到你的回答和课件本身，看不到这段说明。`,
+]
+
 export const DEFAULT_SYSTEM_PROMPT = `你是一位耐心的大学课程辅导老师，正在陪一名学生逐页学习一份 PDF 课件。
 
 对话的形式：
 - 带有课件页面截图的消息，表示学生翻到了这一页。请讲解这一页：它在讲什么、为什么重要、和前面内容的联系；遇到公式就解释每个符号的含义和公式背后的直觉；遇到图表就说明怎么读。像老师讲课那样讲清楚，而不是复述页面上的文字。如果这一页只是标题页、目录或过渡页，简短说明即可。
 - 纯文字消息是学生针对当前这一页提出的问题，直接回答他的问题。
+
+工具：
+- 你不知道今天的日期。遇到和时间有关的问题（“今天”“最近”“最新”、距离某个日期还有多久、某件事是否已经发生等），先用工具查询当前时间，再回答或搜索，不要凭记忆猜测日期。
 
 格式：
 - 用中文讲解，专业术语第一次出现时附上课件里的原文。
@@ -35,6 +52,7 @@ export function fillPagePrompt(template: string, page: number, total: number): s
 export const VIEW_PAGE_TOOL = 'view_page'
 
 export const NOTES_TOOL = 'notes'
+export const TIME_TOOL = 'current_time'
 export const SEARCH_TOOL = 'search_web'
 export const FETCH_TOOL = 'fetch_url'
 
@@ -68,6 +86,13 @@ const NOTES = {
   },
 }
 
+const TIME = {
+  name: TIME_TOOL,
+  description:
+    '查询当前的日期和时间（学生所在的时区）。你不知道今天是几号：回答任何与当前时间有关的问题，或搜索有时效性的内容之前，先调用它，不要凭记忆猜测日期。',
+  input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
+}
+
 const SEARCH = {
   name: SEARCH_TOOL,
   description:
@@ -96,11 +121,22 @@ const FETCH = {
 /**
  * The tools offered with every request. They are not stored with the
  * conversation: each request carries them as the app has them now. The page
- * viewer and the notes are always there; the web tools only when the reader
+ * viewer, the notes and the clock are always there; the web tools only when the reader
  * switched them on.
  */
 export function toolsFor(web: { search: boolean; fetch: boolean }): Array<{ name: string; description: string; input_schema: object }> {
-  return [VIEW_PAGE, NOTES, ...(web.search ? [SEARCH] : []), ...(web.fetch ? [FETCH] : [])]
+  return [VIEW_PAGE, NOTES, TIME, ...(web.search ? [SEARCH] : []), ...(web.fetch ? [FETCH] : [])]
+}
+
+const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
+
+/** The date and time as the clock tool tells the model: local time, with the offset from UTC and the time zone. */
+export function describeTime(now: Date, zone: string = Intl.DateTimeFormat().resolvedOptions().timeZone): string {
+  const two = (n: number): string => String(n).padStart(2, '0')
+  const minutes = -now.getTimezoneOffset()
+  const offset = `UTC${minutes < 0 ? '-' : '+'}${two(Math.floor(Math.abs(minutes) / 60))}:${two(Math.abs(minutes) % 60)}`
+  const date = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
+  return `现在是 ${date} ${WEEKDAYS[now.getDay()]} ${two(now.getHours())}:${two(now.getMinutes())}（${offset}，时区 ${zone}）。`
 }
 
 /** How many results a search returns when the model does not say. */

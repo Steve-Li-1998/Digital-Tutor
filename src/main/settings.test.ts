@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { SettingsDraft } from '../shared/types'
-import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, fillPagePrompt } from './config'
+import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, fillPagePrompt, PREVIOUS_SYSTEM_PROMPTS } from './config'
 import { SettingsStore, defaultSettings, normalize, validateDraft, type SecretStore } from './settings'
 
 class MemorySecrets implements SecretStore {
@@ -43,6 +43,11 @@ describe('normalize', () => {
   it('falls back to defaults for junk', () => {
     expect(normalize(null)).toEqual(defaultSettings())
     expect(normalize({ profiles: 'x', systemPrompt: '  ' })).toEqual(defaultSettings())
+  })
+  it('moves a system prompt that was never changed to the new default, and keeps one the reader wrote', () => {
+    expect(normalize({ systemPrompt: PREVIOUS_SYSTEM_PROMPTS[0] }).systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT)
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('查询当前时间')
+    expect(normalize({ systemPrompt: PREVIOUS_SYSTEM_PROMPTS[0] + '\n我加的一句' }).systemPrompt).toContain('我加的一句')
   })
   it('drops broken and duplicate profiles and repairs the active id', () => {
     const result = normalize({

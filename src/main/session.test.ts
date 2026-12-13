@@ -770,9 +770,9 @@ describe('Session', () => {
       }
       const search = async (): Promise<never[]> => []
       const fetch = async (): Promise<{ url: string; text: string }> => ({ url: '', text: '' })
-      expect(await names({ search: null, fetch: null })).toEqual(['view_page', 'notes'])
-      expect(await names({ search, fetch: null })).toEqual(['view_page', 'notes', 'search_web'])
-      expect(await names({ search, fetch })).toEqual(['view_page', 'notes', 'search_web', 'fetch_url'])
+      expect(await names({ search: null, fetch: null })).toEqual(['view_page', 'notes', 'current_time'])
+      expect(await names({ search, fetch: null })).toEqual(['view_page', 'notes', 'current_time', 'search_web'])
+      expect(await names({ search, fetch })).toEqual(['view_page', 'notes', 'current_time', 'search_web', 'fetch_url'])
     })
 
     it('numbers what comes from the web across a conversation, and resolves the numbers an answer cites', async () => {
@@ -880,7 +880,7 @@ describe('Session', () => {
       const opened = Session.open(pdf, config())
       expect(opened.result.notes).toBe('# 我的笔记\n')
       await opened.session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
-      expect((seen[0].tools ?? []).map((t) => t.name)).toEqual(['view_page', 'notes'])
+      expect((seen[0].tools ?? []).map((t) => t.name)).toEqual(['view_page', 'notes', 'current_time'])
     })
 
     it('lets the model read, add to and change the notes, and tells the interface', async () => {
@@ -903,6 +903,14 @@ describe('Session', () => {
       expect(told).toEqual(['学习率是 0.1。\n', '学习率是 0.01。\n'])
       if (!answered.ok) throw new Error(answered.message)
       expect(answered.value[1].actions?.map((a) => a.kind)).toEqual(['notes-read', 'notes-write'])
+      // In order: every request thought first ('summary' in the fake), then used its tool; the last only thought.
+      expect(answered.value[1].process).toEqual([
+        { thinking: 'summary' }, { actions: [{ kind: 'notes-read', detail: ' ' }] },
+        { thinking: 'summary' }, { actions: [{ kind: 'notes-write', detail: ' ' }] },
+        { thinking: 'summary' }, { actions: [{ kind: 'notes-write', detail: ' ' }] },
+        { thinking: 'summary' }, { actions: [{ kind: 'notes-read', detail: ' ' }] },
+        { thinking: 'summary' },
+      ])
     })
 
     it('tells the model when an edit does not match, and leaves the notes alone', async () => {
@@ -914,6 +922,17 @@ describe('Session', () => {
       await session.ask(fakeClient([use('notes', { action: 'edit', old_text: '不存在', new_text: 'x' }), 'A1'], seen), { page: 1, text: 'Q' }, noEmit)
       expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true })
       expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('原来的内容\n')
+    })
+
+    it('tells the model the date and time when it asks', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config())
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const seen: SeenRequest[] = []
+      const answered = await session.ask(fakeClient([use('current_time'), 'A1'], seen), { page: 1, text: '今天几号' }, noEmit)
+      expect(String(lastResults(seen[1])[0].content)).toMatch(/^现在是 \d{4}-\d{2}-\d{2} 星期. \d{2}:\d{2}（UTC[+-]\d{2}:\d{2}，时区 .+）。$/)
+      if (!answered.ok) throw new Error(answered.message)
+      expect(answered.value[1].actions).toEqual([{ kind: 'time', detail: ' ' }])
     })
 
     it('rejects a call without a known action', async () => {

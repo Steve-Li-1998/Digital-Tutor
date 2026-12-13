@@ -9,7 +9,7 @@ import type {
 } from '../shared/types'
 import { classifyError, isAssistant, isStaleThinking, questionContent, streamReply, toDisplay, toRequest } from './claude'
 import {
-  NOTES_TOOL,
+  NOTES_TOOL, TIME_TOOL, describeTime,
   FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { formatHits, formatPage, nextSourceId, sourcesIn, type SearchHit } from './sources'
@@ -291,6 +291,7 @@ export class Session {
   ): Promise<Anthropic.ToolResultBlockParam | { hits: SearchHit[] } | { url: string; text: string }> {
     if (call.name === VIEW_PAGE_TOOL) return this.viewPage(call, visible)
     if (call.name === NOTES_TOOL) return this.useNotes(call)
+    if (call.name === TIME_TOOL) return { type: 'tool_result', tool_use_id: call.id, content: describeTime(new Date()) }
     const input = (call.input ?? {}) as { query?: unknown; count?: unknown; url?: unknown }
     const count = Number.isFinite(Number(input.count)) && input.count != null ? Math.round(Number(input.count)) : null
     try {

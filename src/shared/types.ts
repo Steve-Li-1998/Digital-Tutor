@@ -94,8 +94,8 @@ export interface Source {
 
 /** One use of a tool, as the interface names it. */
 export interface ToolAction {
-  kind: 'page' | 'search' | 'fetch' | 'notes-read' | 'notes-write'
-  /** The page number, the search words, or the address; empty for the notes. */
+  kind: 'page' | 'search' | 'fetch' | 'notes-read' | 'notes-write' | 'time'
+  /** The page number, the search words, or the address; empty for the notes and the clock. */
   detail: string
 }
 
@@ -110,6 +110,8 @@ export interface ReplyUsage {
   cacheWrite5m: number
   /** Written to the cache for an hour. */
   cacheWrite1h: number
+  /** What the endpoint itself said the reply cost, in US dollars. Only some gateways report it; the official API does not. */
+  reportedCost?: number
 }
 
 /** What the UI shows for one model reply. */
@@ -126,6 +128,11 @@ export interface ReplyView {
   at?: string
   /** What the model did with its tools while writing this reply, in order: pages looked at, searches, web pages read. */
   actions?: ToolAction[]
+  /**
+   * For a reply that used tools: its thinking and its tool uses in the order they happened, so each tool
+   * use can be shown between the thinking before it and the thinking after it.
+   */
+  process?: Array<{ thinking: string } | { actions: ToolAction[] }>
   /** Token counts of the request (or requests) that produced this reply. */
   usage?: ReplyUsage
   /** The web sources this reply cites, by the `[number]` written in its text. */

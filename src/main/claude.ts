@@ -1,6 +1,6 @@
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
 import type { CacheSettings, Effort, ImageAttachment, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
-import { FETCH_TOOL, NOTES_TOOL, REQUEST, SEARCH_TOOL, VIEW_PAGE_TOOL } from './config'
+import { FETCH_TOOL, NOTES_TOOL, REQUEST, SEARCH_TOOL, TIME_TOOL, VIEW_PAGE_TOOL } from './config'
 import { roleOf } from './store'
 
 // Adapter between the provider-neutral tree in the store and the Claude API.
@@ -61,22 +61,36 @@ export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
   // Every request of the reply was billed.
   const usages = [...parts.map((p) => p.usage), view.usage].filter((u): u is ReplyUsage => u !== undefined)
   if (usages.length) view.usage = usages.reduce(addUsage)
+  // What happened, in order: each request's thinking, then the tools it called, and the last request's thinking.
+  const process: NonNullable<ReplyView['process']> = []
   const actions: ToolAction[] = []
-  const add = (kind: ToolAction['kind'], detail: string): void => {
-    if (detail && !actions.some((a) => a.kind === kind && a.detail === detail)) actions.push({ kind, detail })
-  }
+  const lastThinking = lineDisplay(line).thinking
   for (const step of steps) {
     if (!isAssistant(step)) continue
+    const thinking = lineDisplay(step).thinking
+    if (thinking) process.push({ thinking })
+    const used: ToolAction[] = []
+    const add = (kind: ToolAction['kind'], detail: string): void => {
+      if (!detail) return
+      used.push({ kind, detail })
+      if (!actions.some((x) => x.kind === kind && x.detail === detail)) actions.push({ kind, detail })
+    }
     type Call = { type: string; name?: string; input?: { page?: unknown; query?: unknown; url?: unknown; action?: unknown } }
     for (const block of (step.raw as { content: Call[] }).content) {
       if (block.type !== 'tool_use') continue
       if (block.name === VIEW_PAGE_TOOL && Number.isInteger(Number(block.input?.page))) add('page', String(block.input?.page))
       else if (block.name === SEARCH_TOOL) add('search', String(block.input?.query ?? '').trim())
       else if (block.name === FETCH_TOOL) add('fetch', String(block.input?.url ?? '').trim())
+      else if (block.name === TIME_TOOL) add('time', ' ')
       else if (block.name === NOTES_TOOL) add(block.input?.action === 'read' ? 'notes-read' : 'notes-write', ' ')
     }
+    if (used.length) process.push({ actions: used })
   }
-  if (actions.length) view.actions = actions
+  if (lastThinking) process.push({ thinking: lastThinking })
+  if (actions.length) {
+    view.actions = actions
+    view.process = process
+  }
   return view
 }
 
@@ -91,6 +105,7 @@ function lineDisplay(line: StoreLine): ReplyView {
       output_tokens?: number | null
       cache_read_input_tokens?: number | null
       cache_creation_input_tokens?: number | null
+      cost?: unknown
       cache_creation?: { ephemeral_5m_input_tokens?: number | null; ephemeral_1h_input_tokens?: number | null } | null
     }
   }
@@ -133,6 +148,8 @@ function lineDisplay(line: StoreLine): ReplyView {
       // Whatever was written and not said to be for an hour.
       cacheWrite5m: Math.max(0, write - hour),
     }
+    // Not part of the Anthropic API: some gateways add what they charged.
+    if (typeof raw.usage.cost === 'number' && Number.isFinite(raw.usage.cost) && raw.usage.cost >= 0) view.usage.reportedCost = raw.usage.cost
   }
   return view
 }
@@ -145,6 +162,8 @@ function addUsage(a: ReplyUsage, b: ReplyUsage): ReplyUsage {
     cacheRead: a.cacheRead + b.cacheRead,
     cacheWrite5m: a.cacheWrite5m + b.cacheWrite5m,
     cacheWrite1h: a.cacheWrite1h + b.cacheWrite1h,
+    // Only a total when every request reported one.
+    ...(a.reportedCost !== undefined && b.reportedCost !== undefined ? { reportedCost: a.reportedCost + b.reportedCost } : {}),
   }
 }
 

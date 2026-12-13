@@ -462,7 +462,9 @@ function CopyButton({ text }: { text: string }) {
 function UsageInfo({ usage, model }: { usage: ReplyUsage; model?: string }) {
   const write = usage.cacheWrite5m + usage.cacheWrite1h
   const input = usage.input + usage.cacheRead + write
-  const cost = costOf(model, usage)
+  // What the endpoint said it charged, when it said; otherwise worked out from list prices.
+  const reported = usage.reportedCost
+  const cost = reported ?? costOf(model, usage)
   const n = (value: number): string => value.toLocaleString('en-US')
   return (
     <span className="usage-info">
@@ -476,11 +478,15 @@ function UsageInfo({ usage, model }: { usage: ReplyUsage; model?: string }) {
         <span className="usage-row"><span>输出</span><b>{n(usage.output)}</b></span>
         {usage.requests > 1 && <span className="usage-row"><span>请求次数</span><b>{usage.requests}</b></span>}
         <span className="usage-row total">
-          <span>费用（估算）</span>
-          <b>{cost === null ? '未知' : formatCost(cost)}</b>
+          <span>{reported === undefined ? '费用（估算）' : '费用'}</span>
+          <b>{reported !== undefined ? String(Number(reported.toFixed(6))) : cost === null ? '未知' : formatCost(cost)}</b>
         </span>
         <span className="usage-note">
-          {cost === null ? '不认识这个模型的价格，无法估算。' : '按 Anthropic 官方标价估算，单位为 token 和美元；中转接口的实际扣费可能不同。'}
+          {reported !== undefined
+            ? '接口返回的实际费用，单位以接口为准（OpenRouter 用的是它的 credits）。'
+            : cost === null
+              ? '不认识这个模型的价格，无法估算。'
+              : '接口没有返回费用，这是按 Anthropic 官方标价估算的，单位为 token 和美元；中转接口的实际扣费可能不同。'}
         </span>
       </span>
     </span>
@@ -493,6 +499,7 @@ function actionNotes(actions: ToolAction[]): Array<{ icon: string; text: string;
   const pages = actions.filter((a) => a.kind === 'page').map((a) => a.detail)
   if (pages.length) notes.push({ icon: 'book', text: `查看了第 ${pages.join('、')} 页` })
   for (const action of actions) {
+    if (action.kind === 'time') notes.push({ icon: 'clock', text: '查询了当前时间' })
     if (action.kind === 'notes-read') notes.push({ icon: 'pencil', text: '读取了笔记' })
     if (action.kind === 'notes-write') notes.push({ icon: 'pencil', text: '修改了笔记' })
     if (action.kind === 'search') notes.push({ icon: 'search', text: `搜索了“${action.detail}”` })
@@ -507,6 +514,18 @@ function actionNotes(actions: ToolAction[]): Array<{ icon: string; text: string;
     }
   }
   return notes
+}
+
+function ActionNotes({ actions }: { actions: ToolAction[] }) {
+  return (
+    <>
+      {actionNotes(actions).map((note) => (
+        <p className="viewed-note muted with-icon" key={note.text} title={note.title}>
+          <Icon name={note.icon} size={13} /> {note.text}
+        </p>
+      ))}
+    </>
+  )
 }
 
 /** Local date and time to the minute, e.g. 2026-12-13 12:07. Empty when the time cannot be read. */
@@ -531,7 +550,14 @@ function Reply({ reply, streaming = false, actions }: { reply: ReplyView; stream
             {thinkingOnly && <Icon name="loader" size={13} spin />}
             {thinkingOnly ? '正在思考…' : '思考过程'}
           </summary>
-          <Markdown text={reply.thinking} streaming={streaming} />
+          {reply.process ? (
+            // Each tool use sits where it happened: after the thinking that led to it.
+            reply.process.map((part, i) =>
+              'thinking' in part ? <Markdown key={i} text={part.thinking} /> : <ActionNotes key={i} actions={part.actions} />,
+            )
+          ) : (
+            <Markdown text={reply.thinking} streaming={streaming} />
+          )}
         </details>
       )}
       {!reply.thinking && thinkingOnly && (
@@ -539,11 +565,8 @@ function Reply({ reply, streaming = false, actions }: { reply: ReplyView; stream
           <Icon name="loader" size={13} spin /> 正在思考…
         </p>
       )}
-      {actionNotes(reply.actions ?? []).map((note) => (
-        <p className="viewed-note muted with-icon" key={note.text} title={note.title}>
-          <Icon name={note.icon} size={13} /> {note.text}
-        </p>
-      ))}
+      {/* With the thinking folded away (or none recorded), the tool uses are still listed here. */}
+      {!(reply.thinking && showThinking) && <ActionNotes actions={reply.actions ?? []} />}
       {reply.text && <Markdown text={reply.text} streaming={streaming} sources={reply.sources} />}
       {!streaming && (reply.model || reply.at || actions || reply.usage) && (
         <div className="reply-foot">

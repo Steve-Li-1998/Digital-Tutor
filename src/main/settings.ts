@@ -3,6 +3,7 @@ import type {
   ApiProfile, ApiType, CacheSettings, Effort, GenerationSettings, SearchProvider, SummarySettings, WebSettings, SettingsDraft, SettingsView,
 } from '../shared/types'
 import { EFFORTS } from '../shared/types'
+import { PREVIOUS_SYSTEM_PROMPTS } from './config'
 import { DEFAULT_EFFORT, DEFAULT_MODEL, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
 
 /** Where API keys live. In the app this is the operating system's credential store. */
@@ -96,7 +97,9 @@ export function normalize(raw: unknown): StoredSettings {
   return {
     profiles,
     activeProfileId: seen.has(active) ? active : profiles[0].id,
-    systemPrompt: text(input.systemPrompt).trim() ? text(input.systemPrompt) : base.systemPrompt,
+    // A prompt the reader never changed follows the default when the default changes.
+    systemPrompt:
+      text(input.systemPrompt).trim() && !PREVIOUS_SYSTEM_PROMPTS.includes(text(input.systemPrompt)) ? text(input.systemPrompt) : base.systemPrompt,
     pagePrompt: text(input.pagePrompt).trim() ? text(input.pagePrompt) : base.pagePrompt,
     cache: {
       enabled: typeof cache.enabled === 'boolean' ? cache.enabled : base.cache.enabled,
