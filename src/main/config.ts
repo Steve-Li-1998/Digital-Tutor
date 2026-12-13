@@ -199,6 +199,12 @@ export const SUMMARY_PROMPT =
 export const SUMMARY_INTRO =
   '以下是这份课件前面各页的概述。这些页的截图和当时的讲解已不在对话中，需要细节时可以用 view_page 工具查看对应的页。'
 
+/** Follows the summaries when the last pages of the segment before are repeated in full. */
+export function carriedNote(from: number, to: number): string {
+  const pages = from === to ? `第 ${from} 页` : `第 ${from}–${to} 页`
+  return `其中最后的${pages}紧接着当前要讲的内容，下面附上它们的截图和当时的讲解原文，不需要再用工具查看。`
+}
+
 export function fillSummaryPrompt(from: number, to: number): string {
   return SUMMARY_PROMPT.replaceAll('{from}', String(from)).replaceAll('{to}', String(to))
 }

@@ -35,8 +35,10 @@ export interface StoreHead {
  * `system`: the system prompt that starts a segment. `trunk`: page screenshots
  * and their explanations. `branch`: questions and answers of one page.
  * `summary`: the request for a segment's per-page summary and its reply.
+ * `carried`: a page of the segment before, repeated at the start of a segment: its screenshot and the text of
+ *  its explanation. Part of what is sent, not a page of its own.
  */
-export type Lane = 'system' | 'trunk' | 'branch' | 'summary'
+export type Lane = 'system' | 'trunk' | 'branch' | 'summary' | 'carried'
 
 /**
  * Every other line: one provider-native message, stored as-is in `raw`.
@@ -244,6 +246,11 @@ export interface SummarySettings {
   enabled: boolean
   /** Pages per segment. After that many, the pages are summarised and a new segment starts from the summaries. */
   every: number
+  /**
+   * How many of a segment's last pages are repeated in full (screenshot and explanation) at the start of the
+   * next one, after the summaries. 0: none. Never more than `every`.
+   */
+  keep: number
 }
 
 export type SearchProvider = 'tavily' | 'brave'

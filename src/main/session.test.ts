@@ -98,7 +98,7 @@ const config = (overrides: Partial<RunConfig> = {}) => (): RunConfig => ({
   systemPrompt: 'SYSTEM',
   pagePrompt: 'page {page} of {total}',
   cache: { enabled: true, ttl: '5m' },
-  summary: { enabled: false, every: 30 },
+  summary: { enabled: false, every: 30, keep: 0 },
   web: { search: null, fetch: null },
   ...overrides,
 })
@@ -524,7 +524,7 @@ describe('Session', () => {
   })
 
   describe('segments and summaries', () => {
-    const every2 = { summary: { enabled: true, every: 2 } }
+    const every2 = { summary: { enabled: true, every: 2, keep: 0 } }
     const texts = (content: unknown): string[] =>
       (content as Array<{ type: string; text?: string }>).filter((b) => b.type === 'text').map((b) => b.text ?? '')
 
@@ -551,6 +551,57 @@ describe('Session', () => {
       expect(session.state().trunk.map((p) => [p.page, p.text])).toEqual([[1, 'E1'], [2, 'E2'], [3, 'E3']])
       // The same pages come back from the file.
       expect(Session.open(pdf, config(every2)).result.state.trunk.map((p) => p.text)).toEqual(['E1', 'E2', 'E3'])
+    })
+
+    it('repeats the last pages of a segment in full at the start of the next one', async () => {
+      const pdf = tmpPdf()
+      const seen: SeenRequest[] = []
+      const keep2 = config({ summary: { enabled: true, every: 3, keep: 2 } })
+      const { session } = Session.open(pdf, keep2)
+      // Page 3 is explained after a look at page 1: only the explanation itself is repeated.
+      const client = fakeClient(['E1', 'E2', { look: 1 }, 'E3', 'S123', 'E4', 'E5', 'A4'], seen)
+      for (const n of [1, 2, 3, 4, 5]) expect((await session.generatePage(client, page(n), noEmit)).ok).toBe(true)
+
+      // Page 4 opens the second segment: the summaries, then pages 2 and 3 as they were, then page 4.
+      const opening = seen[5].messages
+      expect(opening.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user'])
+      const first = opening[0].content as Array<{ type: string; source?: { data: string } }>
+      expect(first.map((b) => b.type)).toEqual(['text', 'image', 'text'])
+      expect(texts(first)[0]).toContain('S123')
+      expect(texts(first)[0]).toContain('第 2–3 页')
+      expect(first[1].source?.data).toBe('img2')
+      // The explanations come without their thinking and without the tool calls made on the way.
+      expect(opening[1].content).toEqual([{ type: 'text', text: 'E2' }])
+      expect(opening[3].content).toEqual([{ type: 'text', text: 'E3' }])
+      expect((opening[2].content as Array<{ source?: { data: string } }>).find((b) => b.source)?.source?.data).toBe('img3')
+      // The summaries are not said a second time with the new page.
+      expect(texts(opening[4].content).join('')).not.toContain('S123')
+      // The repeated pages stay where they are while the segment goes on, so the cached start is unchanged.
+      expect(seen[6].messages.slice(0, 4)).toEqual(opening.slice(0, 4))
+      // A question on a page of the new segment sees them too.
+      await session.ask(client, { page: 4, text: 'Q' }, noEmit)
+      expect(seen[7].messages.slice(0, 4)).toEqual(opening.slice(0, 4))
+
+      // They are no pages of their own: five pages, also after reopening, and the next page is the sixth.
+      expect(session.state().trunk.map((p) => [p.page, p.text])).toEqual([[1, 'E1'], [2, 'E2'], [3, 'look1\n\nE3'], [4, 'E4'], [5, 'E5']])
+      const again = Session.open(pdf, keep2)
+      expect(again.result.state.trunk.map((p) => p.text)).toEqual(['E1', 'E2', 'look1\n\nE3', 'E4', 'E5'])
+      expect((await again.session.generatePage(fakeClient(['E6'], []), page(6), noEmit)).ok).toBe(true)
+    })
+
+    it('repeats no more pages than the closed segment has, and leaves out the summaries a page was first sent with', async () => {
+      const pdf = tmpPdf()
+      const seen: SeenRequest[] = []
+      const { session } = Session.open(pdf, config({ summary: { enabled: true, every: 2, keep: 2 } }))
+      const client = fakeClient(['E1', 'E2', 'S12', 'E3', 'E4', 'S34', 'E5'], seen)
+      for (const n of [1, 2, 3, 4, 5]) expect((await session.generatePage(client, page(n), noEmit)).ok).toBe(true)
+      // Page 5: pages 3 and 4 are repeated. Page 3 opened its segment with the older summary and pages 1 and 2 before it.
+      const opening = seen[6].messages
+      expect(opening).toHaveLength(5)
+      const said = texts(opening[0].content)
+      expect(said.filter((t) => t.includes('S12'))).toHaveLength(1)
+      expect(said[0]).toContain('S34')
+      expect((opening[0].content as Array<{ source?: { data: string } }>).find((b) => b.source)?.source?.data).toBe('img3')
     })
 
     it('summarises only its own pages and hands every earlier summary to a later segment', async () => {
@@ -592,7 +643,7 @@ describe('Session', () => {
     it('follows a segment length that changes along the way', async () => {
       const pdf = tmpPdf()
       let every = 2
-      const { session } = Session.open(pdf, config({ summary: { enabled: true, get every() { return every } } }))
+      const { session } = Session.open(pdf, config({ summary: { enabled: true, get every() { return every }, keep: 0 } }))
       const seen: SeenRequest[] = []
       const run = async (script: string[], pages: number[]): Promise<void> => {
         const client = fakeClient(script, seen)
@@ -635,7 +686,7 @@ describe('Session', () => {
     it('keeps one conversation when summaries are off', async () => {
       const pdf = tmpPdf()
       const seen: SeenRequest[] = []
-      const { session } = Session.open(pdf, config({ summary: { enabled: false, every: 2 } }))
+      const { session } = Session.open(pdf, config({ summary: { enabled: false, every: 2, keep: 0 } }))
       const client = fakeClient(['E1', 'E2', 'E3'], seen)
       for (const n of [1, 2, 3]) await session.generatePage(client, page(n), noEmit)
       expect(seen).toHaveLength(3)
@@ -693,7 +744,7 @@ describe('Session', () => {
     it('uses the stored screenshot and adds the old explanation for a page of an earlier segment', async () => {
       const pdf = tmpPdf()
       drawn.length = 0
-      const { session } = Session.open(pdf, config({ summary: { enabled: true, every: 2 } }), () => {}, draw)
+      const { session } = Session.open(pdf, config({ summary: { enabled: true, every: 2, keep: 0 } }), () => {}, draw)
       const seen: SeenRequest[] = []
       const client = fakeClient(['E1', 'E2', 'S12', { look: 1 }, 'E3'], seen)
       for (const n of [1, 2, 3]) await session.generatePage(client, page(n), noEmit)
@@ -774,7 +825,7 @@ describe('Session', () => {
 
     it('stops when the API refuses stale thinking, and drops it only after the reader agrees', async () => {
       const pdf = tmpPdf()
-      const every3 = config({ summary: { enabled: true, every: 3 } })
+      const every3 = config({ summary: { enabled: true, every: 3, keep: 0 } })
       const { session } = Session.open(pdf, every3)
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
       const before = readFileSync(storePathFor(pdf), 'utf8')

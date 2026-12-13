@@ -51,7 +51,7 @@ export function defaultSettings(): StoredSettings {
     // Nothing is generated (and nothing is spent) until the reader presses start, unless they opt in.
     generation: { mode: 'all', ahead: 3, autoStart: false },
     // Long PDFs are cut into segments so that no request has to carry every page.
-    summary: { enabled: true, every: 30 },
+    summary: { enabled: true, every: 30, keep: 3 },
     web: { search: 'off', maxResults: 5, fetch: false },
   }
 }
@@ -92,6 +92,8 @@ export function normalize(raw: unknown): StoredSettings {
   const ahead = Math.round(Number(generation.ahead))
   const summary = (typeof input.summary === 'object' && input.summary !== null ? input.summary : {}) as Record<string, unknown>
   const every = Math.round(Number(summary.every))
+  const segment = Number.isFinite(every) ? Math.min(MAX_SEGMENT_PAGES, Math.max(MIN_SEGMENT_PAGES, every)) : base.summary.every
+  const keep = Math.round(Number(summary.keep))
   const web = (typeof input.web === 'object' && input.web !== null ? input.web : {}) as Record<string, unknown>
   const maxResults = Math.round(Number(web.maxResults))
   return {
@@ -112,7 +114,8 @@ export function normalize(raw: unknown): StoredSettings {
     },
     summary: {
       enabled: typeof summary.enabled === 'boolean' ? summary.enabled : base.summary.enabled,
-      every: Number.isFinite(every) ? Math.min(MAX_SEGMENT_PAGES, Math.max(MIN_SEGMENT_PAGES, every)) : base.summary.every,
+      every: segment,
+      keep: Math.min(segment, Number.isFinite(keep) ? Math.max(0, keep) : base.summary.keep),
     },
     web: {
       search: SEARCH_PROVIDERS.includes(web.search as SearchProvider) ? (web.search as SearchProvider) : 'off',

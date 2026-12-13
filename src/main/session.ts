@@ -10,7 +10,7 @@ import type {
 import { classifyError, isAssistant, isStaleThinking, questionContent, streamReply, toDisplay, toRequest } from './claude'
 import {
   NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
-  FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, fillPagePrompt, fillSummaryPrompt, toolsFor,
+  FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, carriedNote, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { formatHits, formatPage, nextSourceId, sourcesIn, type SearchHit } from './sources'
 import { MAX_NOTES_READ, appendTo, mergeSave, notesPathFor, readNotes, replaceIn, writeNotes } from './notes'
@@ -26,7 +26,7 @@ type Emit = (event: StreamEvent) => void
 export type PageRenderer = (page: number) => Promise<string | null>
 
 /** What a new stretch of the file is written with: the header for a new file, and the segment's system line. */
-type Start = { header: StoreHeader | null; system: StoreLine }
+type Start = { header: StoreHeader | null; system: StoreLine; carried?: StoreLine[] }
 
 /** Called with the token counts of every completed request. */
 export type UsageSink = (model: string, usage: ApiUsage) => void
@@ -308,6 +308,31 @@ export class Session {
     return [SUMMARY_INTRO, ...parts].join('\n\n')
   }
 
+  /**
+   * The last `keep` pages of a closed segment as the messages that open the next one, after `summaries`:
+   * each page as it was sent, answered by the text of its explanation. The thinking is left out, since it
+   * belongs to the conversation it was written in, and so is whatever the model looked up on the way.
+   */
+  private carriedPages(system: StoreLine, segment: Segment, keep: number, summaries: string): StoreLine[] {
+    const pages = (keep > 0 ? segment.replies.slice(-keep) : []).flatMap((reply) => {
+      const asked = this.lines.find((l) => l.id === this.replyStart(reply).parent)
+      const content = (asked?.raw as { content?: unknown } | undefined)?.content
+      const text = toDisplay(reply).text
+      if (!Array.isArray(content) || !text) return []
+      // A page that opened its own segment was sent with the summaries of that time: those are not part of the page.
+      const blocks = (content as Anthropic.ContentBlockParam[]).filter((b) => !(b.type === 'text' && b.text.startsWith(SUMMARY_INTRO)))
+      return [{ page: reply.meta.page, blocks, text }]
+    })
+    const lines: StoreLine[] = []
+    for (const [i, { page, blocks, text }] of pages.entries()) {
+      const note = `${summaries}\n\n${carriedNote(pages[0].page ?? 0, pages[pages.length - 1].page ?? 0)}`
+      const content = i === 0 ? [{ type: 'text' as const, text: note }, ...blocks] : blocks
+      const user = newLine((lines.at(-1) ?? system).id, 'carried', page, { role: 'user', content })
+      lines.push(user, newLine(user.id, 'carried', page, { role: 'assistant', content: [{ type: 'text', text }] }))
+    }
+    return lines
+  }
+
   /** The screenshot that was sent when this page was explained, if it was. */
   private storedImage(page: number): string | null {
     const line = this.lines.find((l) => l.meta.lane === 'trunk' && l.meta.page === page && roleOf(l) === 'user' && !l.meta.step)
@@ -446,9 +471,13 @@ export class Session {
           const summarized = await this.summarize(client, current)
           if (!summarized.ok) return summarized
         }
-        start = { header: null, system: this.systemLine(segmentsOf(this.lines).length + 1) }
-        trunk = [start.system]
-        content.splice(1, 0, { type: 'text', text: this.summariesText() })
+        const summaries = this.summariesText()
+        const system = this.systemLine(segmentsOf(this.lines).length + 1)
+        const carried = this.carriedPages(system, current, summary.keep, summaries)
+        start = { header: null, system, carried }
+        trunk = [system, ...carried]
+        // The summaries open the segment: ahead of the repeated pages when there are any, else ahead of this page.
+        if (carried.length === 0) content.splice(1, 0, { type: 'text', text: summaries })
       } else {
         trunk = chainTo(this.lines, (current.replies.at(-1) ?? current.system).id)
         // The segment goes on (its length was raised, or summaries were switched off): a summary written for
@@ -660,7 +689,7 @@ export class Session {
         added.push(handed)
       }
       const reply = added[added.length - 1]
-      const written = [...(start ? [start.system] : []), ...(userIsNew ? [user] : []), ...added]
+      const written = [...(start ? [start.system, ...(start.carried ?? [])] : []), ...(userIsNew ? [user] : []), ...added]
       appendRecords(this.storePath, [...(start?.header ? [start.header] : []), ...written])
       if (start?.header) {
         this.header = start.header

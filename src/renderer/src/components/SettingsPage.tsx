@@ -30,7 +30,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [pagePrompt, setPagePrompt] = useState('')
   const [cache, setCache] = useState<CacheSettings>({ enabled: true, ttl: '5m' })
   const [generation, setGeneration] = useState<GenerationSettings>({ mode: 'all', ahead: 3, autoStart: false })
-  const [summary, setSummary] = useState<SummarySettings>({ enabled: true, every: 30 })
+  const [summary, setSummary] = useState<SummarySettings>({ enabled: true, every: 30, keep: 3 })
   const [web, setWeb] = useState<WebSettings>({ search: 'off', maxResults: 5, fetch: false })
   // A search key being typed: undefined keeps the saved one, null clears it.
   const [searchKeys, setSearchKeys] = useState<Partial<Record<SearchProvider, string | null>>>({})
@@ -294,15 +294,32 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                 value={summary.every}
                 disabled={!summary.enabled}
                 onChange={(e) => setSummary({ ...summary, every: Math.round(Number(e.target.value) || 0) })}
-                onBlur={() => setSummary((s) => ({ ...s, every: Math.min(100, Math.max(5, s.every)) }))}
+                onBlur={() => setSummary((s) => { const every = Math.min(100, Math.max(5, s.every)); return { ...s, every, keep: Math.min(s.keep, every) } })}
                 aria-label="每段的页数"
               />
               页分一段并生成概述
             </span>
           </label>
+          <label className="check check-sub">
+            <span>
+              新的一段开头附上上一段最后
+              <input
+                className="number-input"
+                type="number"
+                min={0}
+                max={summary.every}
+                value={summary.keep}
+                disabled={!summary.enabled}
+                onChange={(e) => setSummary({ ...summary, keep: Math.round(Number(e.target.value) || 0) })}
+                onBlur={() => setSummary((s) => ({ ...s, keep: Math.min(s.every, Math.max(0, s.keep)) }))}
+                aria-label="附上的页数"
+              />
+              页的截图和讲解原文
+            </span>
+          </label>
           <small className="muted option-note">
             {summary.enabled
-              ? '概述只写本段的页；后面的段开头带上前面各段的概述。模型需要某一页的细节时，会自己取回那一页的截图。'
+              ? '概述只写本段的页；后面的段开头带上前面各段的概述。附上的几页让讲解在分段处接得上，填 0 则只带概述。模型需要其他页的细节时，会自己取回那一页的截图。'
               : '整份课件始终是一次对话。大约 150 页以上的课件会因为请求过大而无法继续生成。'}
           </small>
           <small className="muted option-note">修改只影响之后的分段，已经生成的内容不变。</small>

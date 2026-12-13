@@ -26,7 +26,7 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     pagePrompt: 'page {page}/{total}',
     cache: { enabled: true, ttl: '1h' },
     generation: { mode: 'ahead', ahead: 3, autoStart: true },
-    summary: { enabled: true, every: 40 },
+    summary: { enabled: true, every: 40, keep: 0 },
     web: { search: 'off', maxResults: 5, fetch: false },
     ...overrides,
   }
@@ -50,6 +50,12 @@ describe('normalize', () => {
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Mermaid')
     expect(DEFAULT_SYSTEM_PROMPT).not.toContain('当前时间')
     expect(normalize({ systemPrompt: PREVIOUS_SYSTEM_PROMPTS[0] + '\n我加的一句' }).systemPrompt).toContain('我加的一句')
+  })
+  it('repeats three pages after a summary by default, and never more than a segment holds', () => {
+    expect(normalize({ summary: { enabled: true, every: 40 } }).summary).toEqual({ enabled: true, every: 40, keep: 3 })
+    expect(normalize({ summary: { every: 10, keep: 0 } }).summary.keep).toBe(0)
+    expect(normalize({ summary: { every: 10, keep: 25 } }).summary.keep).toBe(10)
+    expect(normalize({ summary: { every: 10, keep: -4 } }).summary.keep).toBe(0)
   })
   it('drops broken and duplicate profiles and repairs the active id', () => {
     const result = normalize({
