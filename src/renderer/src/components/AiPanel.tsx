@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { ImageAttachment, PageView, QaView, ReplyView } from '../../../shared/types'
+import type { GenerationSettings, ImageAttachment, PageView, QaView, ReplyView } from '../../../shared/types'
 import { imageFiles, sameImages, toAttachment } from '../images'
 import { ImageStrip } from './ImageStrip'
 import { Icon } from './Icon'
@@ -25,6 +25,20 @@ interface Props {
   liveTrunk: LiveReply | null
   generated: number
   generationDone: boolean
+  /** Nothing is being generated because explanations already reach far enough past the current page. */
+  generationIdle: boolean
+  /** Generation stopped on an error (shown in the notice); nothing is running. */
+  generationStopped: boolean
+  /** How far ahead explanations are generated; chosen right here in the header. */
+  generation: GenerationSettings | null
+  onGeneration: (generation: GenerationSettings) => void
+  onSwitchVersion: (messageId: string, direction: -1 | 1) => void
+  /** Automatic generation was interrupted by the reader. */
+  paused: boolean
+  /** True for the moment between pressing pause and the request really stopping. */
+  pausing: boolean
+  onPause: () => void
+  onResume: () => void
   qa: QaView[]
   liveQuestion: LiveQuestion | null
   askError: string | null
@@ -94,16 +108,33 @@ export function AiPanel(props: Props) {
   return (
     <aside className="ai">
       <header className="ai-head">
-        <span className="pill">第 {page} 页</span>
+        <div className="ai-head-left">
+          <span className="pill">第 {page} 页</span>
+          {props.generation && <GenerationSelect value={props.generation} onChange={props.onGeneration} />}
+        </div>
         {!generationDone && numPages > 0 && (
-          <div className="gen-status" role="status">
-            <Icon name="loader" size={14} spin />
+          <div className={props.paused || props.generationStopped ? 'gen-status paused' : 'gen-status'} role="status">
+            {!props.paused && !props.generationIdle && !props.generationStopped && <Icon name="loader" size={14} spin />}
             <span>
-              讲解生成中 {generated} / {numPages}
+              {props.paused ? '已暂停' : props.generationStopped ? '已中断' : props.generationIdle ? '已生成' : '讲解生成中'} {generated} /{' '}
+              {numPages}
             </span>
             <span className="bar">
               <span style={{ width: `${(generated / numPages) * 100}%` }} />
             </span>
+            {props.paused ? (
+              <button className="gen-toggle" onClick={props.onResume} disabled={props.pausing} aria-label="继续生成讲解" title="继续生成讲解">
+                <Icon name="play" size={13} />
+                继续
+              </button>
+            ) : (
+              !props.generationStopped && (
+                <button className="gen-toggle" onClick={props.onPause} aria-label="暂停生成讲解" title="暂停生成讲解">
+                  <Icon name="pause" size={13} />
+                  暂停
+                </button>
+              )
+            )}
           </div>
         )}
       </header>
@@ -120,6 +151,7 @@ export function AiPanel(props: Props) {
           onRegenerate={props.onRegenerate}
           onEditQuestion={props.onEditQuestion}
           onDeleteQuestion={props.onDeleteQuestion}
+          onSwitchVersion={props.onSwitchVersion}
         />
       </div>
 
@@ -138,10 +170,21 @@ export function AiPanel(props: Props) {
   )
 }
 
-function Explain({ page, explanation, liveTrunk, generated }: Props) {
+function Explain({ page, explanation, liveTrunk, generated, paused, pausing, onResume }: Props) {
   // Keyed by page so one page's folded/unfolded thinking does not carry over to the next.
   if (explanation) return <Reply key={page} reply={explanation} actions={<CopyButton text={explanation.text} />} />
   if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming />
+  if (paused) {
+    return (
+      <div className="placeholder">
+        <p>讲解生成已暂停，这一页还没有讲解。</p>
+        <button className="secondary" onClick={onResume} disabled={pausing}>
+          <Icon name="play" size={13} />
+          继续生成
+        </button>
+      </div>
+    )
+  }
   // Pages before this one that still have to be explained first.
   const ahead = page - generated - 1
   return (
@@ -162,9 +205,10 @@ interface QaProps {
   onRegenerate: (answerId: string) => void
   onEditQuestion: (questionId: string, text: string, images: ImageAttachment[]) => void
   onDeleteQuestion: (questionId: string) => void
+  onSwitchVersion: (messageId: string, direction: -1 | 1) => void
 }
 
-function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDeleteQuestion }: QaProps) {
+function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDeleteQuestion, onSwitchVersion }: QaProps) {
   if (qa.length === 0 && !live) return error ? <p className="error-text">{error}</p> : null
   return (
     <section className="qa" aria-label="这一页的问答">
@@ -177,6 +221,7 @@ function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDe
             canEdit={canEdit}
             onEdit={(text, images) => onEditQuestion(message.id, text, images)}
             onDelete={() => onDeleteQuestion(message.id)}
+            onSwitch={(direction) => onSwitchVersion(message.id, direction)}
           />
         ) : (
           <Reply
@@ -184,6 +229,7 @@ function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDe
             reply={message}
             actions={
               <>
+                <VersionSwitch message={message} disabled={!canEdit} onSwitch={(direction) => onSwitchVersion(message.id, direction)} />
                 <IconButton icon="redo" label="重新生成这个回答" disabled={!canEdit} onClick={() => onRegenerate(message.id)} />
                 <CopyButton text={message.text} />
               </>
@@ -240,12 +286,13 @@ function useAttachments(initial: ImageAttachment[] = []) {
 
 /** A question the reader asked, with edit, copy and delete under it. */
 function Question({
-  message, canEdit, onEdit, onDelete,
+  message, canEdit, onEdit, onDelete, onSwitch,
 }: {
   message: QaView
   canEdit: boolean
   onEdit: (text: string, images: ImageAttachment[]) => void
   onDelete: () => void
+  onSwitch: (direction: -1 | 1) => void
 }) {
   const original = message.images ?? []
   const parts = splitQuote(message.text)
@@ -298,6 +345,7 @@ function Question({
         <QuestionBody text={message.text} images={original} />
       </div>
       <div className="msg-actions">
+        <VersionSwitch message={message} disabled={!canEdit} onSwitch={onSwitch} />
         <IconButton
           icon="pencil"
           label="修改问题"
@@ -344,6 +392,50 @@ function QuoteChip({ text, onRemove }: { text: string; onRemove?: () => void }) 
         </button>
       )}
     </div>
+  )
+}
+
+/** "< 2 / 3 >" under a message that has several versions: a regenerated answer or an edited question. */
+function VersionSwitch({ message, disabled, onSwitch }: { message: QaView; disabled: boolean; onSwitch: (direction: -1 | 1) => void }) {
+  const versions = message.versions
+  if (!versions) return null
+  return (
+    <span className="version-switch">
+      <button className="msg-btn" onClick={() => onSwitch(-1)} disabled={disabled || versions.index <= 1} aria-label="上一个版本" title="上一个版本">
+        <Icon name="chevron-left" size={15} />
+      </button>
+      <span aria-label={`第 ${versions.index} 个版本，共 ${versions.count} 个`}>
+        {versions.index} / {versions.count}
+      </span>
+      <button className="msg-btn" onClick={() => onSwitch(1)} disabled={disabled || versions.index >= versions.count} aria-label="下一个版本" title="下一个版本">
+        <Icon name="chevron-right" size={15} />
+      </button>
+    </span>
+  )
+}
+
+const AHEAD_CHOICES = [1, 3, 5, 10]
+
+/** How far ahead explanations are generated: everything at once, or a few pages past the one being read. */
+function GenerationSelect({ value, onChange }: { value: GenerationSettings; onChange: (next: GenerationSettings) => void }) {
+  const choices = AHEAD_CHOICES.includes(value.ahead) ? AHEAD_CHOICES : [...AHEAD_CHOICES, value.ahead].sort((a, b) => a - b)
+  return (
+    <select
+      className="gen-mode"
+      value={value.mode === 'all' ? 'all' : String(value.ahead)}
+      onChange={(e) =>
+        onChange(e.target.value === 'all' ? { ...value, mode: 'all' } : { mode: 'ahead', ahead: Number(e.target.value) })
+      }
+      aria-label="讲解生成方式"
+      title="讲解总是从第一页按顺序生成；这里决定一次生成多少"
+    >
+      <option value="all">生成全部页</option>
+      {choices.map((n) => (
+        <option key={n} value={n}>
+          生成到当前页后 {n} 页
+        </option>
+      ))}
+    </select>
   )
 }
 
@@ -402,7 +494,11 @@ function Reply({ reply, streaming = false, actions }: { reply: ReplyView; stream
       {!streaming && (reply.model || actions) && (
         <div className="reply-foot">
           {actions && <div className="msg-actions">{actions}</div>}
-          {reply.model && <span className="reply-model">由 {reply.model} 生成</span>}
+          {reply.model && (
+            <span className="reply-model">
+              由 {reply.profile ? `${reply.profile} · ${reply.model}` : reply.model} 生成
+            </span>
+          )}
         </div>
       )}
     </article>

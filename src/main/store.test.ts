@@ -4,11 +4,11 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { StoreHeader } from '../shared/types'
 import {
-  appendRecords, archiveStore, chainTo, loadStore, newLine, storePathFor, threadOf, trunkChain, trunkReplies,
+  appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, storePathFor, threadOf, trunkChain, trunkReplies,
 } from './store'
 
 const header: StoreHeader = {
-  type: 'header', version: 1, provider: 'anthropic', model: 'm', request: {},
+  type: 'header', version: 1, provider: 'anthropic', request: {},
   pdf: { sha256: 'abc', pages: 2 }, createdAt: '2026-01-01T00:00:00.000Z',
 }
 
@@ -78,6 +78,33 @@ describe('jsonl round trip', () => {
     expect(existsSync(path)).toBe(false)
     expect(backup && existsSync(backup)).toBe(true)
     expect(archiveStore(path)).toBeNull()
+  })
+})
+
+describe('rewriteStore', () => {
+  it('replaces the file with exactly the given lines and thread ends', () => {
+    const path = tmpFile()
+    const s = sample()
+    appendRecords(path, [header, ...s.all])
+    const kept = s.all.filter((l) => l !== s.q1 && l !== s.r1)
+    rewriteStore(path, header, kept, new Map([[1, s.a1.id]]))
+    const loaded = loadStore(path)
+    expect(loaded.header).toEqual(header)
+    expect(loaded.lines).toEqual(kept)
+    expect(loaded.heads).toEqual(new Map([[1, s.a1.id]]))
+    expect(readFileSync(path, 'utf8')).not.toContain(s.q1.id)
+    expect(existsSync(`${path}.tmp`)).toBe(false)
+  })
+})
+
+describe('older files', () => {
+  it('still load when the header carries the model field that is no longer written', () => {
+    const path = tmpFile()
+    const line = newLine(null, 'trunk', 1, { role: 'user', content: 'p1' })
+    appendFileSync(path, JSON.stringify({ ...header, model: 'claude-opus-5-5' }) + '\n' + JSON.stringify(line) + '\n', 'utf8')
+    const loaded = loadStore(path)
+    expect(loaded.header?.pdf).toEqual(header.pdf)
+    expect(loaded.lines).toEqual([line])
   })
 })
 

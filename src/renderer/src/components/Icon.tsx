@@ -34,6 +34,12 @@ const PATHS: Record<string, ReactElement> = {
     </>
   ),
   check: <path d="M20 6 9 17l-5-5" />,
+  pause: (
+    <>
+      <rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" />
+    </>
+  ),
+  play: <path d="M6 3 20 12 6 21z" />,
   reply: (
     <>
       <path d="m9 17-5-5 5-5" /><path d="M20 18v-2a4 4 0 0 0-4-4H4" />

@@ -9,7 +9,8 @@ import { classifyError, isAssistant, questionContent, streamReply, toDisplay, to
 import { REQUEST, fillPagePrompt } from './config'
 import type { ApiUsage } from './usage'
 import {
-  appendRecords, archiveStore, chainTo, loadStore, newLine, roleOf, storePathFor, threadOf, trunkChain, trunkReplies,
+  appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, roleOf, storePathFor, threadOf, trunkChain,
+  trunkReplies,
 } from './store'
 
 type Emit = (event: StreamEvent) => void
@@ -23,6 +24,8 @@ export type UsageSink = (model: string, usage: ApiUsage) => void
  * new model simply continues it, and each reply records which model wrote it.
  */
 export interface RunConfig {
+  /** Name of the API profile in use, recorded with every reply. */
+  profile: string
   model: string
   systemPrompt: string
   pagePrompt: string
@@ -39,9 +42,11 @@ export class Session {
   private generating = false
   private asking = false
   private readonly aborter = new AbortController()
+  /** Stops only the page being explained right now; questions are not affected. */
+  private trunkAborter = new AbortController()
 
   private constructor(
-    private readonly pdfPath: string,
+    readonly pdfPath: string,
     private readonly storePath: string,
     private readonly sha256: string,
     private readonly config: () => RunConfig,
@@ -53,7 +58,7 @@ export class Session {
     const sha256 = createHash('sha256').update(data).digest('hex')
     const session = new Session(pdfPath, storePathFor(pdfPath), sha256, config, onUsage)
     session.load()
-    return { session, result: { state: session.state(), pdfData: new Uint8Array(data) } }
+    return { session, result: { state: session.state(), pdfData: new Uint8Array(data), paused: false } }
   }
 
   private load(): void {
@@ -91,15 +96,48 @@ export class Session {
 
   /** The page's question thread as the interface shows it. */
   private thread(page: number): QaView[] {
-    return threadOf(this.lines, this.heads.get(page)).map((line) => ({
-      id: line.id,
-      role: isAssistant(line) ? 'assistant' : 'user',
-      ...toDisplay(line),
-    }))
+    return threadOf(this.lines, this.heads.get(page)).map((line) => {
+      const view: QaView = { id: line.id, role: isAssistant(line) ? 'assistant' : 'user', ...toDisplay(line) }
+      const versions = this.versionsOf(line)
+      if (versions.length > 1) view.versions = { index: versions.indexOf(line) + 1, count: versions.length }
+      return view
+    })
+  }
+
+  /**
+   * The versions of a thread message, oldest first: the answers written to the
+   * same question, or the questions asked at the same place in the thread.
+   */
+  private versionsOf(line: StoreLine): StoreLine[] {
+    return this.lines.filter(
+      (l) => l.parent === line.parent && l.meta.lane === 'branch' && l.meta.page === line.meta.page && roleOf(l) === roleOf(line),
+    )
+  }
+
+  /** Where the thread ends when it goes through `line`: follows the newest continuation down to its last message. */
+  private leafUnder(line: StoreLine): StoreLine {
+    let current = line
+    for (;;) {
+      const next = this.lines.filter((l) => l.parent === current.id && l.meta.lane === 'branch')
+      if (next.length === 0) return current
+      current = next[next.length - 1]
+    }
   }
 
   close(): void {
     this.aborter.abort()
+  }
+
+  /**
+   * Interrupts the automatic page-by-page generation. The page in progress is
+   * dropped (nothing of it is saved) and will be generated again on resume;
+   * pages already explained stay. Resolves once the request has really stopped.
+   */
+  async pauseGeneration(): Promise<void> {
+    this.trunkAborter.abort()
+    for (let waited = 0; this.generating && waited < 5000; waited += 20) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
   }
 
   reset(): DocState {
@@ -114,12 +152,11 @@ export class Session {
    * failed first request leaves no file behind.
    */
   private startRecords(pages: number): { header: StoreHeader; system: StoreLine } {
-    const { model, systemPrompt } = this.config()
+    const { systemPrompt } = this.config()
     const header: StoreHeader = {
       type: 'header',
       version: 1,
       provider: 'anthropic',
-      model,
       request: REQUEST,
       pdf: { sha256: this.sha256, pages },
       createdAt: new Date().toISOString(),
@@ -140,6 +177,7 @@ export class Session {
       return { ok: false, code: 'error', message: `应生成第 ${expected} 页，收到的是第 ${args.page} 页。` }
     }
     this.generating = true
+    this.trunkAborter = new AbortController()
     try {
       const start = this.header ? null : this.startRecords(args.total)
       const trunk = start ? [start.system] : trunkChain(this.lines)
@@ -170,7 +208,7 @@ export class Session {
     })
   }
 
-  /** Writes a new answer to the same question. The old answer and everything after it leave the thread. */
+  /** Writes another answer to the same question. The earlier answer, and what followed it, stay as another version. */
   async regenerateAnswer(
     client: Anthropic,
     args: { page: number; answerId: string },
@@ -185,7 +223,7 @@ export class Session {
     })
   }
 
-  /** Asks a reworded question in place of an earlier one. That question and everything after it leave the thread. */
+  /** Asks a reworded question in place of an earlier one. The earlier wording, and what followed it, stay as another version. */
   async editQuestion(
     client: Anthropic,
     args: { page: number; questionId: string; text: string; images?: ImageAttachment[] },
@@ -198,14 +236,47 @@ export class Session {
     })
   }
 
-  /** Removes a question and everything after it from the thread. Nothing is sent to the model. */
+  /**
+   * Deletes a question and everything after it for good: the messages are
+   * removed from the file, not just hidden. Other versions of the question
+   * are kept, and the thread falls back to the nearest one. Nothing is sent to the model.
+   */
   deleteQuestion(args: { page: number; questionId: string }): ApiResult<QaView[]> {
     if (this.readonly) return { ok: false, code: 'error', message: '这份讲解是只读的。' }
     if (this.asking) return { ok: false, code: 'busy', message: '上一个问题还在回答中。' }
     const question = this.find(args.page, args.questionId, 'user')
-    if (!question?.parent) return { ok: false, code: 'error', message: '找不到这个问题。' }
-    appendRecords(this.storePath, [{ type: 'head', page: args.page, leaf: question.parent, at: new Date().toISOString() }])
-    this.heads.set(args.page, question.parent)
+    if (!question?.parent || !this.header) return { ok: false, code: 'error', message: '找不到这个问题。' }
+
+    const versions = this.versionsOf(question)
+    const index = versions.indexOf(question)
+    const fallback = versions[index - 1] ?? versions[index + 1]
+
+    // The question and everything that descends from it.
+    const doomed = new Set([question.id])
+    for (const line of this.lines) if (line.parent && doomed.has(line.parent)) doomed.add(line.id)
+    const kept = this.lines.filter((l) => !doomed.has(l.id))
+    const heads = new Map(this.heads)
+
+    this.lines = kept
+    heads.set(args.page, fallback ? this.leafUnder(fallback).id : question.parent)
+    rewriteStore(this.storePath, this.header, kept, heads)
+    this.heads = heads
+    return { ok: true, value: this.thread(args.page) }
+  }
+
+  /** Shows the previous or next version of a regenerated answer or an edited question. */
+  switchVersion(args: { page: number; messageId: string; direction: -1 | 1 }): ApiResult<QaView[]> {
+    if (this.asking) return { ok: false, code: 'busy', message: '上一个问题还在回答中。' }
+    const current = threadOf(this.lines, this.heads.get(args.page)).find((l) => l.id === args.messageId)
+    if (!current) return { ok: false, code: 'error', message: '找不到这条消息。' }
+    const versions = this.versionsOf(current)
+    const target = versions[versions.indexOf(current) + args.direction]
+    if (!target) return { ok: true, value: this.thread(args.page) }
+    const leaf = this.leafUnder(target).id
+    if (!this.readonly) {
+      appendRecords(this.storePath, [{ type: 'head', page: args.page, leaf, at: new Date().toISOString() }])
+    }
+    this.heads.set(args.page, leaf)
     return { ok: true, value: this.thread(args.page) }
   }
 
@@ -269,8 +340,9 @@ export class Session {
   ): Promise<ApiResult<StoreLine>> {
     const user = chain[chain.length - 1]
     try {
-      const { model, cache } = this.config()
-      const message = await streamReply(client, model, cache, toRequest(chain), this.aborter.signal, (d) =>
+      const { profile, model, cache } = this.config()
+      const signal = lane === 'trunk' ? AbortSignal.any([this.aborter.signal, this.trunkAborter.signal]) : this.aborter.signal
+      const message = await streamReply(client, model, cache, toRequest(chain), signal, (d) =>
         emit({ lane, page, ...d }),
       )
       // A refused request was still billed, so it counts too.
@@ -279,6 +351,7 @@ export class Session {
         return { ok: false, code: 'refusal', message: '模型拒绝了这次请求，没有保存任何内容。' }
       }
       const reply = newLine(user.id, lane, page, message)
+      reply.meta.by = { profile, model }
       if (start) {
         appendRecords(this.storePath, [start.header, start.system, user, reply])
         this.header = start.header

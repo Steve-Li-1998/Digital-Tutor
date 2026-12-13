@@ -4,9 +4,10 @@ import { join, resolve } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { Entry } from '@napi-rs/keyring'
 import type {
-  ApiResult, DocState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
+  ApiResult, DocState, GenerationSettings, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
 import { classifyError, makeClient } from './claude'
+import { PausedStore } from './paused'
 import { Session, type RunConfig } from './session'
 import { SettingsStore, type SecretStore } from './settings'
 import { UsageLog, toRecord } from './usage'
@@ -17,6 +18,7 @@ let client: Anthropic | null = null
 
 let settings: SettingsStore
 let usageLog: UsageLog
+let pausedPdfs: PausedStore
 
 // ---- credentials ----
 // Each profile's key lives in the operating system's credential store
@@ -51,7 +53,8 @@ function getClient(): Anthropic {
 
 function runConfig(): RunConfig {
   const { systemPrompt, pagePrompt, cache } = settings.get()
-  return { model: settings.activeProfile().model, systemPrompt, pagePrompt, cache }
+  const { name, model } = settings.activeProfile()
+  return { profile: name, model, systemPrompt, pagePrompt, cache }
 }
 
 const failure = (error: unknown): { ok: false; code: 'error'; message: string } => ({
@@ -87,7 +90,7 @@ function registerIpc(): void {
       session?.close()
       const opened = Session.open(pdfPath, runConfig, (model, usage) => usageLog.add(toRecord(model, usage)))
       session = opened.session
-      return { ok: true, value: opened.result }
+      return { ok: true, value: { ...opened.result, paused: pausedPdfs.has(session.pdfPath) } }
     } catch (error) {
       session = null
       return failure(error)
@@ -115,6 +118,16 @@ function registerIpc(): void {
     },
   )
 
+  ipcMain.handle('pauseGeneration', async (): Promise<void> => {
+    if (!session) return
+    pausedPdfs.set(session.pdfPath, true)
+    await session.pauseGeneration()
+  })
+
+  ipcMain.handle('resumeGeneration', (): void => {
+    if (session) pausedPdfs.set(session.pdfPath, false)
+  })
+
   // Thread operations that call the model share one shape.
   const threadCall = <A>(
     channel: string,
@@ -137,6 +150,26 @@ function registerIpc(): void {
     if (!session) return NO_SESSION
     try {
       return session.deleteQuestion(args)
+    } catch (error) {
+      return failure(error)
+    }
+  })
+
+  ipcMain.handle(
+    'switchVersion',
+    (_e, args: { page: number; messageId: string; direction: -1 | 1 }): ApiResult<QaView[]> => {
+      if (!session) return NO_SESSION
+      try {
+        return session.switchVersion(args)
+      } catch (error) {
+        return failure(error)
+      }
+    },
+  )
+
+  ipcMain.handle('setGeneration', (_e, generation: GenerationSettings): ApiResult<SettingsView> => {
+    try {
+      return { ok: true, value: settings.setGeneration(generation) }
     } catch (error) {
       return failure(error)
     }
@@ -228,6 +261,7 @@ function createWindow(): void {
 void app.whenReady().then(() => {
   settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), keyring)
   usageLog = new UsageLog(join(app.getPath('userData'), 'usage.jsonl'))
+  pausedPdfs = new PausedStore(join(app.getPath('userData'), 'paused.json'))
   registerIpc()
   createWindow()
   app.on('activate', () => {

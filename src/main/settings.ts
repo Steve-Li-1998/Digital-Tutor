@@ -1,5 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import type { ApiProfile, CacheSettings, SettingsDraft, SettingsView } from '../shared/types'
+import type {
+  ApiProfile, ApiType, CacheSettings, GenerationSettings, SettingsDraft, SettingsView,
+} from '../shared/types'
 import { DEFAULT_MODEL, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
 
 /** Where API keys live. In the app this is the operating system's credential store. */
@@ -18,15 +20,21 @@ export interface StoredSettings {
   systemPrompt: string
   pagePrompt: string
   cache: CacheSettings
+  generation: GenerationSettings
 }
+
+/** Interface types the app can actually talk to. */
+export const SUPPORTED_API_TYPES: ApiType[] = ['anthropic']
+const API_TYPES: ApiType[] = ['anthropic', 'openai', 'gemini']
 
 export function defaultSettings(): StoredSettings {
   return {
-    profiles: [{ id: 'default', name: 'Anthropic', urlMode: 'base', url: '', model: DEFAULT_MODEL }],
+    profiles: [{ id: 'default', name: 'Anthropic', apiType: 'anthropic', urlMode: 'base', url: '', model: DEFAULT_MODEL }],
     activeProfileId: 'default',
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     pagePrompt: DEFAULT_PAGE_PROMPT,
     cache: { enabled: true, ttl: '5m' },
+    generation: { mode: 'all', ahead: 3 },
   }
 }
 
@@ -48,6 +56,8 @@ export function normalize(raw: unknown): StoredSettings {
     profiles.push({
       id,
       name: text(p.name).trim() || '未命名',
+      // Settings saved before this field existed are Anthropic profiles.
+      apiType: API_TYPES.includes(p.apiType as ApiType) ? (p.apiType as ApiType) : 'anthropic',
       urlMode: p.urlMode === 'full' ? 'full' : 'base',
       url: text(p.url).trim(),
       model: text(p.model).trim() || DEFAULT_MODEL,
@@ -56,6 +66,10 @@ export function normalize(raw: unknown): StoredSettings {
   if (profiles.length === 0) profiles.push(...base.profiles)
   const active = text(input.activeProfileId)
   const cache = (typeof input.cache === 'object' && input.cache !== null ? input.cache : {}) as Record<string, unknown>
+  const generation = (
+    typeof input.generation === 'object' && input.generation !== null ? input.generation : {}
+  ) as Record<string, unknown>
+  const ahead = Math.round(Number(generation.ahead))
   return {
     profiles,
     activeProfileId: seen.has(active) ? active : profiles[0].id,
@@ -64,6 +78,10 @@ export function normalize(raw: unknown): StoredSettings {
     cache: {
       enabled: typeof cache.enabled === 'boolean' ? cache.enabled : base.cache.enabled,
       ttl: cache.ttl === '1h' ? '1h' : '5m',
+    },
+    generation: {
+      mode: generation.mode === 'ahead' ? 'ahead' : 'all',
+      ahead: Number.isFinite(ahead) ? Math.min(50, Math.max(0, ahead)) : base.generation.ahead,
     },
   }
 }
@@ -77,6 +95,7 @@ export function validateDraft(draft: SettingsDraft): string | null {
     if (!p.id?.trim() || ids.has(p.id)) return `配置“${label}”的标识重复或为空。`
     ids.add(p.id)
     if (!p.name?.trim()) return '每组配置都需要一个名称。'
+    if (!SUPPORTED_API_TYPES.includes(p.apiType)) return `配置“${label}”的接口类型暂未支持。`
     if (!p.model?.trim()) return `配置“${label}”需要填写模型。`
     const url = p.url?.trim() ?? ''
     if (p.urlMode === 'full' && !url) return `配置“${label}”选择了完整 URL，但没有填写地址。`
@@ -153,6 +172,11 @@ export class SettingsStore {
       activeProfileId: profileId,
       profiles: this.current.profiles.map((p) => (p.id === profileId ? { ...p, model: model.trim() } : p)),
     })
+  }
+
+  /** Changes only how far ahead explanations are generated. */
+  setGeneration(generation: GenerationSettings): SettingsView {
+    return this.save({ ...this.current, generation })
   }
 
   /** Validates and saves a draft. Throws an Error with a user-facing message if it is invalid. */

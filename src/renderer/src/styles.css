@@ -120,7 +120,9 @@ button:disabled { cursor: default; }
   border: 1px solid var(--border); border-radius: 6px; background: var(--bg-app);
 }
 .zoom-label { width: 44px; text-align: center; font-weight: 500; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.canvas-area { flex: 1; min-height: 0; overflow: auto; padding: 32px 44px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+/* The scrollbar's space is always reserved. Otherwise a page that just fits makes the area wider when
+   the scrollbar goes, which makes the page bigger, which brings the scrollbar back: an endless flicker. */
+.canvas-area { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 32px 44px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .page-sheet { position: relative; margin: auto 0 0; background: var(--surface); border-radius: 4px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.1); flex: none; }
 .page-sheet canvas { display: block; border-radius: 4px; }
 .page-caption { margin: 0 0 auto; font-size: 12px; color: var(--ink-3); flex: none; }
@@ -413,3 +415,19 @@ button:disabled { cursor: default; }
 .quote-remove { flex: none; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); }
 .quote-remove:hover { background: var(--ink); color: #fff; }
 .question .quote-chip { margin-bottom: 8px; background: rgba(27, 26, 23, 0.07); }
+
+/* ---- pause / resume of automatic generation ---- */
+.gen-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 12px; color: var(--ink-2); }
+.gen-toggle:hover:not(:disabled) { background: var(--bg-app); color: var(--ink); }
+.gen-toggle:disabled { color: var(--ink-3); }
+.gen-status.paused .bar span { background: var(--ink-3); }
+.placeholder .secondary { margin-top: 10px; }
+
+
+/* ---- panel header: page, generation mode ---- */
+.ai-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.gen-mode { min-width: 0; max-width: 170px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 12px; color: var(--ink-2); }
+.gen-mode:hover { color: var(--ink); }
+/* ---- "< 2 / 3 >" between versions of a message ---- */
+.version-switch { display: inline-flex; align-items: center; gap: 0; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.version-switch .msg-btn { width: 24px; }

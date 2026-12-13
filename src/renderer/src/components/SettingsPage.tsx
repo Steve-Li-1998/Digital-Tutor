@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react'
-import type { CacheSettings, ProfileDraft, SettingsView } from '../../../shared/types'
+import type { ApiType, CacheSettings, GenerationSettings, ProfileDraft, SettingsView } from '../../../shared/types'
 import { Icon } from './Icon'
 import { UsageStats } from './UsageStats'
 
 /** A profile being edited. `key` follows ProfileDraft: undefined keeps, null clears, a string sets. */
 type EditProfile = ProfileDraft & { hasKey: boolean }
+
+/** Interface types offered in the settings; only the supported ones can be chosen. */
+const API_TYPES: Array<{ value: ApiType; label: string; supported: boolean }> = [
+  { value: 'anthropic', label: 'Anthropic', supported: true },
+  { value: 'openai', label: 'OpenAI', supported: false },
+  { value: 'gemini', label: 'Gemini', supported: false },
+]
 
 interface Props {
   onClose: () => void
@@ -19,6 +26,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [systemPrompt, setSystemPrompt] = useState('')
   const [pagePrompt, setPagePrompt] = useState('')
   const [cache, setCache] = useState<CacheSettings>({ enabled: true, ttl: '5m' })
+  // Chosen in the panel header, not here; kept only so saving this page does not change it.
+  const [generation, setGeneration] = useState<GenerationSettings>({ mode: 'all', ahead: 3 })
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -31,6 +40,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       setSystemPrompt(loaded.systemPrompt)
       setPagePrompt(loaded.pagePrompt)
       setCache(loaded.cache)
+      setGeneration(loaded.generation)
     })
   }, [])
 
@@ -52,7 +62,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     const id = crypto.randomUUID()
     setProfiles((list) => [
       ...list,
-      { id, name: `配置 ${list.length + 1}`, urlMode: 'base', url: '', model: view.defaults.model, hasKey: false },
+      { id, name: `配置 ${list.length + 1}`, apiType: 'anthropic', urlMode: 'base', url: '', model: view.defaults.model, hasKey: false },
     ])
     setSelectedId(id)
   }
@@ -74,6 +84,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       systemPrompt,
       pagePrompt,
       cache,
+      generation,
     })
     setSaving(false)
     if (result.ok) onSaved(result.value)
@@ -118,6 +129,18 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               <label className="field">
                 <span>名称</span>
                 <input value={selected.name} onChange={(e) => patch({ name: e.target.value })} />
+              </label>
+
+              <label className="field">
+                <span>接口类型</span>
+                <select value={selected.apiType} onChange={(e) => patch({ apiType: e.target.value as ApiType })}>
+                  {API_TYPES.map((type) => (
+                    <option key={type.value} value={type.value} disabled={!type.supported}>
+                      {type.supported ? type.label : `${type.label}（暂未支持）`}
+                    </option>
+                  ))}
+                </select>
+                <small className="muted">这个接口使用哪家的请求格式。目前只支持 Anthropic 格式。</small>
               </label>
 
               <div className="field">

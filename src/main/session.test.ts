@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type Anthropic from '@anthropic-ai/sdk'
@@ -50,6 +50,7 @@ function tmpPdf(): string {
 }
 
 const config = (overrides: Partial<RunConfig> = {}) => (): RunConfig => ({
+  profile: 'Profile A',
   model: 'model-a',
   systemPrompt: 'SYSTEM',
   pagePrompt: 'page {page} of {total}',
@@ -93,8 +94,10 @@ describe('Session', () => {
     expect(JSON.stringify(seen[0].messages[0].content)).toContain('page 1 of 2')
 
     const stored = loadStore(storePathFor(pdf))
-    expect(stored.header?.model).toBe('model-a')
-    expect(stored.header?.pdf.pages).toBe(2)
+    // The header describes the file, not who wrote it: that is on each reply.
+    expect(stored.header).toMatchObject({ type: 'header', provider: 'anthropic', pdf: { pages: 2 } })
+    expect(stored.header).not.toHaveProperty('model')
+    expect(stored.lines[2].meta.by).toEqual({ profile: 'Profile A', model: 'model-a' })
     expect(stored.lines.map((l) => [l.meta.lane, (l.raw as { role: string }).role])).toEqual([
       ['system', 'system'],
       ['trunk', 'user'],
@@ -186,7 +189,7 @@ describe('Session', () => {
     return { pdf, client, session, seen, texts, ids }
   }
 
-  it('regenerates an answer and drops what came after it', async () => {
+  it('regenerates an answer: the new one is shown, the old one and what followed stay as another version', async () => {
     const t = await withThread(['A1b', 'A3'])
     const [, a1] = t.ids()
     const result = await t.session.regenerateAnswer(t.client, { page: 1, answerId: a1 }, noEmit)
@@ -202,9 +205,22 @@ describe('Session', () => {
     expect(t.texts()).toEqual(['Q1', 'A1b', 'Q3', 'A3'])
     expect(JSON.stringify(t.seen[t.seen.length - 1].messages)).not.toContain('Q2')
 
-    // Reopening shows the same thread; the dropped messages are still in the file.
-    expect(Session.open(t.pdf, config()).result.state.branches[1].map((m) => m.text)).toEqual(['Q1', 'A1b', 'Q3', 'A3'])
-    expect(JSON.stringify(loadStore(storePathFor(t.pdf)).lines)).toContain('Q2')
+    // Reopening shows the same thread; the first answer is still there as version 1 of 2.
+    const reopened = Session.open(t.pdf, config())
+    expect(reopened.result.state.branches[1].map((m) => m.text)).toEqual(['Q1', 'A1b', 'Q3', 'A3'])
+    expect(reopened.result.state.branches[1].map((m) => m.versions)).toEqual([undefined, { index: 2, count: 2 }, undefined, undefined])
+
+    // Switching back shows the first answer together with what followed it then.
+    const back = reopened.session.switchVersion({ page: 1, messageId: reopened.result.state.branches[1][1].id, direction: -1 })
+    expect(back).toMatchObject({ ok: true, value: [{ text: 'Q1' }, { text: 'A1', versions: { index: 1, count: 2 } }, { text: 'Q2' }, { text: 'A2' }] })
+    // The choice is remembered, and switching forward returns to the newer thread.
+    const again = Session.open(t.pdf, config())
+    expect(again.result.state.branches[1].map((m) => m.text)).toEqual(['Q1', 'A1', 'Q2', 'A2'])
+    const forward = again.session.switchVersion({ page: 1, messageId: again.result.state.branches[1][1].id, direction: 1 })
+    expect(forward).toMatchObject({ ok: true, value: [{ text: 'Q1' }, { text: 'A1b' }, { text: 'Q3' }, { text: 'A3' }] })
+    // There is no version past the last one: the thread stays as it is.
+    const last = again.session.state().branches[1][1].id
+    expect(again.session.switchVersion({ page: 1, messageId: last, direction: 1 })).toMatchObject({ ok: true, value: [{ text: 'Q1' }, { text: 'A1b' }, { text: 'Q3' }, { text: 'A3' }] })
   })
 
   it('keeps the thread unchanged when a regeneration fails', async () => {
@@ -214,7 +230,7 @@ describe('Session', () => {
     expect(t.texts()).toEqual(['Q1', 'A1', 'Q2', 'A2'])
   })
 
-  it('edits a question: asks the new wording in its place and drops what came after', async () => {
+  it('edits a question: the new wording is asked in its place and the old one stays as another version', async () => {
     const t = await withThread(['A1c'])
     const [q1] = t.ids()
     const result = await t.session.editQuestion(t.client, { page: 1, questionId: q1, text: 'Q1 reworded' }, noEmit)
@@ -222,7 +238,11 @@ describe('Session', () => {
     const sent = t.seen[t.seen.length - 1].messages
     expect(sent.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
     expect(sent[2].content).toBe('Q1 reworded')
-    expect(Session.open(t.pdf, config()).result.state.branches[1].map((m) => m.text)).toEqual(['Q1 reworded', 'A1c'])
+    const reopened = Session.open(t.pdf, config())
+    expect(reopened.result.state.branches[1].map((m) => m.text)).toEqual(['Q1 reworded', 'A1c'])
+    expect(reopened.result.state.branches[1][0].versions).toEqual({ index: 2, count: 2 })
+    const original = reopened.session.switchVersion({ page: 1, messageId: reopened.result.state.branches[1][0].id, direction: -1 })
+    expect(original).toMatchObject({ ok: true, value: [{ text: 'Q1', versions: { index: 1, count: 2 } }, { text: 'A1' }, { text: 'Q2' }, { text: 'A2' }] })
   })
 
   it('sends attached images before the question text and shows them again on reopen', async () => {
@@ -269,17 +289,52 @@ describe('Session', () => {
     expect(seen[1].messages[2].content).toEqual([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }])
   })
 
-  it('deletes a question and everything after it without calling the model', async () => {
+  it('deletes a question and everything after it from the file, without calling the model', async () => {
     const t = await withThread([])
     const [q1, , q2] = t.ids()
     const calls = t.seen.length
+    const file = (): string => readFileSync(storePathFor(t.pdf), 'utf8')
+    expect(file()).toContain('Q2')
     expect(t.session.deleteQuestion({ page: 1, questionId: q2 })).toMatchObject({ ok: true, value: [{ text: 'Q1' }, { text: 'A1' }] })
+    // Gone from the file itself, question and answer both; the rest is untouched.
+    expect(file()).not.toContain('Q2')
+    expect(file()).not.toContain('sig-A2')
+    expect(file()).toContain('sig-A1')
+    expect(file()).toContain('sig-E1')
     expect(Session.open(t.pdf, config()).result.state.branches[1].map((m) => m.text)).toEqual(['Q1', 'A1'])
 
     expect(t.session.deleteQuestion({ page: 1, questionId: q1 })).toEqual({ ok: true, value: [] })
     expect(t.session.state().branches[1]).toBeUndefined()
     expect(Session.open(t.pdf, config()).result.state.branches).toEqual({})
     expect(t.seen.length).toBe(calls)
+  })
+
+  it('deleting one version of a question keeps the others and falls back to the nearest', async () => {
+    const t = await withThread(['A1c'])
+    const [q1] = t.ids()
+    await t.session.editQuestion(t.client, { page: 1, questionId: q1, text: 'Q1 reworded' }, noEmit)
+    const reworded = t.session.state().branches[1][0]
+    expect(reworded).toMatchObject({ text: 'Q1 reworded', versions: { index: 2, count: 2 } })
+
+    expect(t.session.deleteQuestion({ page: 1, questionId: reworded.id })).toMatchObject({
+      ok: true,
+      value: [{ text: 'Q1' }, { text: 'A1' }, { text: 'Q2' }, { text: 'A2' }],
+    })
+    const file = readFileSync(storePathFor(t.pdf), 'utf8')
+    expect(file).not.toContain('Q1 reworded')
+    expect(file).not.toContain('sig-A1c')
+    // Only one version is left, so there is nothing to switch between any more.
+    const reopened = Session.open(t.pdf, config()).result.state.branches[1]
+    expect(reopened.map((m) => m.text)).toEqual(['Q1', 'A1', 'Q2', 'A2'])
+    expect(reopened[0].versions).toBeUndefined()
+  })
+
+  it('a deletion survives the file being reloaded after later activity', async () => {
+    const t = await withThread(['A3'])
+    const [, , q2] = t.ids()
+    t.session.deleteQuestion({ page: 1, questionId: q2 })
+    await t.session.ask(t.client, { page: 1, text: 'Q3' }, noEmit)
+    expect(Session.open(t.pdf, config()).result.state.branches[1].map((m) => m.text)).toEqual(['Q1', 'A1', 'Q3', 'A3'])
   })
 
   it('rejects ids that are not on the current thread', async () => {
@@ -333,9 +388,81 @@ describe('Session', () => {
       { type: 'text', text: 'E1' },
     ])
 
-    const stored = loadStore(storePathFor(pdf))
-    expect(stored.header?.model).toBe('model-a')
     expect(other.session.state().trunk.map((p) => p.model)).toEqual(['model-a', 'model-b'])
+  })
+
+  it('records the profile and the requested model with every reply, and reads them back from the file', async () => {
+    const pdf = tmpPdf()
+    const first = Session.open(pdf, config())
+    await first.session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+    // Another profile and model for the next page and for a question.
+    const other = Session.open(pdf, config({ profile: 'Proxy B', model: 'model-b' }))
+    const client = fakeClient(['E2', 'A1'], [])
+    await other.session.generatePage(client, page(2), noEmit)
+    await other.session.ask(client, { page: 1, text: 'Q1' }, noEmit)
+
+    const stored = loadStore(storePathFor(pdf)).lines
+    expect(stored.filter((l) => l.meta.by).map((l) => l.meta.by)).toEqual([
+      { profile: 'Profile A', model: 'model-a' },
+      { profile: 'Proxy B', model: 'model-b' },
+      { profile: 'Proxy B', model: 'model-b' },
+    ])
+    // Questions and page screenshots carry no such record.
+    expect(stored.filter((l) => (l.raw as { role: string }).role !== 'assistant').every((l) => !l.meta.by)).toBe(true)
+
+    // Reopened under yet another configuration, each reply still says who wrote it.
+    const state = Session.open(pdf, config({ profile: 'Later', model: 'model-c' })).result.state
+    expect(state.trunk.map((p) => [p.profile, p.model])).toEqual([['Profile A', 'model-a'], ['Proxy B', 'model-b']])
+    expect(state.branches[1][1]).toMatchObject({ profile: 'Proxy B', model: 'model-b' })
+  })
+
+  it('falls back to the model named in the API response for replies saved without the record', async () => {
+    const pdf = tmpPdf()
+    const first = Session.open(pdf, config())
+    await first.session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+    // Rewrite the file the way older versions saved it: no `by` on the reply.
+    const path = storePathFor(pdf)
+    writeFileSync(path, readFileSync(path, 'utf8').replace(/,"by":\{[^}]*\}/, ''))
+    const reply = Session.open(pdf, config({ profile: 'Later', model: 'model-c' })).result.state.trunk[0]
+    expect(reply.model).toBe('model-a')
+    expect(reply.profile).toBeUndefined()
+  })
+
+  it('pauses generation mid-page, saves nothing of that page, and resumes from it', async () => {
+    const pdf = tmpPdf()
+    const { session } = Session.open(pdf, config())
+    await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+
+    // A client whose reply never arrives until it is aborted.
+    let started!: () => void
+    const streaming = new Promise<void>((resolve) => (started = resolve))
+    const hanging = {
+      messages: {
+        stream(_params: unknown, options: { signal: AbortSignal }) {
+          return {
+            async *[Symbol.asyncIterator]() {
+              started()
+              await new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted'))))
+            },
+            finalMessage: async () => ({}),
+          }
+        },
+      },
+    } as unknown as Anthropic
+
+    const running = session.generatePage(hanging, page(2), noEmit)
+    await streaming
+    await session.pauseGeneration()
+    expect(await running).toMatchObject({ ok: false })
+    expect(session.state().trunk).toHaveLength(1)
+    expect(loadStore(storePathFor(pdf)).lines.filter((l) => l.meta.page === 2)).toEqual([])
+
+    // Resuming generates the interrupted page again; a question asked meanwhile is unaffected by pausing.
+    const client = fakeClient(['A1', 'E2'], [])
+    expect(await session.ask(client, { page: 1, text: 'Q' }, noEmit)).toMatchObject({ ok: true })
+    await session.pauseGeneration()
+    expect(await session.generatePage(client, page(2), noEmit)).toMatchObject({ ok: true, value: { page: 2, text: 'E2' } })
+    expect(session.state().trunk).toHaveLength(2)
   })
 
   it('is read-only when the PDF changed', async () => {

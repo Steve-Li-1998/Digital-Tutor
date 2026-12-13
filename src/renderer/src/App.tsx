@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ApiResult, DocState, ImageAttachment, PageView, QaView, SettingsView } from '../../shared/types'
+import type {
+  ApiResult, DocState, GenerationSettings, ImageAttachment, PageView, QaView, SettingsView,
+} from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply } from './components/AiPanel'
 import { lastCacheActivity } from './cacheStatus'
 import { CacheIndicator } from './components/CacheIndicator'
+import { generationTarget } from './generation'
 import { Icon } from './components/Icon'
 import { ModelPicker } from './components/ModelPicker'
 import { SettingsPage } from './components/SettingsPage'
@@ -23,6 +26,9 @@ export function App() {
   const [askError, setAskError] = useState<string | null>(null)
   const [needKey, setNeedKey] = useState(false)
   const [run, setRun] = useState(0)
+  // The reader interrupted automatic generation. The main process remembers this per PDF.
+  const [paused, setPaused] = useState(false)
+  const [pausing, setPausing] = useState(false)
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
@@ -64,6 +70,7 @@ export function App() {
       const first = (await loaded.getPage(1)).getViewport({ scale: 1 })
       setAspect(first.height / first.width)
       applyState(result.value.state)
+      setPaused(result.value.paused)
       if (!keepPage) setPage(1)
       setPdf(loaded)
     } catch (error) {
@@ -104,12 +111,20 @@ export function App() {
     [],
   )
 
-  // The trunk generates itself: one page after another until the whole PDF is explained.
+  // How far explanations should reach right now: the whole PDF, or a few pages past the one being read.
+  const target = settings ? generationTarget(settings.generation, page, numPages) : 0
+  const targetRef = useRef(target)
+  targetRef.current = target
+  // The loop below starts when pages are missing and is left alone while it runs: a moving target
+  // is read through the ref, so turning pages never restarts a request that is under way.
+  const behind = trunk.length < target
+
+  // The trunk generates itself: one page after another, up to the target.
   useEffect(() => {
-    if (!pdf || readonly) return
+    if (!pdf || readonly || paused || !behind) return
     let cancelled = false
     void (async () => {
-      for (let p = trunkCount.current + 1; p <= pdf.numPages && !cancelled; p++) {
+      for (let p = trunkCount.current + 1; p <= targetRef.current && !cancelled; p++) {
         let imageBase64: string
         try {
           imageBase64 = await pageToJpegBase64(pdf, p)
@@ -134,7 +149,26 @@ export function App() {
     return () => {
       cancelled = true
     }
-  }, [pdf, readonly, run])
+  }, [pdf, readonly, run, paused, behind])
+
+  const pause = async (): Promise<void> => {
+    if (!doc) return
+    setPausing(true)
+    setPaused(true)
+    setLiveTrunk(null)
+    setGenError(null)
+    // The main process remembers the pause for this PDF and resolves once the request has really
+    // stopped, so resuming right away cannot collide with it.
+    await window.tutor.pauseGeneration()
+    setLiveTrunk(null)
+    setPausing(false)
+  }
+
+  const resume = (): void => {
+    if (!doc) return
+    void window.tutor.resumeGeneration()
+    setPaused(false)
+  }
 
   /**
    * Runs one change to the current page's question thread. While the model
@@ -172,21 +206,19 @@ export function App() {
   const regenerate = (answerId: string): void => {
     const index = thread.findIndex((m) => m.id === answerId)
     if (index < 0) return
-    if (index < thread.length - 1 && !window.confirm('重新生成后，这个回答后面的问答会被丢弃。继续吗？')) return
     void runThread(thread.slice(0, index), '', [], (target) => window.tutor.regenerateAnswer({ page: target, answerId }))
   }
 
   const editQuestion = (questionId: string, text: string, images: ImageAttachment[]): void => {
     const index = thread.findIndex((m) => m.id === questionId)
     if (index < 0) return
-    if (index < thread.length - 2 && !window.confirm('修改后会重新提问，这个问题后面的问答会被丢弃。继续吗？')) return
     void runThread(thread.slice(0, index), text, images, (target) =>
       window.tutor.editQuestion({ page: target, questionId, text, images }),
     )
   }
 
   const deleteQuestion = async (questionId: string): Promise<void> => {
-    if (!window.confirm('删除这个问题、它的回答，以及后面的所有问答吗？')) return
+    if (!window.confirm('删除这个问题、它的回答，以及后面的所有问答吗？它们会从文件中永久删除，无法恢复。')) return
     const target = page
     const result = await window.tutor.deleteQuestion({ page: target, questionId })
     if (result.ok) setBranches((b) => ({ ...b, [target]: result.value }))
@@ -218,6 +250,7 @@ export function App() {
       return
     }
     applyState(result.value)
+    resume()
     setRun((r) => r + 1)
   }
 
@@ -252,6 +285,19 @@ export function App() {
     if (doc) await openPath(doc.pdfPath, true)
   }
 
+  const switchVersion = async (messageId: string, direction: -1 | 1): Promise<void> => {
+    const target = page
+    const result = await window.tutor.switchVersion({ page: target, messageId, direction })
+    if (result.ok) setBranches((b) => ({ ...b, [target]: result.value }))
+    else setAskError(result.message)
+  }
+
+  const changeGeneration = async (generation: GenerationSettings): Promise<void> => {
+    const result = await window.tutor.setGeneration(generation)
+    if (result.ok) setSettings(result.value)
+    else setGenError(result.message)
+  }
+
   if (!doc || !pdf) {
     return (
       <div className="welcome">
@@ -273,6 +319,8 @@ export function App() {
   }
 
   const generationDone = readonly || trunk.length >= numPages
+  // Caught up with the reader in "ahead" mode: more pages follow when they read on.
+  const generationIdle = !generationDone && !paused && !behind && !genError
   const askHint = readonly ? '只读模式，无法提问' : liveQuestion ? '正在回答…' : '这一页的讲解生成后才能提问'
 
   const notice = (
@@ -363,6 +411,15 @@ export function App() {
           liveTrunk={liveTrunk}
           generated={trunk.length}
           generationDone={generationDone}
+          generationIdle={generationIdle}
+          generationStopped={!paused && (genError !== null || needKey)}
+          generation={settings?.generation ?? null}
+          onGeneration={(generation) => void changeGeneration(generation)}
+          onSwitchVersion={(id, direction) => void switchVersion(id, direction)}
+          paused={paused}
+          pausing={pausing}
+          onPause={() => void pause()}
+          onResume={resume}
           qa={branches[page] ?? []}
           liveQuestion={liveQuestion}
           askError={askError}

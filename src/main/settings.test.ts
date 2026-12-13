@@ -18,13 +18,14 @@ const tmpFile = (): string => join(mkdtempSync(join(tmpdir(), 'tutor-settings-')
 function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
   return {
     profiles: [
-      { id: 'default', name: 'Anthropic', urlMode: 'base', url: '', model: 'm1' },
-      { id: 'proxy', name: '代理', urlMode: 'full', url: 'https://proxy.example/v1/messages', model: 'm2' },
+      { id: 'default', name: 'Anthropic', apiType: 'anthropic', urlMode: 'base', url: '', model: 'm1' },
+      { id: 'proxy', name: '代理', apiType: 'anthropic', urlMode: 'full', url: 'https://proxy.example/v1/messages', model: 'm2' },
     ],
     activeProfileId: 'proxy',
     systemPrompt: 'S',
     pagePrompt: 'page {page}/{total}',
     cache: { enabled: true, ttl: '1h' },
+    generation: { mode: 'ahead', ahead: 3 },
     ...overrides,
   }
 }
@@ -48,10 +49,29 @@ describe('normalize', () => {
       systemPrompt: 'S',
       pagePrompt: 'P',
     })
-    expect(result.profiles).toEqual([{ id: 'a', name: 'A', urlMode: 'base', url: 'https://a.example', model: 'claude-opus-5-5' }])
+    expect(result.profiles).toEqual([
+      { id: 'a', name: 'A', apiType: 'anthropic', urlMode: 'base', url: 'https://a.example', model: 'claude-opus-5-5' },
+    ])
     expect(result.activeProfileId).toBe('a')
     expect(result.systemPrompt).toBe('S')
     expect(result.cache).toEqual({ enabled: true, ttl: '5m' })
+  })
+  it('keeps a known interface type and treats a missing or unknown one as Anthropic', () => {
+    const types = normalize({
+      profiles: [
+        { id: 'a', name: 'A', apiType: 'openai' },
+        { id: 'b', name: 'B', apiType: 'something-else' },
+        { id: 'c', name: 'C' },
+      ],
+    }).profiles.map((p) => p.apiType)
+    expect(types).toEqual(['openai', 'anthropic', 'anthropic'])
+  })
+  it('keeps valid generation settings and repairs invalid ones', () => {
+    expect(normalize({}).generation).toEqual({ mode: 'all', ahead: 3 })
+    expect(normalize({ generation: { mode: 'ahead', ahead: 5 } }).generation).toEqual({ mode: 'ahead', ahead: 5 })
+    expect(normalize({ generation: { mode: 'weird', ahead: 'x' } }).generation).toEqual({ mode: 'all', ahead: 3 })
+    expect(normalize({ generation: { mode: 'ahead', ahead: 999 } }).generation.ahead).toBe(50)
+    expect(normalize({ generation: { mode: 'ahead', ahead: -4 } }).generation.ahead).toBe(0)
   })
   it('keeps valid cache settings and repairs invalid ones', () => {
     expect(normalize({ cache: { enabled: false, ttl: '1h' } }).cache).toEqual({ enabled: false, ttl: '1h' })
@@ -71,6 +91,7 @@ describe('validateDraft', () => {
     expect(validateDraft(bad({ url: 'ftp://x' }))).toMatch('有效')
     expect(validateDraft(bad({ url: 'not a url' }))).toMatch('有效')
     expect(validateDraft(bad({ model: ' ' }))).toMatch('模型')
+    expect(validateDraft(bad({ apiType: 'openai' }))).toMatch('暂未支持')
     expect(validateDraft(bad({ name: '' }))).toMatch('名称')
   })
 })

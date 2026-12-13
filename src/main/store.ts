@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, renameSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { Lane, StoreHead, StoreHeader, StoreLine } from '../shared/types'
 
@@ -59,6 +59,18 @@ function isLine(value: unknown): value is StoreLine {
 /** Appends records, one JSON document per line. Existing lines are never rewritten. */
 export function appendRecords(path: string, records: Array<StoreHeader | StoreLine | StoreHead>): void {
   appendFileSync(path, records.map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
+}
+
+/**
+ * Replaces the whole file: used only when messages are deleted for good.
+ * Written to a temporary file first, so a crash cannot leave half a file.
+ */
+export function rewriteStore(path: string, header: StoreHeader, lines: StoreLine[], heads: Map<number, string>): void {
+  const now = new Date().toISOString()
+  const headRecords: StoreHead[] = [...heads].map(([page, leaf]) => ({ type: 'head', page, leaf, at: now }))
+  const temp = `${path}.tmp`
+  writeFileSync(temp, [header, ...lines, ...headRecords].map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
+  renameSync(temp, path)
 }
 
 export function newLine(parent: string | null, lane: Lane, page: number | null, raw: unknown): StoreLine {
