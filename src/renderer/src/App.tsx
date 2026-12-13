@@ -395,6 +395,20 @@ export function App() {
     [numPages],
   )
 
+  // A profile for which no model was chosen yet takes the first one its endpoint lists. Asked once for each
+  // state of the settings: without a key, say, there is nothing to list until one is saved.
+  const askedModel = useRef('')
+  useEffect(() => {
+    const active = settings?.profiles.find((p) => p.id === settings.activeProfileId)
+    if (!settings || !active || active.model) return
+    const state = `${active.id}:${settings.revision}`
+    if (askedModel.current === state) return
+    askedModel.current = state
+    void window.tutor.chooseModel().then((result) => {
+      if (result.ok) setSettings(result.value)
+    })
+  }, [settings])
+
   // Settings saved in another window: show them here too. Requests read them fresh, so nothing is reloaded.
   useEffect(
     () =>

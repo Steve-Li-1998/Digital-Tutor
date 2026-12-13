@@ -238,6 +238,7 @@ export interface ApiProfile {
   urlMode: 'base' | 'full'
   /** Empty means the official endpoint. */
   url: string
+  /** Empty: none chosen yet. The first model the endpoint lists is taken when the profile is first used. */
   model: string
   /** Effort requested with this profile's model, when `effortEnabled`. */
   effort: Effort
@@ -349,6 +350,11 @@ export interface ModelInfo {
 export interface TutorApi {
   pickPdf(): Promise<string | null>
   /** A PDF path passed on the command line (e.g. "Open with"), if any. */
+  /**
+   * Gives this window's profile a model when none was chosen: the first one its endpoint lists. Answers with
+   * the settings as they are afterwards.
+   */
+  chooseModel(): Promise<ApiResult<SettingsView>>
   /** Opens another window. Each window shows its own PDF; settings, keys and usage are shared. */
   newWindow(): Promise<void>
   /** The PDF this window was opened for, if any. Answered once. */

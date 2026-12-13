@@ -5,7 +5,7 @@ import type {
 import { EFFORTS } from '../shared/types'
 import { fitCache } from '../shared/cache'
 import { PREVIOUS_SYSTEM_PROMPTS } from './config'
-import { DEFAULT_EFFORT, DEFAULT_MODEL, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
+import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
 
 /** Where API keys live. In the app this is the operating system's credential store. */
 export interface SecretStore {
@@ -43,7 +43,7 @@ const API_TYPES: ApiType[] = ['anthropic', 'openai', 'openai-responses', 'gemini
 
 export function defaultSettings(): StoredSettings {
   return {
-    profiles: [{ id: 'default', name: 'Anthropic', apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, effortEnabled: true }],
+    profiles: [{ id: 'default', name: 'Anthropic', apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: '', effort: DEFAULT_EFFORT, effortEnabled: true }],
     activeProfileId: 'default',
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     pagePrompt: DEFAULT_PAGE_PROMPT,
@@ -81,7 +81,8 @@ export function normalize(raw: unknown): StoredSettings {
       cache: fitCache(apiType, typeof p.cache === 'object' && p.cache !== null ? (p.cache as Record<string, unknown>) : shared),
       urlMode: p.urlMode === 'full' ? 'full' : 'base',
       url: text(p.url).trim(),
-      model: text(p.model).trim() || DEFAULT_MODEL,
+      // Empty: none chosen yet. The first model the endpoint lists is taken when the profile is first used.
+      model: text(p.model).trim(),
       effort: EFFORTS.includes(p.effort as Effort) ? (p.effort as Effort) : DEFAULT_EFFORT,
       effortEnabled: typeof p.effortEnabled === 'boolean' ? p.effortEnabled : true,
     })
@@ -133,7 +134,6 @@ export function validateDraft(draft: SettingsDraft): string | null {
     ids.add(p.id)
     if (!p.name?.trim()) return '每组配置都需要一个名称。'
     if (!SUPPORTED_API_TYPES.includes(p.apiType)) return `配置“${label}”的接口类型暂未支持。`
-    if (!p.model?.trim()) return `配置“${label}”需要填写模型。`
     const url = p.url?.trim() ?? ''
     if (p.urlMode === 'full' && !url) return `配置“${label}”选择了完整 URL，但没有填写地址。`
     if (url) {
@@ -195,7 +195,7 @@ export class SettingsStore {
       revision: this.revision,
       profiles: this.current.profiles.map((p) => ({ ...p, hasKey: this.secrets.get(p.id) !== null })),
       searchKeys: { tavily: this.searchKey('tavily') !== null, brave: this.searchKey('brave') !== null },
-      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT },
+      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: '', effort: DEFAULT_EFFORT },
     }
   }
 

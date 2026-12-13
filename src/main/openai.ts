@@ -260,6 +260,8 @@ export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<
       // A summary comes in parts: a blank line between them, as they are stored.
       if (summaries++ > 0) args.onDelta({ kind: 'thinking', delta: '\n\n' })
     } else if (event.type === 'response.reasoning_summary_text.delta') args.onDelta({ kind: 'thinking', delta: event.delta })
+    // The reasoning itself, where a provider sends that and no summary of it (DeepSeek).
+    else if (event.type === 'response.reasoning_text.delta') args.onDelta({ kind: 'thinking', delta: event.delta })
     else if (event.type === 'response.completed' || event.type === 'response.incomplete') response = event.response
     else if (event.type === 'response.failed') throw new Error(event.response.error?.message || '接口报告这次生成失败，没有说明原因。')
     else if (event.type === 'error') throw new Error(event.message || '接口返回了错误。')

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { SettingsView, StreamEvent, TutorApi } from '../shared/types'
 
 const api: TutorApi = {
+  chooseModel: () => ipcRenderer.invoke('chooseModel'),
   newWindow: () => ipcRenderer.invoke('newWindow'),
   pickPdf: () => ipcRenderer.invoke('pickPdf'),
   initialPdf: () => ipcRenderer.invoke('initialPdf'),

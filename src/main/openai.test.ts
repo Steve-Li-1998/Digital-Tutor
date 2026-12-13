@@ -80,6 +80,15 @@ describe('readReply', () => {
     expect(readReply('openai', written.openai('B'))).toMatchObject({ calls: [], wantsTools: false })
   })
 
+  it('shows the reasoning itself where a Responses provider gives that and no summary', () => {
+    // As DeepSeek returns it: an empty summary, the reasoning as the item's content.
+    const item = { type: 'reasoning', id: 'rs', summary: [], content: [{ type: 'reasoning_text', text: '逐步推导' }], encrypted_content: 'x' }
+    expect(readReply('openai-responses', { output: [item, { type: 'message', content: [{ type: 'output_text', text: '答' }] }] })).toMatchObject({ thinking: '逐步推导', text: '答' })
+    // A summary, where there is one, is what is shown.
+    const both = { ...item, summary: [{ type: 'summary_text', text: '摘要' }] }
+    expect(readReply('openai-responses', { output: [both] }).thinking).toBe('摘要')
+  })
+
   it('tells a refusal, and takes arguments that are not JSON as none', () => {
     expect(readReply('openai', { choices: [{ finish_reason: 'stop', message: { content: null, refusal: 'no' } }] }).refused).toBe(true)
     expect(readReply('openai', { choices: [{ finish_reason: 'content_filter', message: { content: '' } }] }).refused).toBe(true)

@@ -64,7 +64,7 @@ describe('normalize', () => {
       pagePrompt: 'P',
     })
     expect(result.profiles).toEqual([
-      { id: 'a', name: 'A', apiType: 'anthropic', urlMode: 'base', url: 'https://a.example', model: 'claude-opus-5-5', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
+      { id: 'a', name: 'A', apiType: 'anthropic', urlMode: 'base', url: 'https://a.example', model: '', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
     ])
     expect(result.activeProfileId).toBe('a')
     expect(result.systemPrompt).toBe('S')
@@ -124,7 +124,8 @@ describe('validateDraft', () => {
     expect(validateDraft(bad({ url: '' }))).toMatch('完整 URL')
     expect(validateDraft(bad({ url: 'ftp://x' }))).toMatch('有效')
     expect(validateDraft(bad({ url: 'not a url' }))).toMatch('有效')
-    expect(validateDraft(bad({ model: ' ' }))).toMatch('模型')
+    // No model is fine: the first one the endpoint lists is taken when the profile is used.
+    expect(validateDraft(bad({ model: ' ' }))).toBeNull()
     expect(validateDraft(bad({ apiType: 'gemini' }))).toMatch('暂未支持')
     expect(validateDraft(bad({ apiType: 'openai' }))).toBeNull()
     expect(validateDraft(bad({ apiType: 'openai-responses' }))).toBeNull()
@@ -150,7 +151,7 @@ describe('SettingsStore', () => {
     const store = new SettingsStore(tmpFile(), new MemorySecrets())
     const view = store.view()
     expect(view.profiles).toEqual([{ ...defaultSettings().profiles[0], hasKey: false }])
-    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: 'claude-opus-5-5', effort: 'medium' })
+    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: '', effort: 'medium' })
   })
 
   it('saves settings without ever writing a key to the file', () => {

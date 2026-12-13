@@ -15,30 +15,27 @@ const API_TYPES: Array<{ value: ApiType; label: string; supported: boolean }> = 
   { value: 'gemini', label: 'Gemini', supported: false },
 ]
 
-/** What each interface type means for the address fields, and the model a profile of that type starts with. */
-const API_HINTS: Record<ApiType, { note: string; official: string; path: string; full: string; model: string }> = {
+/** What each interface type means for the address fields. */
+const API_HINTS: Record<ApiType, { note: string; official: string; path: string; full: string }> = {
   anthropic: {
     note: 'Anthropic 的 Messages 接口，以及兼容它的网关。',
     official: 'https://api.anthropic.com',
     path: '/v1/messages',
     full: 'https://example.com/v1/messages',
-    model: 'claude-opus-5-5',
   },
   openai: {
     note: 'OpenAI 的 Chat Completions 接口。OpenRouter、DeepSeek 等大多数其他服务也用这种格式。模型不支持推理时，请在模型选择器里关掉思考强度。',
     official: 'https://api.openai.com/v1',
     path: '/chat/completions',
     full: 'https://example.com/v1/chat/completions',
-    model: 'gpt-5.5',
   },
   'openai-responses': {
     note: 'OpenAI 较新的 Responses 接口：能显示推理摘要，并把推理内容带到后面的请求里。其他服务大多不支持，一般只用于 OpenAI 官方。',
     official: 'https://api.openai.com/v1',
     path: '/responses',
     full: 'https://example.com/v1/responses',
-    model: 'gpt-5.5',
   },
-  gemini: { note: '', official: '', path: '', full: '', model: '' },
+  gemini: { note: '', official: '', path: '', full: '' },
 }
 
 /** Shown as dots in the key field when a key is saved. It is not the key and is never sent anywhere. */
@@ -107,7 +104,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     const id = crypto.randomUUID()
     setProfiles((list) => [
       ...list,
-      { id, name: `配置 ${list.length + 1}`, apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: view.defaults.model, effort: view.defaults.effort, effortEnabled: true, hasKey: false },
+      { id, name: `配置 ${list.length + 1}`, apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: '', effort: view.defaults.effort, effortEnabled: true, hasKey: false },
     ])
     setSelectedId(id)
   }
@@ -192,11 +189,12 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                   value={selected.apiType}
                   onChange={(e) => {
                     const apiType = e.target.value as ApiType
-                    // A model of the other family would not exist there: start from that type's usual one.
+                    // A model of the other family would not exist there: none is chosen, and the first one the
+                    // endpoint lists is taken when the profile is used.
                     const family = (t: ApiType): string => (t === 'anthropic' ? 'anthropic' : 'openai')
                     // Each API has its own cache lifetimes: the short or long one that was chosen carries over as such.
                     const cache = fitCache(apiType, selected.cache)
-                    patch(family(apiType) === family(selected.apiType) ? { apiType, cache } : { apiType, cache, model: API_HINTS[apiType].model })
+                    patch(family(apiType) === family(selected.apiType) ? { apiType, cache } : { apiType, cache, model: '' })
                   }}
                 >
                   {API_TYPES.map((type) => (

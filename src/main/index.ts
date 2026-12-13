@@ -103,6 +103,35 @@ function hasKey(pane: Pane): boolean {
   return Boolean(settings.keyOf(profile.id) || envKey(profile.apiType))
 }
 
+/**
+ * Makes sure a window's profile has a model. One for which none was ever chosen takes the first model its
+ * endpoint lists, and that is saved like any other pick. Resolves with what is wrong when there is none to take.
+ */
+async function ensureModel(pane: Pane): Promise<string | null> {
+  const profile = profileOf(pane)
+  if (profile.model) return null
+  const manual = '请在提问框下方的模型选择器里填写模型名。'
+  try {
+    const first = (await getClient(pane).models())[0]
+    if (!first) return `这组配置还没有选模型，接口也没有列出任何模型。${manual}`
+    // Another window may have been given one for this profile meanwhile.
+    if (!profileOf(pane).model) {
+      settings.select(profile.id, first.id)
+      pane.choice = choiceOf(settings.profile(profile.id) ?? settings.activeProfile())
+      for (const each of panes.values()) send(each, 'settingsChanged', viewFor(each))
+    }
+    return null
+  } catch (error) {
+    return `这组配置还没有选模型，也没能从接口获取模型列表（${classifyError(error).message}）。${manual}`
+  }
+}
+
+/** The failure a request ends in when its profile has no model and none can be found. */
+const noModel = async (pane: Pane): Promise<{ ok: false; code: 'error'; message: string } | null> => {
+  const problem = await ensureModel(pane)
+  return problem ? { ok: false, code: 'error', message: problem } : null
+}
+
 function runConfig(pane: Pane): RunConfig {
   const { systemPrompt, pagePrompt, summary, web } = settings.get()
   // The search tool is only offered when there is a key to search with.
@@ -166,6 +195,13 @@ function renderPage(pane: Pane, page: number): Promise<string | null> {
 function registerIpc(): void {
   ipcMain.on('pageRendered', (_e, args: { id: number; data: string | null }) => {
     renders.get(args.id)?.(typeof args.data === 'string' ? args.data : null)
+  })
+
+  ipcMain.handle('chooseModel', async (e): Promise<ApiResult<SettingsView>> => {
+    const pane = paneOf(e)
+    if (!pane) return failure('没有找到这个窗口。')
+    if (!hasKey(pane)) return NO_KEY
+    return (await noModel(pane)) ?? { ok: true, value: viewFor(pane) }
   })
 
   ipcMain.handle('newWindow', (): void => {
@@ -234,7 +270,7 @@ function registerIpc(): void {
       if (!pane?.session) return NO_SESSION
       if (!hasKey(pane)) return NO_KEY
       try {
-        return await pane.session.generatePage(getClient(pane), args, emitTo(pane))
+        return (await noModel(pane)) ?? (await pane.session.generatePage(getClient(pane), args, emitTo(pane)))
       } catch (error) {
         return { ok: false, ...classifyError(error) }
       }
@@ -251,7 +287,7 @@ function registerIpc(): void {
     if (!pane?.session) return NO_SESSION
     if (!hasKey(pane)) return NO_KEY
     try {
-      return await pane.session.summarizeSegment(getClient(pane), emitTo(pane))
+      return (await noModel(pane)) ?? (await pane.session.summarizeSegment(getClient(pane), emitTo(pane)))
     } catch (error) {
       return { ok: false, ...classifyError(error) }
     }
@@ -297,7 +333,7 @@ function registerIpc(): void {
       if (!pane?.session) return NO_SESSION
       if (!hasKey(pane)) return NO_KEY
       try {
-        return await run(pane.session, getClient(pane), args, emitTo(pane))
+        return (await noModel(pane)) ?? (await run(pane.session, getClient(pane), args, emitTo(pane)))
       } catch (error) {
         return { ok: false, ...classifyError(error) }
       }

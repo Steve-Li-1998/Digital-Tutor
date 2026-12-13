@@ -1,6 +1,3 @@
-/** Model of the built-in profile. The model actually used is recorded in each file's header. */
-export const DEFAULT_MODEL = 'claude-opus-5-5'
-
 /**
  * Request parameters that shape the output. The effort here is only the default:
  * each request sends the effort chosen for the active profile.

@@ -175,7 +175,10 @@ function readResponse(raw: unknown): Reply {
   const summaries: string[] = []
   for (const item of Array.isArray(response.output) ? response.output : []) {
     if (item.type === 'reasoning') {
-      for (const part of item.summary ?? []) if (typeof part.text === 'string' && part.text) summaries.push(part.text)
+      // OpenAI gives a summary of the reasoning. Others (DeepSeek) give the reasoning itself, as the item's content.
+      const summary = (item.summary ?? []).flatMap((part) => (typeof part.text === 'string' && part.text ? [part.text] : []))
+      const own = (item.content ?? []).flatMap((part) => (part.type === 'reasoning_text' && typeof part.text === 'string' && part.text ? [part.text] : []))
+      summaries.push(...(summary.length ? summary : own))
     } else if (item.type === 'message') {
       for (const part of item.content ?? []) {
         if (part.type === 'output_text' && typeof part.text === 'string') reply.text += part.text

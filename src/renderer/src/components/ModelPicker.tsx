@@ -67,7 +67,8 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
   }, [open])
 
   const select = async (profileId: string, model: string): Promise<void> => {
-    if (!model.trim() || (profileId === active.id && model === active.model)) return
+    // Another profile may have no model yet: it is switched to all the same, and gets its first one then.
+    if (profileId === active.id && (!model.trim() || model === active.model)) return
     setSwitching(true)
     await onSelect(profileId, model.trim())
     setSwitching(false)
@@ -75,7 +76,7 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
 
   const models = list?.state === 'ok' ? list.models : []
   // Keep the model in use selectable even when the endpoint does not list it.
-  const options = models.some((m) => m.id === active.model)
+  const options = !active.model || models.some((m) => m.id === active.model)
     ? models
     : [{ id: active.model, name: active.model }, ...models]
 
@@ -195,7 +196,7 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
       )}
       <button className="picker-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         {switching && <Icon name="loader" size={12} spin />}
-        <span className="muted">{active.name} ·</span> {active.model} {active.effortEnabled && <span className="muted">· {active.effort}</span>}
+        <span className="muted">{active.name} ·</span> {active.model || '未选模型'} {active.effortEnabled && <span className="muted">· {active.effort}</span>}
         <Icon name="chevron-down" size={13} />
       </button>
     </div>
