@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isCancelled, renderTextLayer, type Pdf } from '../pdf'
+import type { QuoteItem } from '../quote'
 import { usePageCanvas } from '../usePageCanvas'
 import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
@@ -11,7 +12,7 @@ interface Props {
   onPage: (page: number) => void
   /** Whether a selection can be sent to the question box right now. */
   canAsk: boolean
-  onQuote: (text: string) => void
+  onQuote: (item: QuoteItem, send: boolean) => void
   /** Whether the column of page thumbnails is showing, and the button that switches it. */
   thumbsShown: boolean
   onToggleThumbs: () => void

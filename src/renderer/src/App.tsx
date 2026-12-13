@@ -16,6 +16,7 @@ import { NotesPanel } from './components/NotesPanel'
 import { Splitter } from './components/Splitter'
 import { AI_RANGE, DEFAULT_LAYOUT, THUMBS_RANGE, fitLayout, type Layout } from './layout'
 import { PageLinkContext } from './pageLink'
+import type { QuoteItem } from './quote'
 import { loadPdf, pageToJpegBase64, type Pdf } from './pdf'
 
 export function App() {
@@ -41,9 +42,9 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [settings, setSettings] = useState<SettingsView | null>(null)
   // Text selected in the PDF or in the AI column that the reader wants to ask about.
-  const [quote, setQuote] = useState<{ n: number; text: string } | null>(null)
+  const [quote, setQuote] = useState<{ n: number; item: QuoteItem; send: boolean } | null>(null)
   const quoteSelection = useCallback(
-    (text: string): void => setQuote((q) => ({ n: (q?.n ?? 0) + 1, text })),
+    (item: QuoteItem, send: boolean): void => setQuote((q) => ({ n: (q?.n ?? 0) + 1, item, send })),
     [],
   )
   // How the reader arranged the columns, for as long as the app stays open.

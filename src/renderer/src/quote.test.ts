@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { formatQuote, inlineQuote, splitQuote, withQuote } from './quote'
+import { composeQuestion, formatQuote, inlineQuote, parseQuestion, splitQuote, withQuote } from './quote'
+
+describe('several quotes in one question', () => {
+  const items = [
+    { quote: '第一段\n$$\nx^2\n$$', note: '这里为什么平方' },
+    { quote: '第二段', note: '' },
+  ]
+  it('writes each quote with the remark on it, then the question, and reads them back', () => {
+    const text = composeQuestion(items, '它们有什么关系？')
+    expect(text).toBe('> 第一段\n> $$\n> x^2\n> $$\n\n↳ 这里为什么平方\n\n> 第二段\n\n它们有什么关系？')
+    expect(parseQuestion(text)).toEqual({ items, body: '它们有什么关系？' })
+  })
+  it('needs no question after the quotes, and keeps a remark on one line', () => {
+    expect(parseQuestion(composeQuestion(items, ''))).toEqual({ items, body: '' })
+    expect(composeQuestion([{ quote: 'q', note: ' 两行\n备注 ' }], '')).toBe('> q\n\n↳ 两行 备注')
+  })
+  it('reads a question stored with a single quote as before, and writes that form for one quote without a remark', () => {
+    expect(parseQuestion('> 函数为 $f$\n> 第二行\n\n这是什么意思？')).toEqual({ items: [{ quote: '函数为 $f$\n第二行', note: '' }], body: '这是什么意思？' })
+    expect(composeQuestion([{ quote: '函数为 $f$', note: '' }], '为什么？')).toBe(withQuote('函数为 $f$', '为什么？'))
+    expect(parseQuestion('学习率是什么？\n> 这行不在开头')).toEqual({ items: [], body: '学习率是什么？\n> 这行不在开头' })
+  })
+})
 
 describe('formatQuote', () => {
   it('prefixes every line and leaves room for the question', () => {

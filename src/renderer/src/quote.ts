@@ -9,6 +9,48 @@ export function withQuote(quote: string, body: string): string {
   return quote.trim() ? (formatQuote(quote) + body).trim() : body
 }
 
+/** A passage picked out to ask about, and what the reader said about it (possibly nothing). */
+export interface QuoteItem {
+  quote: string
+  note: string
+}
+
+/** Opens the line that holds the reader's remark on the quote above it. */
+const NOTE = '↳ '
+
+/**
+ * A question as it is sent and stored: each quoted passage as a Markdown quote, followed by the remark on it
+ * when there is one, then the question itself. A question with one quote and no remark is exactly what
+ * `withQuote` writes, so questions stored before several quotes were possible read the same.
+ */
+export function composeQuestion(items: QuoteItem[], body: string): string {
+  const blocks = items
+    .filter((item) => item.quote.trim())
+    .map((item) => formatQuote(item.quote).trimEnd() + (item.note.trim() ? `\n\n${NOTE}${item.note.replace(/\s+/g, ' ').trim()}` : ''))
+  return [...blocks, body.trim()].filter(Boolean).join('\n\n')
+}
+
+/** The quoted passages a question opens with, each with its remark, and the question that follows them. */
+export function parseQuestion(text: string): { items: QuoteItem[]; body: string } {
+  const lines = text.split('\n')
+  const items: QuoteItem[] = []
+  let at = 0
+  for (;;) {
+    let start = at
+    while (start < lines.length && !lines[start].trim()) start++
+    if (start >= lines.length || !lines[start].startsWith('>')) break
+    let end = start
+    while (end < lines.length && lines[end].startsWith('>')) end++
+    const quote = lines.slice(start, end).map((line) => line.replace(/^> ?/, '')).join('\n')
+    let next = end
+    while (next < lines.length && !lines[next].trim()) next++
+    const noted = next < lines.length && lines[next].startsWith(NOTE)
+    items.push({ quote, note: noted ? lines[next].slice(NOTE.length).trim() : '' })
+    at = noted ? next + 1 : end
+  }
+  return { items, body: lines.slice(at).join('\n').replace(/^\n+/, '') }
+}
+
 /**
  * A quote squeezed onto one line for the chip above the question box:
  * line breaks become spaces and display formulas become inline ones, so they

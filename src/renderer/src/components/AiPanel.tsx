@@ -4,7 +4,7 @@ import type { ImageAttachment, PageView, QaView, ReplyUsage, ReplyView, ToolActi
 import { imageFiles, sameImages, toAttachment } from '../images'
 import { ImageStrip } from './ImageStrip'
 import { Icon } from './Icon'
-import { inlineQuote, selectionToText, splitQuote, withQuote } from '../quote'
+import { composeQuestion, inlineQuote, parseQuestion, selectionToText, type QuoteItem } from '../quote'
 import { Markdown } from './Markdown'
 import { SelectionToolbar } from './SelectionToolbar'
 
@@ -70,9 +70,9 @@ interface Props {
   picker: ReactNode
   /** The prompt-cache clock shown next to the send button. */
   cacheIndicator: ReactNode
-  /** A selection (from this column or from the PDF) to put into the question box as a quote. */
-  quote: { n: number; text: string } | null
-  onQuote: (text: string) => void
+  /** A passage (from this column or from the PDF) to add to the question box, with the remark on it. */
+  quote: { n: number; item: QuoteItem; send: boolean } | null
+  onQuote: (item: QuoteItem, send: boolean) => void
 }
 
 /**
@@ -406,14 +406,14 @@ function Question({
   onSwitch: (direction: -1 | 1) => void
 }) {
   const original = message.images ?? []
-  const parts = splitQuote(message.text)
+  const parts = parseQuestion(message.text)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(parts.body)
-  const [quoted, setQuoted] = useState(parts.quote)
+  const [quoted, setQuoted] = useState(parts.items)
   const attachments = useAttachments(original)
 
   if (editing) {
-    const text = withQuote(quoted, draft.trim())
+    const text = composeQuestion(quoted, draft.trim())
     const empty = !text && attachments.images.length === 0
     const submit = (): void => {
       if (empty) return
@@ -423,7 +423,7 @@ function Question({
     return (
       <div className="question-edit" onDrop={attachments.onDrop} onDragOver={attachments.onDragOver}>
         <ImageStrip images={attachments.images} onRemove={attachments.remove} />
-        {quoted && <QuoteChip text={quoted} onRemove={() => setQuoted('')} />}
+        <QuoteChips items={quoted} onRemove={(i) => setQuoted((all) => all.filter((_, at) => at !== i))} />
         <textarea
           value={draft}
           autoFocus
@@ -463,7 +463,7 @@ function Question({
           disabled={!canEdit}
           onClick={() => {
             setDraft(parts.body)
-            setQuoted(parts.quote)
+            setQuoted(parts.items)
             attachments.setImages(original)
             setEditing(true)
           }}
@@ -475,33 +475,52 @@ function Question({
   )
 }
 
-/** A question as shown in its bubble: attached images, the quoted passage (if it opens with one), then the question. */
+/** A question as shown in its bubble: attached images, the quoted passages with the remark on each, then the question. */
 function QuestionBody({ text, images }: { text: string; images: ImageAttachment[] }) {
-  const { quote, body } = splitQuote(text)
+  const { items, body } = parseQuestion(text)
   return (
     <>
       <ImageStrip images={images} />
-      {quote && <QuoteChip text={quote} />}
-      {quote ? body : text}
+      {items.map((item, i) => (
+        <div className="quoted" key={i}>
+          <QuoteChip text={item.quote} />
+          {item.note && <p className="quoted-note">{item.note}</p>}
+        </div>
+      ))}
+      {items.length ? body : text}
     </>
   )
 }
 
 /**
- * A quoted passage: a reply arrow and the text, with formulas rendered. Above
- * the question box it is one line with an "x"; inside a sent question it is shown in full.
+ * The passages gathered for a question, above the box it is written in: one small chip each, showing the
+ * remark on the passage, or the passage itself when nothing was said about it.
  */
-function QuoteChip({ text, onRemove }: { text: string; onRemove?: () => void }) {
-  const oneLine = onRemove !== undefined
+function QuoteChips({ items, onRemove }: { items: QuoteItem[]; onRemove: (index: number) => void }) {
+  if (items.length === 0) return null
   return (
-    <div className={oneLine ? 'quote-chip one-line' : 'quote-chip'}>
+    <div className="ask-chips">
+      {items.map((item, i) => (
+        <span className="ask-chip" key={i} title={item.note ? `${item.note}\n\n“${inlineQuote(item.quote)}”` : item.quote}>
+          <Icon name="message" size={13} />
+          <span className="ask-chip-text">{item.note || `“${inlineQuote(item.quote)}”`}</span>
+          <button onClick={() => onRemove(i)} aria-label="移除这段引用" title="移除这段引用">
+            <Icon name="x" size={12} />
+          </button>
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * A quoted passage inside a sent question: a reply arrow and the text in full, with formulas rendered.
+ */
+function QuoteChip({ text }: { text: string }) {
+  return (
+    <div className="quote-chip">
       <Icon name="reply" size={15} />
-      <Markdown text={oneLine ? `“${inlineQuote(text)}”` : text} />
-      {onRemove && (
-        <button className="quote-remove" onClick={onRemove} aria-label="移除引用" title="移除引用">
-          <Icon name="x" size={13} />
-        </button>
-      )}
+      <Markdown text={text} />
     </div>
   )
 }
@@ -700,43 +719,53 @@ function Composer({
   onAsk: Props['onAsk']
   picker: ReactNode
   cacheIndicator: ReactNode
-  /** A quote to put into the box; `n` changes each time, so the same text can be quoted twice. */
-  quote: { n: number; text: string } | null
+  /** A passage to add to the box; `n` changes each time, so the same text can be quoted twice. */
+  quote: { n: number; item: QuoteItem; send: boolean } | null
 }) {
   const [text, setText] = useState('')
-  const [quoted, setQuoted] = useState('')
+  const [quoted, setQuoted] = useState<QuoteItem[]>([])
   const attachments = useAttachments()
   const boxRef = useRef<HTMLTextAreaElement>(null)
 
-  // A selection chosen with "提问" becomes the quote above the box; the cursor goes to the box.
-  useEffect(() => {
-    if (!quote) return
-    setQuoted(quote.text)
-    boxRef.current?.focus()
-  }, [quote])
-
-  const empty = !text.trim() && !quoted && attachments.images.length === 0
-  const send = async (): Promise<void> => {
+  const send = async (more: QuoteItem[] = []): Promise<void> => {
     const question = text.trim()
     const images = attachments.images
-    const quotedNow = quoted
-    if (empty || !canAsk) return
+    const quotedNow = [...quoted, ...more]
+    if ((!question && quotedNow.length === 0 && images.length === 0) || !canAsk) return
     setText('')
-    setQuoted('')
+    setQuoted([])
     attachments.setImages([])
-    const ok = await onAsk(withQuote(quotedNow, question), images)
+    const ok = await onAsk(composeQuestion(quotedNow, question), images)
     // Give the question back if it could not be sent.
     if (!ok) {
       setText((current) => current || question)
-      setQuoted((current) => current || quotedNow)
+      setQuoted((current) => (current.length ? current : quotedNow))
       attachments.setImages((current) => (current.length ? current : images))
     }
   }
+  const sendRef = useRef(send)
+  sendRef.current = send
+
+  // A passage chosen with "提问" joins the ones gathered above the box, and the cursor goes to the box;
+  // or the question is asked at once, with everything gathered so far.
+  useEffect(() => {
+    if (!quote) return
+    if (quote.send) void sendRef.current([quote.item])
+    else {
+      setQuoted((all) => [...all, quote.item])
+      boxRef.current?.focus()
+    }
+  }, [quote])
+
+  // Questions belong to a page: passages gathered on one page are not carried to the next. What was typed stays.
+  useEffect(() => setQuoted([]), [page])
+
+  const empty = !text.trim() && quoted.length === 0 && attachments.images.length === 0
   return (
     <footer className="composer">
       <div className="input-box" onDrop={canAsk ? attachments.onDrop : undefined} onDragOver={canAsk ? attachments.onDragOver : undefined}>
         <div className="input-main">
-          {quoted && <QuoteChip text={quoted} onRemove={() => setQuoted('')} />}
+          <QuoteChips items={quoted} onRemove={(i) => setQuoted((all) => all.filter((_, at) => at !== i))} />
           <ImageStrip images={attachments.images} onRemove={attachments.remove} />
           <textarea
             ref={boxRef}
