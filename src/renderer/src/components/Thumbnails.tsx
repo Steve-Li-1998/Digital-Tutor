@@ -2,7 +2,8 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { Pdf } from '../pdf'
 import { usePageCanvas } from '../usePageCanvas'
 
-const THUMB_WIDTH = 104
+/** Room left and right of a thumbnail inside its column. */
+const THUMB_MARGIN = 28
 
 interface Props {
   pdf: Pdf
@@ -14,11 +15,19 @@ interface Props {
   /** Page height / width, used to reserve space before a thumbnail is drawn. */
   aspect: number
   onSelect: (page: number) => void
+  /** Width of the column, which the thumbnails fill. */
+  width: number
 }
 
-export function Thumbnails({ pdf, numPages, current, generated, generating, aspect, onSelect }: Props) {
+export function Thumbnails({ pdf, numPages, current, generated, generating, aspect, onSelect, width }: Props) {
+  // Drawing every thumbnail again is slow, so they follow the column's width only once it has stopped changing.
+  const [thumbWidth, setThumbWidth] = useState(width - THUMB_MARGIN)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setThumbWidth(width - THUMB_MARGIN), 150)
+    return () => window.clearTimeout(timer)
+  }, [width])
   return (
-    <nav className="rail" aria-label="页面缩略图">
+    <nav className="rail" aria-label="页面缩略图" style={{ width }}>
       {Array.from({ length: numPages }, (_, i) => i + 1).map((page) => (
         <Thumb
           key={page}
@@ -27,6 +36,7 @@ export function Thumbnails({ pdf, numPages, current, generated, generating, aspe
           active={page === current}
           state={page <= generated ? 'done' : page === generating ? 'busy' : 'waiting'}
           aspect={aspect}
+          width={thumbWidth}
           onSelect={onSelect}
         />
       ))}
@@ -40,13 +50,14 @@ interface ThumbProps {
   active: boolean
   state: 'done' | 'busy' | 'waiting'
   aspect: number
+  width: number
   onSelect: (page: number) => void
 }
 
-const Thumb = memo(function Thumb({ pdf, page, active, state, aspect, onSelect }: ThumbProps) {
+const Thumb = memo(function Thumb({ pdf, page, active, state, aspect, width, onSelect }: ThumbProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [seen, setSeen] = useState(false)
-  const canvasRef = usePageCanvas(pdf, page, THUMB_WIDTH, seen)
+  const canvasRef = usePageCanvas(pdf, page, width, seen)
 
   // Draw a thumbnail only once it scrolls near the visible area.
   useEffect(() => {
@@ -75,7 +86,7 @@ const Thumb = memo(function Thumb({ pdf, page, active, state, aspect, onSelect }
       aria-label={`第 ${page} 页，${label}`}
       aria-current={active ? 'page' : undefined}
     >
-      <span className="thumb-page" style={{ width: THUMB_WIDTH, height: Math.round(THUMB_WIDTH * aspect) }}>
+      <span className="thumb-page" style={{ width: width, height: Math.round(width * aspect) }}>
         <canvas ref={canvasRef} />
       </span>
       <span className="thumb-foot">

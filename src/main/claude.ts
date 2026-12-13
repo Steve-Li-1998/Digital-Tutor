@@ -1,6 +1,6 @@
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
 import type { CacheSettings, Effort, ImageAttachment, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
-import { FETCH_TOOL, NOTES_TOOL, REQUEST, SEARCH_TOOL, TIME_TOOL, VIEW_PAGE_TOOL } from './config'
+import { FETCH_TOOL, NOTES_TOOL, REQUEST, SEARCH_TOOL, TIME_TOOL, VIEW_PAGE_TOOL, isTimeTag } from './config'
 import { roleOf } from './store'
 
 // Adapter between the provider-neutral tree in the store and the Claude API.
@@ -117,7 +117,8 @@ function lineDisplay(line: StoreLine): ReplyView {
   type Block = { type: string; thinking?: string; text?: string; source?: { type?: string; media_type?: string; data?: string } }
   for (const block of content as Block[]) {
     if (block.type === 'thinking') thinking += block.thinking ?? ''
-    else if (block.type === 'text') text += block.text ?? ''
+    // The time stamp on a message is for the model; the reader does not see it.
+    else if (block.type === 'text') text += raw.role === 'user' && isTimeTag(block.text ?? '') ? '' : (block.text ?? '')
     else if (block.type === 'image' && block.source?.type === 'base64' && block.source.data) {
       images.push({ mediaType: block.source.media_type as ImageAttachment['mediaType'], data: block.source.data })
     }

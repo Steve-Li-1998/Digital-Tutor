@@ -82,9 +82,9 @@ button:disabled { cursor: default; }
 
 /* ---- thumbnail rail ---- */
 .rail {
-  flex: none; width: 132px; padding: 14px 0;
+  flex: none; padding: 14px 0;
   display: flex; flex-direction: column; align-items: center; gap: 10px;
-  overflow-y: auto; border-right: 1px solid var(--border); background: var(--bg-app);
+  overflow-y: auto; background: var(--bg-app);
 }
 .thumb { background: none; border: 0; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .thumb-page {
@@ -128,7 +128,7 @@ button:disabled { cursor: default; }
 .page-caption { margin: 0 0 auto; font-size: 12px; color: var(--ink-3); flex: none; }
 
 /* ---- AI panel ---- */
-.ai { flex: none; width: 480px; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); }
+.ai { flex: none; display: flex; flex-direction: column; background: var(--surface); }
 .ai-head {
   flex: none; height: 56px; padding: 0 16px;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -517,3 +517,13 @@ button:disabled { cursor: default; }
 .mermaid-diagram { margin: 0 0 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow-x: auto; text-align: center; }
 .mermaid-diagram svg { max-width: 100%; height: auto; }
 .mermaid-error { margin: -4px 0 10px; font-size: 12px; }
+
+/* ---- the draggable line between two columns ---- */
+.splitter { flex: none; width: 1px; position: relative; z-index: 3; background: var(--border); cursor: col-resize; }
+/* The line stays one pixel wide; the area that takes the pointer is wider. */
+.splitter::before { content: ''; position: absolute; top: 0; bottom: 0; left: -4px; right: -4px; }
+.splitter:hover { background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+body.resizing { cursor: col-resize; user-select: none; }
+/* Nothing under the pointer reacts while a column is being resized. */
+body.resizing .body > * { pointer-events: none; }
+.icon-btn.on { color: var(--accent-ink); }

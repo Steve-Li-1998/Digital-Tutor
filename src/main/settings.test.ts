@@ -46,9 +46,9 @@ describe('normalize', () => {
   })
   it('moves a system prompt that was never changed to the new default, and keeps one the reader wrote', () => {
     for (const old of PREVIOUS_SYSTEM_PROMPTS) expect(normalize({ systemPrompt: old }).systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT)
-    expect(PREVIOUS_SYSTEM_PROMPTS).toHaveLength(2)
+    expect(PREVIOUS_SYSTEM_PROMPTS).toHaveLength(3)
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Mermaid')
-    expect(DEFAULT_SYSTEM_PROMPT).toContain('查询当前时间')
+    expect(DEFAULT_SYSTEM_PROMPT).not.toContain('当前时间')
     expect(normalize({ systemPrompt: PREVIOUS_SYSTEM_PROMPTS[0] + '\n我加的一句' }).systemPrompt).toContain('我加的一句')
   })
   it('drops broken and duplicate profiles and repairs the active id', () => {

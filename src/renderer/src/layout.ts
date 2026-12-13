@@ -1,0 +1,30 @@
+// How the reader arranged the window: whether the page thumbnails are shown, and how wide the columns are.
+// Not remembered: every launch starts from the default arrangement.
+
+export interface Layout {
+  /** Show the column of page thumbnails. */
+  thumbs: boolean
+  /** Width of the thumbnail column, in pixels. */
+  thumbsWidth: number
+  /** Width of the column with explanations and notes, in pixels. */
+  aiWidth: number
+}
+
+export const DEFAULT_LAYOUT: Layout = { thumbs: true, thumbsWidth: 132, aiWidth: 480 }
+export const THUMBS_RANGE = [96, 320] as const
+export const AI_RANGE = [340, 1100] as const
+/** The PDF always keeps at least this much width. */
+export const MIN_VIEWER_WIDTH = 320
+
+const clamp = (value: number, [low, high]: readonly [number, number]): number => Math.min(high, Math.max(low, Math.round(value)))
+
+/**
+ * The widths the columns get in a window `total` pixels wide: what the reader chose, cut back as far as
+ * needed for the PDF to keep its minimum. The explanation column gives way first, then the thumbnails.
+ */
+export function fitLayout(layout: Layout, total: number): { thumbsWidth: number; aiWidth: number } {
+  const thumbsWidth = layout.thumbs ? clamp(layout.thumbsWidth, THUMBS_RANGE) : 0
+  const room = total - MIN_VIEWER_WIDTH - thumbsWidth
+  const aiWidth = Math.max(AI_RANGE[0], Math.min(clamp(layout.aiWidth, AI_RANGE), room))
+  return { thumbsWidth, aiWidth }
+}

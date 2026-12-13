@@ -9,7 +9,7 @@ import type {
 } from '../shared/types'
 import { classifyError, isAssistant, isStaleThinking, questionContent, streamReply, toDisplay, toRequest } from './claude'
 import {
-  NOTES_TOOL, TIME_TOOL, describeTime,
+  NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
   FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { formatHits, formatPage, nextSourceId, sourcesIn, type SearchHit } from './sources'
@@ -47,6 +47,8 @@ export interface RunConfig {
   cache: CacheSettings
   summary: SummarySettings
   web: WebTools
+  /** The clock messages are stamped with; the computer's own when left out. */
+  now?: () => Date
 }
 
 /**
@@ -57,6 +59,14 @@ export interface WebTools {
   /** `count`: how many results the model asked for, if it said. */
   search: ((query: string, count: number | null, signal: AbortSignal) => Promise<SearchHit[]>) | null
   fetch: ((url: string, signal: AbortSignal) => Promise<{ url: string; text: string }>) | null
+}
+
+/** Whether the model already called `tool` somewhere in a conversation. */
+function usesTool(chain: StoreLine[], tool: string): boolean {
+  return chain.some((line) => {
+    const content = (line.raw as { content?: unknown } | null)?.content
+    return Array.isArray(content) && content.some((b: { type?: string; name?: string }) => b.type === 'tool_use' && b.name === tool)
+  })
 }
 
 /** One open PDF and its context file. */
@@ -88,6 +98,11 @@ export class Session {
     /** Told the new text whenever the model changed the notes. */
     private readonly onNotes: (text: string) => void,
   ) {}
+
+  /** The time messages are stamped with. */
+  private now(): Date {
+    return this.config().now?.() ?? new Date()
+  }
 
   private get notesPath(): string {
     return notesPathFor(this.pdfPath)
@@ -399,6 +414,7 @@ export class Session {
       const { summary, pagePrompt } = this.config()
       const current = segmentsOf(this.lines).at(-1)
       const content: Anthropic.ContentBlockParam[] = [
+        { type: 'text', text: timeTag(this.now()) },
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: args.imageBase64 } },
         { type: 'text', text: fillPagePrompt(pagePrompt, args.page, args.total) },
       ]
@@ -418,7 +434,7 @@ export class Session {
         }
         start = { header: null, system: this.systemLine(segmentsOf(this.lines).length + 1) }
         trunk = [start.system]
-        content.unshift({ type: 'text', text: this.summariesText() })
+        content.splice(1, 0, { type: 'text', text: this.summariesText() })
       } else {
         trunk = chainTo(this.lines, (current.replies.at(-1) ?? current.system).id)
       }
@@ -529,9 +545,11 @@ export class Session {
     images: ImageAttachment[] | undefined,
     emit: Emit,
   ): Promise<ApiResult<QaView[]>> {
-    let content: Anthropic.MessageParam['content']
+    let content: Anthropic.ContentBlockParam[]
     try {
-      content = questionContent(text, images)
+      const asked = questionContent(text, images)
+      // Every question says when it was asked: see `timeTag`.
+      content = [{ type: 'text', text: timeTag(this.now()) }, ...(typeof asked === 'string' ? [{ type: 'text' as const, text: asked }] : asked)]
     } catch (error) {
       return { ok: false, code: 'error', message: error instanceof Error ? error.message : String(error) }
     }
@@ -579,14 +597,16 @@ export class Session {
     const user = chain[chain.length - 1]
     try {
       const { profile, model, effort, cache, web } = this.config()
-      const tools = toolsFor({ search: web.search !== null, fetch: web.fetch !== null })
       // Set once the reader agreed to go on without thinking the API no longer accepts in this segment.
       const dropStale = chain[0].meta.dropStaleThinking === true
       const stop = lane === 'branch' ? this.askAborter : this.trunkAborter
       const signal = AbortSignal.any([this.aborter.signal, stop.signal])
       const added: StoreLine[] = []
       for (let round = 0; ; round++) {
-        const message = await streamReply(client, model, effort, cache, toRequest([...chain, ...added]), tools, dropStale, signal, (d) => {
+        // Worked out for every request: a tool the model has just called must be defined in the next one.
+        const sent = [...chain, ...added]
+        const tools = toolsFor({ search: web.search !== null, fetch: web.fetch !== null, clock: usesTool(sent, TIME_TOOL) })
+        const message = await streamReply(client, model, effort, cache, toRequest(sent), tools, dropStale, signal, (d) => {
           if (lane !== 'summary') emit({ lane, page, ...d })
         })
         // A refused request was still billed, so it counts too.

@@ -51,6 +51,8 @@ interface Props {
   onRegenerate: (answerId: string) => void
   onEditQuestion: (questionId: string, text: string, images: ImageAttachment[]) => void
   onDeleteQuestion: (questionId: string) => void
+  /** Width of the column, in pixels. */
+  width: number
   /** The reader's notes, shown in place of the explanation while the notes tab is open. */
   notes: ReactNode
   /** Banner shown above the content (errors, read-only notice). */
@@ -112,7 +114,7 @@ export function AiPanel(props: Props) {
   }
 
   return (
-    <aside className="ai">
+    <aside className="ai" style={{ width: props.width }}>
       <header className="ai-head">
         <div className="tabs" role="tablist" aria-label="右侧显示的内容">
           <button role="tab" aria-selected={tab === 'explain'} className={tab === 'explain' ? 'tab on' : 'tab'} onClick={() => setTab('explain')}>

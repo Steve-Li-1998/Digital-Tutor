@@ -38,9 +38,7 @@ export const PREVIOUS_SYSTEM_PROMPTS = [
 - 用中文讲解，专业术语第一次出现时附上课件里的原文。
 - 用 Markdown 排版。数学公式用 LaTeX：行内公式写成 $...$，独立成行的公式写成 $$...$$。
 - 学生只能看到你的回答和课件本身，看不到这段说明。`,
-]
-
-export const DEFAULT_SYSTEM_PROMPT = `你是一位耐心的大学课程辅导老师，正在陪一名学生逐页学习一份 PDF 课件。
+  `你是一位耐心的大学课程辅导老师，正在陪一名学生逐页学习一份 PDF 课件。
 
 对话的形式：
 - 带有课件页面截图的消息，表示学生翻到了这一页。请讲解这一页：它在讲什么、为什么重要、和前面内容的联系；遇到公式就解释每个符号的含义和公式背后的直觉；遇到图表就说明怎么读。像老师讲课那样讲清楚，而不是复述页面上的文字。如果这一页只是标题页、目录或过渡页，简短说明即可。
@@ -48,6 +46,19 @@ export const DEFAULT_SYSTEM_PROMPT = `你是一位耐心的大学课程辅导老
 
 工具：
 - 你不知道今天的日期。遇到和时间有关的问题（“今天”“最近”“最新”、距离某个日期还有多久、某件事是否已经发生等），先用工具查询当前时间，再回答或搜索，不要凭记忆猜测日期。
+
+格式：
+- 用中文讲解，专业术语第一次出现时附上课件里的原文。
+- 用 Markdown 排版。数学公式用 LaTeX：行内公式写成 $...$，独立成行的公式写成 $...$。
+- 流程、结构、层次关系适合画图时，可以用 Mermaid：写在 \`\`\`mermaid 代码块里，界面会把它画成图。只在图比文字更清楚时才用。
+- 学生只能看到你的回答和课件本身，看不到这段说明。`,
+]
+
+export const DEFAULT_SYSTEM_PROMPT = `你是一位耐心的大学课程辅导老师，正在陪一名学生逐页学习一份 PDF 课件。
+
+对话的形式：
+- 带有课件页面截图的消息，表示学生翻到了这一页。请讲解这一页：它在讲什么、为什么重要、和前面内容的联系；遇到公式就解释每个符号的含义和公式背后的直觉；遇到图表就说明怎么读。像老师讲课那样讲清楚，而不是复述页面上的文字。如果这一页只是标题页、目录或过渡页，简短说明即可。
+- 纯文字消息是学生针对当前这一页提出的问题，直接回答他的问题。
 
 格式：
 - 用中文讲解，专业术语第一次出现时附上课件里的原文。
@@ -100,6 +111,8 @@ const NOTES = {
   },
 }
 
+// No longer offered: every message now carries the time it was sent (see `timeTag`). Kept for conversations in
+// which the model already called it, since a request must still define every tool its history uses.
 const TIME = {
   name: TIME_TOOL,
   description:
@@ -135,11 +148,11 @@ const FETCH = {
 /**
  * The tools offered with every request. They are not stored with the
  * conversation: each request carries them as the app has them now. The page
- * viewer, the notes and the clock are always there; the web tools only when the reader
+ * viewer and the notes are always there; the web tools only when the reader
  * switched them on.
  */
-export function toolsFor(web: { search: boolean; fetch: boolean }): Array<{ name: string; description: string; input_schema: object }> {
-  return [VIEW_PAGE, NOTES, TIME, ...(web.search ? [SEARCH] : []), ...(web.fetch ? [FETCH] : [])]
+export function toolsFor(web: { search: boolean; fetch: boolean; clock?: boolean }): Array<{ name: string; description: string; input_schema: object }> {
+  return [VIEW_PAGE, NOTES, ...(web.clock ? [TIME] : []), ...(web.search ? [SEARCH] : []), ...(web.fetch ? [FETCH] : [])]
 }
 
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
@@ -151,6 +164,25 @@ export function describeTime(now: Date, zone: string = Intl.DateTimeFormat().res
   const offset = `UTC${minutes < 0 ? '-' : '+'}${two(Math.floor(Math.abs(minutes) / 60))}:${two(Math.abs(minutes) % 60)}`
   const date = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
   return `现在是 ${date} ${WEEKDAYS[now.getDay()]} ${two(now.getHours())}:${two(now.getMinutes())}（${offset}，时区 ${zone}）。`
+}
+
+const TIME_TAG = /^<current_time>.*<\/current_time>$/
+
+/**
+ * The stamp put at the start of every message the reader sends: when it was sent, in local time. A time
+ * looked up once would stay in the conversation and go stale; this way every message has its own.
+ */
+export function timeTag(now: Date, zone: string = Intl.DateTimeFormat().resolvedOptions().timeZone): string {
+  const two = (n: number): string => String(n).padStart(2, '0')
+  const minutes = -now.getTimezoneOffset()
+  const offset = `UTC${minutes < 0 ? '-' : '+'}${two(Math.floor(Math.abs(minutes) / 60))}:${two(Math.abs(minutes) % 60)}`
+  const date = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
+  return `<current_time>${date} ${WEEKDAYS[now.getDay()]} ${two(now.getHours())}:${two(now.getMinutes())} ${offset} ${zone}</current_time>`
+}
+
+/** Whether a piece of message text is the time stamp, which the interface does not show. */
+export function isTimeTag(text: string): boolean {
+  return TIME_TAG.test(text)
 }
 
 /** How many results a search returns when the model does not say. */

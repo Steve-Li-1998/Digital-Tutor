@@ -13,6 +13,8 @@ import { SettingsPage } from './components/SettingsPage'
 import { Thumbnails } from './components/Thumbnails'
 import { Viewer } from './components/Viewer'
 import { NotesPanel } from './components/NotesPanel'
+import { Splitter } from './components/Splitter'
+import { AI_RANGE, DEFAULT_LAYOUT, THUMBS_RANGE, fitLayout, type Layout } from './layout'
 import { PageLinkContext } from './pageLink'
 import { loadPdf, pageToJpegBase64, type Pdf } from './pdf'
 
@@ -42,6 +44,18 @@ export function App() {
     (text: string): void => setQuote((q) => ({ n: (q?.n ?? 0) + 1, text })),
     [],
   )
+  // How the reader arranged the columns, for as long as the app stays open.
+  const [layout, setLayout] = useState<Layout>(DEFAULT_LAYOUT)
+  const [windowWidth, setWindowWidth] = useState(window.innerWidth)
+  useEffect(() => {
+    const onResize = (): void => setWindowWidth(window.innerWidth)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  const columns = fitLayout(layout, windowWidth)
+  const changeLayout = (change: Partial<Layout>): void => setLayout((current) => ({ ...current, ...change }))
+  const clampTo = (value: number, [low, high]: readonly [number, number]): number => Math.min(high, Math.max(low, Math.round(value)))
+
   // The notes of the open PDF. `base` is what the file held when the editor last agreed with it.
   const [notes, setNotes] = useState('')
   const [notesNotice, setNotesNotice] = useState<string | null>(null)
@@ -499,7 +513,10 @@ export function App() {
         </div>
       </header>
       <main className="body">
+        {layout.thumbs && (
+          <>
         <Thumbnails
+          width={columns.thumbsWidth}
           pdf={pdf}
           numPages={numPages}
           current={page}
@@ -508,7 +525,16 @@ export function App() {
           aspect={aspect}
           onSelect={goto}
         />
+            <Splitter
+              label="缩略图栏的宽度"
+              onDrag={(x) => changeLayout({ thumbsWidth: clampTo(x, THUMBS_RANGE) })}
+              onReset={() => changeLayout({ thumbsWidth: DEFAULT_LAYOUT.thumbsWidth })}
+            />
+          </>
+        )}
         <Viewer
+          thumbsShown={layout.thumbs}
+          onToggleThumbs={() => changeLayout({ thumbs: !layout.thumbs })}
           pdf={pdf}
           page={page}
           numPages={numPages}
@@ -516,7 +542,13 @@ export function App() {
           canAsk={!readonly && page <= trunk.length && !liveQuestion}
           onQuote={quoteSelection}
         />
+        <Splitter
+          label="讲解栏的宽度"
+          onDrag={(x) => changeLayout({ aiWidth: clampTo(window.innerWidth - x, AI_RANGE) })}
+          onReset={() => changeLayout({ aiWidth: DEFAULT_LAYOUT.aiWidth })}
+        />
         <AiPanel
+          width={columns.aiWidth}
           page={page}
           numPages={numPages}
           explanation={trunk[page - 1]}

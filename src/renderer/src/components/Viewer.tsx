@@ -12,6 +12,9 @@ interface Props {
   /** Whether a selection can be sent to the question box right now. */
   canAsk: boolean
   onQuote: (text: string) => void
+  /** Whether the column of page thumbnails is showing, and the button that switches it. */
+  thumbsShown: boolean
+  onToggleThumbs: () => void
 }
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -20,7 +23,7 @@ const MAX_ZOOM = 3
 /** Shortest time between two page turns by wheel, so one flick turns one page. */
 const WHEEL_PAGE_GAP_MS = 350
 
-export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote }: Props) {
+export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs }: Props) {
   const areaRef = useRef<HTMLDivElement>(null)
   const [areaWidth, setAreaWidth] = useState(0)
   const [zoom, setZoom] = useState(1)
@@ -121,6 +124,15 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote }: Props) 
     <section className="viewer">
       <div className="toolbar">
         <div className="tool-group">
+          <button
+            className={thumbsShown ? 'icon-btn on' : 'icon-btn'}
+            onClick={onToggleThumbs}
+            aria-pressed={thumbsShown}
+            aria-label={thumbsShown ? '隐藏页面缩略图' : '显示页面缩略图'}
+            title={thumbsShown ? '隐藏页面缩略图' : '显示页面缩略图'}
+          >
+            <Icon name="sidebar" />
+          </button>
           <button className="icon-btn" onClick={() => onPage(page - 1)} disabled={page <= 1} aria-label="上一页">
             <Icon name="chevron-left" />
           </button>

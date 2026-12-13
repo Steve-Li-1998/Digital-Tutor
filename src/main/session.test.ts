@@ -17,6 +17,27 @@ interface SeenRequest {
   tools?: Array<{ name: string; description?: string }>
   betas?: string[]
   thinking?: { block_binding?: { prefix_mismatch_behavior?: string } }
+  /** The time stamps found on the messages, in order. They are taken out of `messages`, so tests read what the reader wrote. */
+  stamps: string[]
+}
+
+/**
+ * Takes the time stamp off every message and notes it. A message left with nothing but one piece of text is
+ * given as that text.
+ */
+function unstamp(request: SeenRequest): SeenRequest {
+  const stamps: string[] = []
+  const messages = request.messages.map((message) => {
+    if (!Array.isArray(message.content)) return message
+    const kept = (message.content as Array<{ type: string; text?: string }>).filter((block) => {
+      const stamp = block.type === 'text' && /^<current_time>.*<\/current_time>$/.test(block.text ?? '')
+      if (stamp) stamps.push(block.text ?? '')
+      return !stamp
+    })
+    const stamped = kept.length !== message.content.length
+    return { ...message, content: stamped && kept.length === 1 && kept[0].type === 'text' ? kept[0].text : kept }
+  })
+  return { ...request, messages, stamps }
 }
 
 /** A scripted reply in which the model asks to look at a page before going on. */
@@ -30,7 +51,7 @@ type Many = { many: Array<{ name: string; input: Record<string, unknown> }> }
 function fakeClient(script: Array<'fail' | 'refuse' | 'bound' | string | Look | Use | Many>, seen: SeenRequest[]): Anthropic {
   const messages = {
       stream(params: SeenRequest) {
-        seen.push(structuredClone(params))
+        seen.push(unstamp(structuredClone(params)))
         const step = script.shift() ?? 'fail'
         const many = typeof step === 'object' && 'many' in step ? step.many : null
         const call = typeof step !== 'object' || 'many' in step ? null : 'use' in step ? { name: step.use, input: step.input } : { name: 'view_page', input: { page: step.look } }
@@ -770,9 +791,9 @@ describe('Session', () => {
       }
       const search = async (): Promise<never[]> => []
       const fetch = async (): Promise<{ url: string; text: string }> => ({ url: '', text: '' })
-      expect(await names({ search: null, fetch: null })).toEqual(['view_page', 'notes', 'current_time'])
-      expect(await names({ search, fetch: null })).toEqual(['view_page', 'notes', 'current_time', 'search_web'])
-      expect(await names({ search, fetch })).toEqual(['view_page', 'notes', 'current_time', 'search_web', 'fetch_url'])
+      expect(await names({ search: null, fetch: null })).toEqual(['view_page', 'notes'])
+      expect(await names({ search, fetch: null })).toEqual(['view_page', 'notes', 'search_web'])
+      expect(await names({ search, fetch })).toEqual(['view_page', 'notes', 'search_web', 'fetch_url'])
     })
 
     it('numbers what comes from the web across a conversation, and resolves the numbers an answer cites', async () => {
@@ -880,7 +901,7 @@ describe('Session', () => {
       const opened = Session.open(pdf, config())
       expect(opened.result.notes).toBe('# 我的笔记\n')
       await opened.session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
-      expect((seen[0].tools ?? []).map((t) => t.name)).toEqual(['view_page', 'notes', 'current_time'])
+      expect((seen[0].tools ?? []).map((t) => t.name)).toEqual(['view_page', 'notes'])
     })
 
     it('lets the model read, add to and change the notes, and tells the interface', async () => {
@@ -924,15 +945,39 @@ describe('Session', () => {
       expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('原来的内容\n')
     })
 
-    it('tells the model the date and time when it asks', async () => {
+    it('stamps every page and question with the time it was sent, without showing it', async () => {
+      const pdf = tmpPdf()
+      let clock = new Date(2026, 11, 13, 17, 5)
+      const { session } = Session.open(pdf, config({ now: () => clock }))
+      const seen: SeenRequest[] = []
+      await session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
+      clock = new Date(2026, 11, 20, 9, 30)
+      const answered = await session.ask(fakeClient(['A1'], seen), { page: 1, text: '今天几号' }, noEmit)
+      // Each message keeps its own time: a week lies between the page and the question.
+      expect(seen[1].stamps.map((stamp) => stamp.replace(/ UTC.*$/, ''))).toEqual([
+        '<current_time>2026-12-13 星期日 17:05',
+        '<current_time>2026-12-20 星期日 09:30',
+      ])
+      expect(seen[1].stamps[1]).toMatch(/^<current_time>2026-12-20 星期日 09:30 UTC[+-]\d{2}:\d{2} \S+<\/current_time>$/)
+      // The reader sees the question as it was typed, also after reopening the file.
+      if (!answered.ok) throw new Error(answered.message)
+      expect(answered.value[0].text).toBe('今天几号')
+      expect(Session.open(pdf, config()).result.state.branches[1][0].text).toBe('今天几号')
+      // The clock tool is no longer offered.
+      expect(seen.every((r) => !(r.tools ?? []).some((t) => t.name === 'current_time'))).toBe(true)
+    })
+
+    it('still answers the clock tool in a conversation that used it, and keeps defining it there', async () => {
       const pdf = tmpPdf()
       const { session } = Session.open(pdf, config())
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
       const seen: SeenRequest[] = []
-      const answered = await session.ask(fakeClient([use('current_time'), 'A1'], seen), { page: 1, text: '今天几号' }, noEmit)
-      expect(String(lastResults(seen[1])[0].content)).toMatch(/^现在是 \d{4}-\d{2}-\d{2} 星期. \d{2}:\d{2}（UTC[+-]\d{2}:\d{2}，时区 .+）。$/)
-      if (!answered.ok) throw new Error(answered.message)
-      expect(answered.value[1].actions).toEqual([{ kind: 'time', detail: ' ' }])
+      await session.ask(fakeClient([use('current_time'), 'A1'], seen), { page: 1, text: 'Q1' }, noEmit)
+      expect(String(lastResults(seen[1])[0].content)).toMatch(/^现在是 \d{4}-\d{2}-\d{2} 星期. \d{2}:\d{2}/)
+      // Its history now holds the call, so later requests of this thread define the tool; other threads do not.
+      expect((seen[1].tools ?? []).map((t) => t.name)).toContain('current_time')
+      await session.generatePage(fakeClient(['E2'], seen), page(2), noEmit)
+      expect((seen[2].tools ?? []).map((t) => t.name)).not.toContain('current_time')
     })
 
     it('rejects a call without a known action', async () => {
