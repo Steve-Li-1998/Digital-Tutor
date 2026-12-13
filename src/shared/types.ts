@@ -282,6 +282,8 @@ export interface Settings {
 }
 
 export interface SettingsView extends Settings {
+  /** Counts the saves since the app started. A draft says which one it was made from. */
+  revision: number
   /** Which search services have a key saved. */
   searchKeys: Record<SearchProvider, boolean>
   defaults: { systemPrompt: string; pagePrompt: string; model: string; effort: Effort }
@@ -296,6 +298,11 @@ export interface SettingsDraft extends Omit<Settings, 'profiles'> {
   profiles: ProfileDraft[]
   /** Search service keys, like a profile's `key`: a string sets it, `null` removes it, leaving it out keeps it. */
   searchKeys?: Partial<Record<SearchProvider, string | null>>
+  /**
+   * The `revision` of the settings this draft was edited from. When the settings were saved from another
+   * window since, the draft is refused instead of undoing that save. Left out: saved whatever happened.
+   */
+  revision?: number
 }
 
 /** Token usage of one model on one local calendar day. */
@@ -319,6 +326,9 @@ export interface ModelInfo {
 export interface TutorApi {
   pickPdf(): Promise<string | null>
   /** A PDF path passed on the command line (e.g. "Open with"), if any. */
+  /** Opens another window. Each window shows its own PDF; settings, keys and usage are shared. */
+  newWindow(): Promise<void>
+  /** The PDF this window was opened for, if any. Answered once. */
   initialPdf(): Promise<string | null>
   openDocument(pdfPath: string): Promise<ApiResult<OpenResult>>
   /** Moves the existing context file aside and starts a fresh one. */
@@ -368,5 +378,7 @@ export interface TutorApi {
   dropStaleThinking(): Promise<ApiResult<true>>
   /** Registers how a page is drawn when the model asks to look at one. Resolves with JPEG base64, or null. */
   onRenderPage(render: (page: number) => Promise<string | null>): () => void
+  /** Called when the settings were changed from another window. */
+  onSettingsChanged(listener: (view: SettingsView) => void): () => void
   onStream(listener: (event: StreamEvent) => void): () => void
 }

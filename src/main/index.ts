@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { Entry } from '@napi-rs/keyring'
 import type {
@@ -12,12 +12,37 @@ import { PausedStore, opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS } from './config'
 import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
-import { SettingsStore, type SecretStore } from './settings'
+import { SettingsStore, type SecretStore, type StoredProfile } from './settings'
 import { UsageLog, toRecord } from './usage'
+import { applyChoice, choiceOf, type Choice, pdfArgument, pdfKey } from './windows'
 
-let window: BrowserWindow | null = null
-let session: Session | null = null
-let client: Anthropic | null = null
+/** One window: it shows at most one PDF, with its own session. Settings, keys and usage are shared by all. */
+interface Pane {
+  window: BrowserWindow
+  session: Session | null
+  /** The PDF this window was opened for, handed to the interface once when it starts. */
+  initialPdf: string | null
+  /**
+   * The profile, model and effort this window works with. Every window has its own, so two PDFs can be
+   * explained by different models side by side. A new window starts with what was picked last.
+   */
+  choice: Choice
+}
+
+/** The open windows, by the id of their web contents: that is what an IPC call says about its sender. */
+const panes = new Map<number, Pane>()
+const paneOf = (event: { sender: { id: number } }): Pane | undefined => panes.get(event.sender.id)
+/** The window that has this PDF open, if any: a PDF is only ever open in one. */
+const paneShowing = (pdfPath: string): Pane | undefined =>
+  [...panes.values()].find((p) => p.session && pdfKey(p.session.pdfPath) === pdfKey(pdfPath))
+
+function show(window: BrowserWindow): void {
+  if (window.isMinimized()) window.restore()
+  window.focus()
+}
+
+/** One client per profile, rebuilt after the settings change. */
+const clients = new Map<string, Anthropic>()
 
 let settings: SettingsStore
 let usageLog: UsageLog
@@ -48,23 +73,41 @@ const keyring: SecretStore = {
   },
 }
 
-/** The client for the active profile, rebuilt after the settings change. */
-function getClient(): Anthropic {
-  client ??= makeClient(settings.activeProfile(), settings.activeKey())
+/** The profile a window works with, with the model and effort picked in that window. */
+function profileOf(pane: Pane): StoredProfile {
+  const profile = settings.profile(pane.choice.profileId)
+  // Its profile was deleted in the settings: the window goes on with the one that is active now.
+  if (!profile) pane.choice = choiceOf(settings.activeProfile())
+  return applyChoice(profile ?? settings.activeProfile(), pane.choice)
+}
+
+/** The settings as one window sees them: the same for all, except for which profile and model are in use. */
+function viewFor(pane: Pane | undefined): SettingsView {
+  const view = settings.view()
+  if (!pane) return view
+  const mine = profileOf(pane)
+  return { ...view, activeProfileId: mine.id, profiles: view.profiles.map((p) => (p.id === mine.id ? applyChoice(p, pane.choice) : p)) }
+}
+
+/** The client for a window's profile. */
+function getClient(pane: Pane): Anthropic {
+  const profile = profileOf(pane)
+  let client = clients.get(profile.id)
+  if (!client) clients.set(profile.id, (client = makeClient(profile, settings.keyOf(profile.id))))
   return client
 }
 
-/** Whether a request can be sent at all: a saved key for the active profile, or one in the environment. */
-function hasKey(): boolean {
-  return Boolean(settings.activeKey() || process.env['ANTHROPIC_API_KEY'] || process.env['ANTHROPIC_AUTH_TOKEN'])
+/** Whether a window can send a request at all: a saved key for its profile, or one in the environment. */
+function hasKey(pane: Pane): boolean {
+  return Boolean(settings.keyOf(profileOf(pane).id) || process.env['ANTHROPIC_API_KEY'] || process.env['ANTHROPIC_AUTH_TOKEN'])
 }
 
-function runConfig(): RunConfig {
+function runConfig(pane: Pane): RunConfig {
   const { systemPrompt, pagePrompt, cache, summary, web } = settings.get()
   // The search tool is only offered when there is a key to search with.
   const provider = web.search === 'off' ? null : web.search
   const searchKey = provider && settings.searchKey(provider)
-  const { name, model, effort, effortEnabled } = settings.activeProfile()
+  const { name, model, effort, effortEnabled } = profileOf(pane)
   return {
     profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, cache, summary,
     web: {
@@ -84,23 +127,37 @@ const failure = (error: unknown): { ok: false; code: 'error'; message: string } 
 
 const NO_SESSION = { ok: false, code: 'error', message: '还没有打开课件。' } as const
 
-function emit(event: StreamEvent): void {
-  window?.webContents.send('stream', event)
+/** Sends to a window's interface, unless the window is gone. */
+function send(pane: Pane, channel: string, payload: unknown): void {
+  if (!pane.window.isDestroyed()) pane.window.webContents.send(channel, payload)
+}
+
+const emitTo = (pane: Pane) => (event: StreamEvent): void => send(pane, 'stream', event)
+
+/**
+ * After a save: the window it came from works with what was just chosen there. The other windows keep their
+ * own profile and model, and are told of the rest, so none of them goes on showing old settings.
+ */
+function settingsChanged(from: Pane | undefined): SettingsView {
+  clients.clear()
+  if (from) from.choice = choiceOf(settings.activeProfile())
+  for (const pane of panes.values()) if (pane !== from) send(pane, 'settingsChanged', viewFor(pane))
+  return viewFor(from)
 }
 
 // The model can ask to look at a page that was never sent. Only the renderer can draw the PDF.
 const renders = new Map<number, (data: string | null) => void>()
 let renderSeq = 0
 
-function renderPage(page: number): Promise<string | null> {
-  if (!window) return Promise.resolve(null)
+function renderPage(pane: Pane, page: number): Promise<string | null> {
+  if (pane.window.isDestroyed()) return Promise.resolve(null)
   const id = ++renderSeq
   return new Promise((resolve) => {
     const done = (data: string | null): void => {
       if (renders.delete(id)) resolve(data)
     }
     renders.set(id, done)
-    window?.webContents.send('renderPage', { id, page })
+    send(pane, 'renderPage', { id, page })
     setTimeout(() => done(null), 20000)
   })
 }
@@ -110,9 +167,14 @@ function registerIpc(): void {
     renders.get(args.id)?.(typeof args.data === 'string' ? args.data : null)
   })
 
-  ipcMain.handle('pickPdf', async (): Promise<string | null> => {
-    if (!window) return null
-    const result = await dialog.showOpenDialog(window, {
+  ipcMain.handle('newWindow', (): void => {
+    createWindow(null)
+  })
+
+  ipcMain.handle('pickPdf', async (e): Promise<string | null> => {
+    const pane = paneOf(e)
+    if (!pane) return null
+    const result = await dialog.showOpenDialog(pane.window, {
       title: '打开 PDF 课件',
       properties: ['openFile'],
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
@@ -120,27 +182,42 @@ function registerIpc(): void {
     return result.canceled ? null : result.filePaths[0]
   })
 
-  ipcMain.handle('initialPdf', (): string | null => {
-    const arg = process.argv.slice(1).find((a) => /\.pdf$/i.test(a) && existsSync(a))
-    return arg ? resolve(arg) : null
+  ipcMain.handle('initialPdf', (e): string | null => {
+    const pane = paneOf(e)
+    const pdf = pane?.initialPdf ?? null
+    if (pane) pane.initialPdf = null
+    return pdf
   })
 
-  ipcMain.handle('openDocument', (_e, pdfPath: string): ApiResult<OpenResult> => {
+  ipcMain.handle('openDocument', (e, pdfPath: string): ApiResult<OpenResult> => {
+    const pane = paneOf(e)
+    if (!pane) return NO_SESSION
+    // Two windows writing one context file would not know of each other: the window that has it comes forward.
+    const other = paneShowing(pdfPath)
+    if (other && other !== pane) {
+      show(other.window)
+      return { ok: false, code: 'error', message: '这份课件已经在另一个窗口打开，已切换到那个窗口。' }
+    }
     try {
-      session?.close()
-      const opened = Session.open(pdfPath, runConfig, (model, usage) => usageLog.add(toRecord(model, usage)), renderPage, (text) =>
-        window?.webContents.send('notesChanged', text),
+      pane.session?.close()
+      const opened = Session.open(
+        pdfPath,
+        () => runConfig(pane),
+        (model, usage) => usageLog.add(toRecord(model, usage)),
+        (page) => renderPage(pane, page),
+        (text) => send(pane, 'notesChanged', text),
       )
-      session = opened.session
-      const paused = opensPaused(pausedPdfs.get(session.pdfPath), settings.get().generation.autoStart)
+      pane.session = opened.session
+      const paused = opensPaused(pausedPdfs.get(opened.session.pdfPath), settings.get().generation.autoStart)
       return { ok: true, value: { ...opened.result, paused } }
     } catch (error) {
-      session = null
+      pane.session = null
       return failure(error)
     }
   })
 
-  ipcMain.handle('resetDocument', (): ApiResult<DocState> => {
+  ipcMain.handle('resetDocument', (e): ApiResult<DocState> => {
+    const session = paneOf(e)?.session
     if (!session) return NO_SESSION
     try {
       return { ok: true, value: session.reset() }
@@ -151,25 +228,28 @@ function registerIpc(): void {
 
   ipcMain.handle(
     'generatePage',
-    async (_e, args: { page: number; total: number; imageBase64: string }): Promise<ApiResult<PageView>> => {
-      if (!session) return NO_SESSION
-      if (!hasKey()) return NO_KEY
+    async (e, args: { page: number; total: number; imageBase64: string }): Promise<ApiResult<PageView>> => {
+      const pane = paneOf(e)
+      if (!pane?.session) return NO_SESSION
+      if (!hasKey(pane)) return NO_KEY
       try {
-        return await session.generatePage(getClient(), args, emit)
+        return await pane.session.generatePage(getClient(pane), args, emitTo(pane))
       } catch (error) {
         return { ok: false, ...classifyError(error) }
       }
     },
   )
 
-  ipcMain.handle('stopAnswer', (): void => session?.stopAnswer())
+  ipcMain.handle('stopAnswer', (e): void => paneOf(e)?.session?.stopAnswer())
 
-  ipcMain.handle('saveNotes', (_e, args: { text: string; base: string }): ApiResult<{ text: string; kept: boolean }> => {
+  ipcMain.handle('saveNotes', (e, args: { text: string; base: string }): ApiResult<{ text: string; kept: boolean }> => {
+    const session = paneOf(e)?.session
     if (!session) return NO_SESSION
     return session.saveNotes({ text: String(args?.text ?? ''), base: String(args?.base ?? '') })
   })
 
-  ipcMain.handle('dropStaleThinking', (): ApiResult<true> => {
+  ipcMain.handle('dropStaleThinking', (e): ApiResult<true> => {
+    const session = paneOf(e)?.session
     if (!session) return NO_SESSION
     try {
       return session.dropStaleThinking()
@@ -178,36 +258,40 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('pauseGeneration', async (): Promise<void> => {
+  ipcMain.handle('pauseGeneration', async (e): Promise<void> => {
+    const session = paneOf(e)?.session
     if (!session) return
     // Nothing is interrupted: the page being written is finished, and the interface asks for no further one.
     pausedPdfs.set(session.pdfPath, 'paused')
   })
 
-  ipcMain.handle('resumeGeneration', (): void => {
+  ipcMain.handle('resumeGeneration', (e): void => {
+    const session = paneOf(e)?.session
     if (session) pausedPdfs.set(session.pdfPath, 'started')
   })
 
   // Thread operations that call the model share one shape.
   const threadCall = <A>(
     channel: string,
-    run: (current: Session, client: Anthropic, args: A) => Promise<ApiResult<QaView[]>>,
+    run: (current: Session, client: Anthropic, args: A, emit: (event: StreamEvent) => void) => Promise<ApiResult<QaView[]>>,
   ): void => {
-    ipcMain.handle(channel, async (_e, args: A): Promise<ApiResult<QaView[]>> => {
-      if (!session) return NO_SESSION
-      if (!hasKey()) return NO_KEY
+    ipcMain.handle(channel, async (e, args: A): Promise<ApiResult<QaView[]>> => {
+      const pane = paneOf(e)
+      if (!pane?.session) return NO_SESSION
+      if (!hasKey(pane)) return NO_KEY
       try {
-        return await run(session, getClient(), args)
+        return await run(pane.session, getClient(pane), args, emitTo(pane))
       } catch (error) {
         return { ok: false, ...classifyError(error) }
       }
     })
   }
-  threadCall<{ page: number; text: string; images?: ImageAttachment[] }>('ask', (s, c, args) => s.ask(c, args, emit))
-  threadCall<{ page: number; answerId: string }>('regenerateAnswer', (s, c, args) => s.regenerateAnswer(c, args, emit))
-  threadCall<{ page: number; questionId: string; text: string; images?: ImageAttachment[] }>('editQuestion', (s, c, args) => s.editQuestion(c, args, emit))
+  threadCall<{ page: number; text: string; images?: ImageAttachment[] }>('ask', (s, c, args, emit) => s.ask(c, args, emit))
+  threadCall<{ page: number; answerId: string }>('regenerateAnswer', (s, c, args, emit) => s.regenerateAnswer(c, args, emit))
+  threadCall<{ page: number; questionId: string; text: string; images?: ImageAttachment[] }>('editQuestion', (s, c, args, emit) => s.editQuestion(c, args, emit))
 
-  ipcMain.handle('deleteQuestion', (_e, args: { page: number; questionId: string }): ApiResult<QaView[]> => {
+  ipcMain.handle('deleteQuestion', (e, args: { page: number; questionId: string }): ApiResult<QaView[]> => {
+    const session = paneOf(e)?.session
     if (!session) return NO_SESSION
     try {
       return session.deleteQuestion(args)
@@ -218,7 +302,8 @@ function registerIpc(): void {
 
   ipcMain.handle(
     'switchVersion',
-    (_e, args: { page: number; messageId: string; direction: -1 | 1 }): ApiResult<QaView[]> => {
+    (e, args: { page: number; messageId: string; direction: -1 | 1 }): ApiResult<QaView[]> => {
+      const session = paneOf(e)?.session
       if (!session) return NO_SESSION
       try {
         return session.switchVersion(args)
@@ -239,7 +324,7 @@ function registerIpc(): void {
     return usageLog.days()
   })
 
-  ipcMain.handle('getSettings', (): SettingsView => settings.view())
+  ipcMain.handle('getSettings', (e): SettingsView => viewFor(paneOf(e)))
 
   ipcMain.handle('listModels', async (_e, profileId: string): Promise<ApiResult<ModelInfo[]>> => {
     const profile = settings.profile(profileId)
@@ -258,29 +343,35 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('selectModel', (_e, args: { profileId: string; model: string; effort?: Effort; effortEnabled?: boolean }): ApiResult<SettingsView> => {
+  ipcMain.handle('selectModel', (e, args: { profileId: string; model: string; effort?: Effort; effortEnabled?: boolean }): ApiResult<SettingsView> => {
     try {
-      const view = settings.select(args.profileId, args.model, args.effort, args.effortEnabled)
-      client = null
-      return { ok: true, value: view }
+      // Saved as well, so the next window (and the next start) begins with what was picked last.
+      settings.select(args.profileId, args.model, args.effort, args.effortEnabled)
+      return { ok: true, value: settingsChanged(paneOf(e)) }
     } catch (error) {
       return failure(error)
     }
   })
 
-  ipcMain.handle('saveSettings', (_e, draft: SettingsDraft): ApiResult<SettingsView> => {
+  ipcMain.handle('saveSettings', (e, draft: SettingsDraft): ApiResult<SettingsView> => {
     try {
-      const view = settings.save(draft)
-      client = null
-      return { ok: true, value: view }
+      settings.save(draft)
+      return { ok: true, value: settingsChanged(paneOf(e)) }
     } catch (error) {
       return failure(error)
     }
   })
 }
 
-function createWindow(): void {
-  window = new BrowserWindow({
+/** Opens a window, for `pdf` when one is given. A PDF that is already open brings its window forward instead. */
+function createWindow(pdf: string | null): void {
+  const showing = pdf && paneShowing(pdf)
+  if (showing) return show(showing.window)
+  // A further window is set off a little from the one in front, so it does not hide it exactly.
+  const front = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  const [x, y] = front && !front.isMaximized() ? front.getPosition().map((n) => n + 28) : []
+  const window = new BrowserWindow({
+    ...(x === undefined ? {} : { x, y }),
     width: 1440,
     height: 900,
     minWidth: 1100,
@@ -288,7 +379,9 @@ function createWindow(): void {
     title: 'Digital Tutor',
     backgroundColor: '#F7F6F2',
     autoHideMenuBar: true,
-    webPreferences: { preload: join(__dirname, '../preload/index.js') },
+    // A window behind another one, or minimised, goes on generating: pages are drawn for the model in the
+    // interface, and a throttled window would stop drawing them.
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), backgroundThrottling: false },
   })
   // Links in explanations open in the system browser, never inside the app.
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -302,8 +395,13 @@ function createWindow(): void {
   window.webContents.on('console-message', (event) => {
     if (event.level === 'error') console.error('[renderer]', event.message, `(${event.sourceId}:${event.lineNumber})`)
   })
+  const id = window.webContents.id
+  const pane: Pane = { window, session: null, initialPdf: pdf, choice: choiceOf(settings.activeProfile()) }
+  panes.set(id, pane)
   window.on('closed', () => {
-    window = null
+    // Whatever this window was writing stops with it; the other windows go on.
+    pane.session?.close()
+    panes.delete(id)
   })
 
   const devUrl = process.env['ELECTRON_RENDERER_URL']
@@ -311,18 +409,28 @@ function createWindow(): void {
   else void window.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
+// One process serves every window: the settings, the usage log and the open PDFs are then known in one place.
+// A second start hands its PDF (if any) to the running process and ends.
+const first = app.requestSingleInstanceLock()
+if (!first) app.quit()
+else {
+  app.on('second-instance', (_event, argv, cwd) => {
+    if (app.isReady()) createWindow(pdfArgument(argv, existsSync, cwd))
+  })
+}
+
 void app.whenReady().then(() => {
+  if (!first) return
   settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), keyring)
   usageLog = new UsageLog(join(app.getPath('userData'), 'usage.jsonl'))
   pausedPdfs = new PausedStore(join(app.getPath('userData'), 'paused.json'))
   registerIpc()
-  createWindow()
+  createWindow(pdfArgument(process.argv, existsSync))
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(null)
   })
 })
 
 app.on('window-all-closed', () => {
-  session?.close()
   if (process.platform !== 'darwin') app.quit()
 })

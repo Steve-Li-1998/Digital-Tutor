@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { StreamEvent, TutorApi } from '../shared/types'
+import type { SettingsView, StreamEvent, TutorApi } from '../shared/types'
 
 const api: TutorApi = {
+  newWindow: () => ipcRenderer.invoke('newWindow'),
   pickPdf: () => ipcRenderer.invoke('pickPdf'),
   initialPdf: () => ipcRenderer.invoke('initialPdf'),
   openDocument: (pdfPath) => ipcRenderer.invoke('openDocument', pdfPath),
@@ -27,6 +28,11 @@ const api: TutorApi = {
     const handler = (_event: unknown, text: string): void => listener(text)
     ipcRenderer.on('notesChanged', handler)
     return () => ipcRenderer.removeListener('notesChanged', handler)
+  },
+  onSettingsChanged: (listener) => {
+    const handler = (_event: unknown, view: SettingsView): void => listener(view)
+    ipcRenderer.on('settingsChanged', handler)
+    return () => ipcRenderer.removeListener('settingsChanged', handler)
   },
   dropStaleThinking: () => ipcRenderer.invoke('dropStaleThinking'),
   onRenderPage: (render) => {

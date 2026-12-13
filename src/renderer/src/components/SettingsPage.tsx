@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { ApiType, CacheSettings, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings } from '../../../shared/types'
 import { Icon } from './Icon'
 import { UsageStats } from './UsageStats'
@@ -39,8 +39,14 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [keyFocused, setKeyFocused] = useState(false)
   const [searchKeyFocused, setSearchKeyFocused] = useState(false)
 
-  useEffect(() => {
+  // Set when the settings were saved from another window while this page was open.
+  const [stale, setStale] = useState(false)
+
+  const load = useCallback((): void => {
     void window.tutor.getSettings().then((loaded) => {
+      setStale(false)
+      setError(null)
+      setSearchKeys({})
       setView(loaded)
       setProfiles(loaded.profiles.map((p) => ({ ...p })))
       setActiveId(loaded.activeProfileId)
@@ -53,6 +59,9 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       setWeb(loaded.web)
     })
   }, [])
+
+  useEffect(load, [load])
+  useEffect(() => window.tutor.onSettingsChanged(() => setStale(true)), [])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -98,6 +107,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       summary,
       web,
       searchKeys,
+      revision: view?.revision,
     })
     setSaving(false)
     if (result.ok) onSaved(result.value)
@@ -476,7 +486,16 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       </div>
 
       <footer className="settings-foot">
-        {error && <span className="error-text">{error}</span>}
+        {stale && (
+          <span className="error-text">
+            设置已在另一个窗口修改。
+            <button className="link" onClick={load}>
+              重新载入
+            </button>
+            （这里未保存的修改会丢失）
+          </span>
+        )}
+        {error && !stale && <span className="error-text">{error}</span>}
         <button className="secondary" onClick={onClose}>
           取消
         </button>

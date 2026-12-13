@@ -345,6 +345,28 @@ export function App() {
     [numPages],
   )
 
+  // Settings saved in another window: show them here too. Requests read them fresh, so nothing is reloaded.
+  useEffect(
+    () =>
+      window.tutor.onSettingsChanged((view) => {
+        setSettings(view)
+        setNeedKey(false)
+      }),
+    [],
+  )
+
+  // Ctrl+N (Cmd+N) opens another window.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'n') {
+        event.preventDefault()
+        void window.tutor.newWindow()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   // Arrow keys flip pages unless the user is typing.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -431,6 +453,9 @@ export function App() {
         <button className="link" onClick={() => setShowSettings(true)}>
           设置
         </button>
+        <button className="link" onClick={() => void window.tutor.newWindow()} title="再开一个窗口（Ctrl+N）">
+          新窗口
+        </button>
         {openError && <p className="error-text">{openError}</p>}
         {settingsLayer}
       </div>
@@ -500,6 +525,9 @@ export function App() {
           <button className="secondary" onClick={() => void open()} disabled={opening}>
             <Icon name="book" size={15} />
             打开课件
+          </button>
+          <button className="icon-btn" onClick={() => void window.tutor.newWindow()} aria-label="新窗口" title="新窗口（Ctrl+N）：再开一个窗口，打开另一份课件">
+            <Icon name="window" />
           </button>
           <button className="icon-btn" onClick={() => setShowSettings(true)} aria-label="设置" title="设置">
             <Icon name="settings" />

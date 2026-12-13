@@ -115,6 +115,19 @@ describe('validateDraft', () => {
 })
 
 describe('SettingsStore', () => {
+  it('refuses a draft made from settings that were saved again since, and takes one made from the latest', () => {
+    const store = new SettingsStore(tmpFile(), new MemorySecrets())
+    const opened = store.view().revision
+    // Another window saves first.
+    const saved = store.save(draft({ systemPrompt: 'theirs', revision: opened }))
+    expect(saved.revision).toBe(opened + 1)
+    expect(() => store.save(draft({ systemPrompt: 'mine', revision: opened }))).toThrow('另一个窗口')
+    expect(store.get().systemPrompt).toBe('theirs')
+    expect(store.save(draft({ systemPrompt: 'mine', revision: saved.revision })).systemPrompt).toBe('mine')
+    // Picking a model is a save as well.
+    expect(store.select('default', 'some-model').revision).toBe(opened + 3)
+    expect(JSON.stringify(store.get())).not.toContain('revision')
+  })
   it('starts with defaults and reports no key', () => {
     const store = new SettingsStore(tmpFile(), new MemorySecrets())
     const view = store.view()

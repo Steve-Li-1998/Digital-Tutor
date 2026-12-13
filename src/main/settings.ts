@@ -161,6 +161,7 @@ export function validateDraft(draft: SettingsDraft): string | null {
 /** Settings on disk (settings.json) plus the keys in the secret store. */
 export class SettingsStore {
   private current: StoredSettings
+  private revision = 0
 
   constructor(
     private readonly file: string,
@@ -193,6 +194,7 @@ export class SettingsStore {
   view(): SettingsView {
     return {
       ...this.current,
+      revision: this.revision,
       profiles: this.current.profiles.map((p) => ({ ...p, hasKey: this.secrets.get(p.id) !== null })),
       searchKeys: { tavily: this.searchKey('tavily') !== null, brave: this.searchKey('brave') !== null },
       defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT },
@@ -222,12 +224,16 @@ export class SettingsStore {
 
   /** Validates and saves a draft. Throws an Error with a user-facing message if it is invalid. */
   save(draft: SettingsDraft): SettingsView {
+    if (draft.revision !== undefined && draft.revision !== this.revision) {
+      throw new Error('设置已经在另一个窗口修改过。请重新载入设置后再修改，以免覆盖那边的改动。')
+    }
     const problem = validateDraft(draft)
     if (problem) throw new Error(problem)
     const next = normalize({
       ...draft,
       profiles: draft.profiles.map(({ key: _key, ...profile }) => profile),
       searchKeys: undefined,
+      revision: undefined,
     })
     // Write through a temporary file so a crash cannot leave half a settings file.
     const temp = `${this.file}.tmp`
@@ -246,6 +252,7 @@ export class SettingsStore {
       else if (typeof key === 'string') this.secrets.set(searchKeyId(provider), key.trim())
     }
     this.current = next
+    this.revision += 1
     return this.view()
   }
 }
