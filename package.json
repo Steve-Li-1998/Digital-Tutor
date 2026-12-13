@@ -9,11 +9,21 @@
     "build": "node node_modules/electron-vite/bin/electron-vite.js build",
     "start": "node node_modules/electron-vite/bin/electron-vite.js preview",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
-    "test": "node node_modules/vitest/vitest.mjs run"
+    "test": "node node_modules/vitest/vitest.mjs run",
+    "dist": "node node_modules/electron-vite/bin/electron-vite.js build && node node_modules/electron-builder/cli.js --win --x64"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
-    "@napi-rs/keyring": "^2.1.2",
+    "@napi-rs/keyring": "^2.1.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
     "katex": "^0.19.1",
     "mermaid": "^12.4.1",
     "pdfjs-dist": "^6.5.438",
@@ -22,15 +32,7 @@
     "react-markdown": "^10.1.0",
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
-    "remark-math": "^6.0.0"
-  },
-  "devDependencies": {
-    "@types/node": "^26.6.12",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
-    "electron": "^45.7.0",
-    "electron-vite": "^6.0.0",
+    "remark-math": "^6.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
@@ -41,6 +43,26 @@
     },
     "micromark-extension-math": {
       "katex": "$katex"
+    }
+  },
+  "build": {
+    "appId": "local.digitaltutor.app",
+    "productName": "Digital Tutor",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "out/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
     }
   }
 }
