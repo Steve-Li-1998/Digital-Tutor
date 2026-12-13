@@ -110,16 +110,23 @@ export function AiPanel(props: Props) {
           <div className={props.paused || props.generationStopped ? 'gen-status paused' : 'gen-status'} role="status">
             {!props.paused && !props.generationIdle && !props.generationStopped && <Icon name="loader" size={14} spin />}
             <span>
-              {props.paused ? '已暂停' : props.generationStopped ? '已中断' : props.generationIdle ? '已生成' : '讲解生成中'} {generated} /{' '}
+              {props.paused ? (generated === 0 ? '未开始' : '已暂停') : props.generationStopped ? '已中断' : props.generationIdle ? '已生成' : '讲解生成中'}{' '}
+              {generated} /{' '}
               {numPages}
             </span>
             <span className="bar">
               <span style={{ width: `${(generated / numPages) * 100}%` }} />
             </span>
             {props.paused ? (
-              <button className="gen-toggle" onClick={props.onResume} disabled={props.pausing} aria-label="继续生成讲解" title="继续生成讲解">
+              <button
+                className="gen-toggle"
+                onClick={props.onResume}
+                disabled={props.pausing}
+                aria-label={generated === 0 ? '开始生成讲解' : '继续生成讲解'}
+                title={generated === 0 ? '开始生成讲解' : '继续生成讲解'}
+              >
                 <Icon name="play" size={13} />
-                继续
+                {generated === 0 ? '开始' : '继续'}
               </button>
             ) : (
               !props.generationStopped && (
@@ -171,10 +178,10 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, onR
   if (paused) {
     return (
       <div className="placeholder">
-        <p>讲解生成已暂停，这一页还没有讲解。</p>
+        <p>{generated === 0 ? '讲解还没有开始生成。' : '讲解生成已暂停，这一页还没有讲解。'}</p>
         <button className="secondary" onClick={onResume} disabled={pausing}>
           <Icon name="play" size={13} />
-          继续生成
+          {generated === 0 ? '开始生成' : '继续生成'}
         </button>
       </div>
     )

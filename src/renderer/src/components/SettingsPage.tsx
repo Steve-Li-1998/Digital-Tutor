@@ -29,7 +29,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [systemPrompt, setSystemPrompt] = useState('')
   const [pagePrompt, setPagePrompt] = useState('')
   const [cache, setCache] = useState<CacheSettings>({ enabled: true, ttl: '5m' })
-  const [generation, setGeneration] = useState<GenerationSettings>({ mode: 'all', ahead: 3 })
+  const [generation, setGeneration] = useState<GenerationSettings>({ mode: 'all', ahead: 3, autoStart: false })
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [keyFocused, setKeyFocused] = useState(false)
@@ -228,7 +228,20 @@ export function SettingsPage({ onClose, onSaved }: Props) {
 
         <section className="settings-section">
           <h2>讲解生成方式</h2>
-          <p className="muted">讲解总是从第一页开始按顺序生成。这里决定打开课件后一次生成多少。</p>
+          <p className="muted">讲解总是从第一页开始按顺序生成。这里决定什么时候开始，以及一次生成多少。</p>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={generation.autoStart}
+              onChange={(e) => setGeneration({ ...generation, autoStart: e.target.checked })}
+            />
+            <span>打开课件后自动开始生成</span>
+          </label>
+          <small className="muted option-note">
+            {generation.autoStart
+              ? '一打开课件就开始生成，不需要操作。'
+              : '打开课件后什么都不生成，等你在讲解面板点“开始”才开始。对某份课件点过开始后，下次打开它会接着生成。'}
+          </small>
           <label className="check">
             <input type="radio" name="generation-mode" checked={generation.mode === 'all'} onChange={() => setGeneration({ ...generation, mode: 'all' })} />
             <span>打开课件后生成全部页</span>

@@ -108,7 +108,7 @@ export interface DocState {
 export interface OpenResult {
   state: DocState
   pdfData: Uint8Array
-  /** Automatic generation was paused for this PDF the last time it was open. */
+  /** Generation is stopped for this PDF: the reader paused it, or it has not been started by hand yet. */
   paused: boolean
 }
 
@@ -152,6 +152,8 @@ export interface GenerationSettings {
   mode: 'all' | 'ahead'
   /** In `ahead` mode: how many pages past the current one. */
   ahead: number
+  /** Start generating as soon as a PDF is opened. When false, nothing is generated until the reader presses start. */
+  autoStart: boolean
 }
 
 export interface Settings {
@@ -205,7 +207,7 @@ export interface TutorApi {
   generatePage(args: { page: number; total: number; imageBase64: string }): Promise<ApiResult<PageView>>
   /** Interrupts automatic generation; the page in progress is dropped and redone on resume. The pause is remembered for this PDF. */
   pauseGeneration(): Promise<void>
-  /** Clears the remembered pause for the open PDF. */
+  /** Records that the reader started (or resumed) generation for the open PDF. */
   resumeGeneration(): Promise<void>
   /** Each of these returns the page's question thread as it is afterwards. */
   ask(args: { page: number; text: string; images?: ImageAttachment[] }): Promise<ApiResult<QaView[]>>

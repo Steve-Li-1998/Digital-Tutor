@@ -47,6 +47,8 @@ export function App() {
   const lastCache = useMemo(() => lastCacheActivity(trunk, branches), [trunk, branches])
 
   const applyState = (state: DocState): void => {
+    gen.current.token += 1
+    gen.current.failed = false
     trunkCount.current = state.trunk.length
     setDoc(state)
     setTrunk(state.trunk)
@@ -113,42 +115,69 @@ export function App() {
 
   // How far explanations should reach right now: the whole PDF, or a few pages past the one being read.
   const target = settings ? generationTarget(settings.generation, page, numPages) : 0
-  const targetRef = useRef(target)
-  targetRef.current = target
-  // The loop below starts when pages are missing and is left alone while it runs: a moving target
-  // is read through the ref, so turning pages never restarts a request that is under way.
   const behind = trunk.length < target
 
-  // The trunk generates itself: one page after another, up to the target.
-  useEffect(() => {
-    if (!pdf || readonly || paused || !behind) return
-    let cancelled = false
+  // What the generation loop looks at. It reads these through a ref, so it always sees the current
+  // values without being restarted: turning pages moves the target but never interrupts a request.
+  const live = useRef({ pdf, paused, readonly, target })
+  live.current = { pdf, paused, readonly, target }
+  // `token` changes whenever a document is (re)opened; a loop that started for an older one stops.
+  const gen = useRef({ running: false, failed: false, token: 0 })
+  const kickRef = useRef<() => void>(() => {})
+
+  // The trunk generates itself: one page after another, up to the target. There is only ever one
+  // loop and one request; a page that finishes is always recorded, whatever the reader did meanwhile.
+  kickRef.current = () => {
+    const g = gen.current
+    const wanted = (): boolean => {
+      const now = live.current
+      return !!now.pdf && !now.paused && !now.readonly && !g.failed && trunkCount.current < now.target
+    }
+    if (g.running || !wanted()) return
+    g.running = true
+    const token = g.token
+    const fail = (message: string): void => {
+      g.failed = true
+      setGenError(message)
+    }
     void (async () => {
-      for (let p = trunkCount.current + 1; p <= targetRef.current && !cancelled; p++) {
-        let imageBase64: string
-        try {
-          imageBase64 = await pageToJpegBase64(pdf, p)
-        } catch (error) {
-          if (!cancelled) setGenError(`第 ${p} 页渲染失败：${error instanceof Error ? error.message : String(error)}`)
-          return
+      try {
+        while (token === g.token && wanted()) {
+          const doc = live.current.pdf!
+          const p = trunkCount.current + 1
+          let imageBase64: string
+          try {
+            imageBase64 = await pageToJpegBase64(doc, p)
+          } catch (error) {
+            if (token === g.token) fail(`第 ${p} 页渲染失败：${error instanceof Error ? error.message : String(error)}`)
+            return
+          }
+          if (token !== g.token || !wanted()) return
+          setLiveTrunk({ page: p, thinking: '', text: '' })
+          const result = await window.tutor.generatePage({ page: p, total: doc.numPages, imageBase64 })
+          // Another document was opened meanwhile: its state came fresh from the file, nothing to add here.
+          if (token !== g.token) return
+          setLiveTrunk(null)
+          if (!result.ok) {
+            // Pausing aborts the request on purpose; anything else is a failure to show.
+            if (result.code === 'aborted' && live.current.paused) return
+            if (result.code === 'auth') setNeedKey(true)
+            fail(result.message)
+            return
+          }
+          trunkCount.current = p
+          setTrunk((t) => [...t, result.value])
         }
-        if (cancelled) return
-        setLiveTrunk({ page: p, thinking: '', text: '' })
-        const result = await window.tutor.generatePage({ page: p, total: pdf.numPages, imageBase64 })
-        if (cancelled) return
-        setLiveTrunk(null)
-        if (!result.ok) {
-          if (result.code === 'auth') setNeedKey(true)
-          if (result.code !== 'aborted') setGenError(result.message)
-          return
-        }
-        trunkCount.current = p
-        setTrunk((t) => [...t, result.value])
+      } finally {
+        g.running = false
+        // Something may have changed in the last moment (a new document, a higher target): look again.
+        kickRef.current()
       }
     })()
-    return () => {
-      cancelled = true
-    }
+  }
+
+  useEffect(() => {
+    kickRef.current()
   }, [pdf, readonly, run, paused, behind])
 
   const pause = async (): Promise<void> => {
@@ -166,6 +195,7 @@ export function App() {
 
   const resume = (): void => {
     if (!doc) return
+    gen.current.failed = false
     void window.tutor.resumeGeneration()
     setPaused(false)
   }
@@ -255,6 +285,7 @@ export function App() {
   }
 
   const retry = (): void => {
+    gen.current.failed = false
     setGenError(null)
     setAskError(null)
     setRun((r) => r + 1)
@@ -314,7 +345,7 @@ export function App() {
 
   const generationDone = readonly || trunk.length >= numPages
   // Caught up with the reader in "ahead" mode: more pages follow when they read on.
-  const generationIdle = !generationDone && !paused && !behind && !genError
+  const generationIdle = !generationDone && !paused && !behind && !genError && !liveTrunk
   const askHint = readonly ? '只读模式，无法提问' : liveQuestion ? '正在回答…' : '这一页的讲解生成后才能提问'
 
   const notice = (

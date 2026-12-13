@@ -7,7 +7,7 @@ import type {
   ApiResult, DocState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
 import { NO_KEY, classifyError, makeClient } from './claude'
-import { PausedStore } from './paused'
+import { PausedStore, opensPaused } from './paused'
 import { Session, type RunConfig } from './session'
 import { SettingsStore, type SecretStore } from './settings'
 import { UsageLog, toRecord } from './usage'
@@ -95,7 +95,8 @@ function registerIpc(): void {
       session?.close()
       const opened = Session.open(pdfPath, runConfig, (model, usage) => usageLog.add(toRecord(model, usage)))
       session = opened.session
-      return { ok: true, value: { ...opened.result, paused: pausedPdfs.has(session.pdfPath) } }
+      const paused = opensPaused(pausedPdfs.get(session.pdfPath), settings.get().generation.autoStart)
+      return { ok: true, value: { ...opened.result, paused } }
     } catch (error) {
       session = null
       return failure(error)
@@ -126,12 +127,12 @@ function registerIpc(): void {
 
   ipcMain.handle('pauseGeneration', async (): Promise<void> => {
     if (!session) return
-    pausedPdfs.set(session.pdfPath, true)
+    pausedPdfs.set(session.pdfPath, 'paused')
     await session.pauseGeneration()
   })
 
   ipcMain.handle('resumeGeneration', (): void => {
-    if (session) pausedPdfs.set(session.pdfPath, false)
+    if (session) pausedPdfs.set(session.pdfPath, 'started')
   })
 
   // Thread operations that call the model share one shape.

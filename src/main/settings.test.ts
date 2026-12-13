@@ -25,7 +25,7 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     systemPrompt: 'S',
     pagePrompt: 'page {page}/{total}',
     cache: { enabled: true, ttl: '1h' },
-    generation: { mode: 'ahead', ahead: 3 },
+    generation: { mode: 'ahead', ahead: 3, autoStart: true },
     ...overrides,
   }
 }
@@ -67,9 +67,12 @@ describe('normalize', () => {
     expect(types).toEqual(['openai', 'anthropic', 'anthropic'])
   })
   it('keeps valid generation settings and repairs invalid ones', () => {
-    expect(normalize({}).generation).toEqual({ mode: 'all', ahead: 3 })
-    expect(normalize({ generation: { mode: 'ahead', ahead: 5 } }).generation).toEqual({ mode: 'ahead', ahead: 5 })
-    expect(normalize({ generation: { mode: 'weird', ahead: 'x' } }).generation).toEqual({ mode: 'all', ahead: 3 })
+    // By default nothing starts until the reader presses start.
+    expect(normalize({}).generation).toEqual({ mode: 'all', ahead: 3, autoStart: false })
+    expect(normalize({ generation: { mode: 'ahead', ahead: 5, autoStart: true } }).generation).toEqual({ mode: 'ahead', ahead: 5, autoStart: true })
+    // Settings saved before the start option existed get the default too.
+    expect(normalize({ generation: { mode: 'ahead', ahead: 5 } }).generation.autoStart).toBe(false)
+    expect(normalize({ generation: { mode: 'weird', ahead: 'x', autoStart: 'yes' } }).generation).toEqual({ mode: 'all', ahead: 3, autoStart: false })
     expect(normalize({ generation: { mode: 'ahead', ahead: 999 } }).generation.ahead).toBe(50)
     expect(normalize({ generation: { mode: 'ahead', ahead: -4 } }).generation.ahead).toBe(0)
   })

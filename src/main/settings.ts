@@ -34,7 +34,8 @@ export function defaultSettings(): StoredSettings {
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     pagePrompt: DEFAULT_PAGE_PROMPT,
     cache: { enabled: true, ttl: '5m' },
-    generation: { mode: 'all', ahead: 3 },
+    // Nothing is generated (and nothing is spent) until the reader presses start, unless they opt in.
+    generation: { mode: 'all', ahead: 3, autoStart: false },
   }
 }
 
@@ -82,6 +83,7 @@ export function normalize(raw: unknown): StoredSettings {
     generation: {
       mode: generation.mode === 'ahead' ? 'ahead' : 'all',
       ahead: Number.isFinite(ahead) ? Math.min(50, Math.max(0, ahead)) : base.generation.ahead,
+      autoStart: typeof generation.autoStart === 'boolean' ? generation.autoStart : base.generation.autoStart,
     },
   }
 }
