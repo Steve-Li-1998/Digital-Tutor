@@ -486,42 +486,6 @@ describe('Session', () => {
     expect(reply.profile).toBeUndefined()
   })
 
-  it('pauses generation mid-page, saves nothing of that page, and resumes from it', async () => {
-    const pdf = tmpPdf()
-    const { session } = Session.open(pdf, config())
-    await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
-
-    // A client whose reply never arrives until it is aborted.
-    let started!: () => void
-    const streaming = new Promise<void>((resolve) => (started = resolve))
-    const hanging = {
-      messages: {
-        stream(_params: unknown, options: { signal: AbortSignal }) {
-          return {
-            async *[Symbol.asyncIterator]() {
-              started()
-              await new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted'))))
-            },
-            finalMessage: async () => ({}),
-          }
-        },
-      },
-    } as unknown as Anthropic
-
-    const running = session.generatePage(hanging, page(2), noEmit)
-    await streaming
-    await session.pauseGeneration()
-    expect(await running).toMatchObject({ ok: false })
-    expect(session.state().trunk).toHaveLength(1)
-    expect(loadStore(storePathFor(pdf)).lines.filter((l) => l.meta.page === 2)).toEqual([])
-
-    // Resuming generates the interrupted page again; a question asked meanwhile is unaffected by pausing.
-    const client = fakeClient(['A1', 'E2'], [])
-    expect(await session.ask(client, { page: 1, text: 'Q' }, noEmit)).toMatchObject({ ok: true })
-    await session.pauseGeneration()
-    expect(await session.generatePage(client, page(2), noEmit)).toMatchObject({ ok: true, value: { page: 2, text: 'E2' } })
-    expect(session.state().trunk).toHaveLength(2)
-  })
 
   describe('segments and summaries', () => {
     const every2 = { summary: { enabled: true, every: 2, keep: 0 } }

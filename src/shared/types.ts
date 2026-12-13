@@ -320,7 +320,7 @@ export interface TutorApi {
   /** Moves the existing context file aside and starts a fresh one. */
   resetDocument(): Promise<ApiResult<DocState>>
   generatePage(args: { page: number; total: number; imageBase64: string }): Promise<ApiResult<PageView>>
-  /** Interrupts automatic generation; the page in progress is dropped and redone on resume. The pause is remembered for this PDF. */
+  /** Records that the reader paused generation for the open PDF. The page being written is still finished. */
   pauseGeneration(): Promise<void>
   /** Records that the reader started (or resumed) generation for the open PDF. */
   resumeGeneration(): Promise<void>

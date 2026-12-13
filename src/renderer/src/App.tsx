@@ -33,7 +33,6 @@ export function App() {
   const [run, setRun] = useState(0)
   // The reader interrupted automatic generation. The main process remembers this per PDF.
   const [paused, setPaused] = useState(false)
-  const [pausing, setPausing] = useState(false)
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
@@ -233,8 +232,6 @@ export function App() {
           if (token !== g.token) return
           setLiveTrunk(null)
           if (!result.ok) {
-            // Pausing aborts the request on purpose; anything else is a failure to show.
-            if (result.code === 'aborted' && live.current.paused) return
             // The reader agreed to go on without the stale thinking: the same page is asked for again.
             if (result.code === 'stale-thinking' && (await agreeToDropThinking())) continue
             if (result.code === 'auth') setNeedKey(true)
@@ -271,15 +268,11 @@ export function App() {
 
   const pause = async (): Promise<void> => {
     if (!doc) return
-    setPausing(true)
+    // The page being written is finished and kept; the loop then asks for no further one.
     setPaused(true)
-    setLiveTrunk(null)
     setGenError(null)
-    // The main process remembers the pause for this PDF and resolves once the request has really
-    // stopped, so resuming right away cannot collide with it.
+    // The main process remembers the pause for this PDF.
     await window.tutor.pauseGeneration()
-    setLiveTrunk(null)
-    setPausing(false)
   }
 
   const resume = (): void => {
@@ -559,7 +552,7 @@ export function App() {
           generationStopped={!paused && (genError !== null || needKey)}
           onSwitchVersion={(id, direction) => void switchVersion(id, direction)}
           paused={paused}
-          pausing={pausing}
+          pausing={paused && liveTrunk !== null}
           onPause={() => void pause()}
           onResume={resume}
           qa={branches[page] ?? []}

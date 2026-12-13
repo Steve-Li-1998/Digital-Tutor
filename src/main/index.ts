@@ -180,8 +180,8 @@ function registerIpc(): void {
 
   ipcMain.handle('pauseGeneration', async (): Promise<void> => {
     if (!session) return
+    // Nothing is interrupted: the page being written is finished, and the interface asks for no further one.
     pausedPdfs.set(session.pdfPath, 'paused')
-    await session.pauseGeneration()
   })
 
   ipcMain.handle('resumeGeneration', (): void => {

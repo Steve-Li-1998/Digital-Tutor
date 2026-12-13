@@ -80,7 +80,6 @@ export class Session {
   private asking = false
   private readonly aborter = new AbortController()
   /** Stops only the page being explained right now; questions are not affected. */
-  private trunkAborter = new AbortController()
   /** The segment (by its system line) whose last request the API refused over stale thinking, until the reader decides. */
   private refusedSegment: string | null = null
   /** Stops only the question being answered right now; generation of pages is not affected. */
@@ -224,18 +223,6 @@ export class Session {
 
   close(): void {
     this.aborter.abort()
-  }
-
-  /**
-   * Interrupts the automatic page-by-page generation. The page in progress is
-   * dropped (nothing of it is saved) and will be generated again on resume;
-   * pages already explained stay. Resolves once the request has really stopped.
-   */
-  async pauseGeneration(): Promise<void> {
-    this.trunkAborter.abort()
-    for (let waited = 0; this.generating && waited < 5000; waited += 20) {
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
   }
 
   /**
@@ -446,7 +433,6 @@ export class Session {
       return { ok: false, code: 'error', message: `应生成第 ${expected} 页，收到的是第 ${args.page} 页。` }
     }
     this.generating = true
-    this.trunkAborter = new AbortController()
     try {
       if (!this.totalPages) this.totalPages = args.total
       const { summary, pagePrompt } = this.config()
@@ -646,8 +632,8 @@ export class Session {
       const { profile, model, effort, cache, web } = this.config()
       // Set once the reader agreed to go on without thinking the API no longer accepts in this segment.
       const dropStale = chain[0].meta.dropStaleThinking === true
-      const stop = lane === 'branch' ? this.askAborter : this.trunkAborter
-      const signal = AbortSignal.any([this.aborter.signal, stop.signal])
+      // An answer can be stopped by the reader; a page, once asked for, is always finished.
+      const signal = lane === 'branch' ? AbortSignal.any([this.aborter.signal, this.askAborter.signal]) : this.aborter.signal
       const added: StoreLine[] = []
       for (let round = 0; ; round++) {
         // Worked out for every request: a tool the model has just called must be defined in the next one.

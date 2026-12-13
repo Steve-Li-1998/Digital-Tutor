@@ -33,7 +33,7 @@ interface Props {
   onSwitchVersion: (messageId: string, direction: -1 | 1) => void
   /** Automatic generation was interrupted by the reader. */
   paused: boolean
-  /** True for the moment between pressing pause and the request really stopping. */
+  /** Pause was pressed while a page was being written: that page is finished first. */
   pausing: boolean
   onPause: () => void
   onResume: () => void
@@ -125,10 +125,10 @@ export function AiPanel(props: Props) {
           </button>
         </div>
         {!generationDone && numPages > 0 && (
-          <div className={props.paused || props.generationStopped ? 'gen-status paused' : 'gen-status'} role="status">
-            {!props.paused && !props.generationIdle && !props.generationStopped && <Icon name="loader" size={14} spin />}
+          <div className={(props.paused && !props.pausing) || props.generationStopped ? 'gen-status paused' : 'gen-status'} role="status">
+            {(props.pausing || (!props.paused && !props.generationIdle && !props.generationStopped)) && <Icon name="loader" size={14} spin />}
             <span>
-              {props.paused ? (generated === 0 ? '未开始' : '已暂停') : props.generationStopped ? '已中断' : props.generationIdle ? '已生成' : '讲解生成中'}{' '}
+              {props.pausing ? '本页完成后暂停' : props.paused ? (generated === 0 ? '未开始' : '已暂停') : props.generationStopped ? '已中断' : props.generationIdle ? '已生成' : '讲解生成中'}{' '}
               {generated} /{' '}
               {numPages}
             </span>
@@ -139,7 +139,6 @@ export function AiPanel(props: Props) {
               <button
                 className="gen-toggle"
                 onClick={props.onResume}
-                disabled={props.pausing}
                 aria-label={generated === 0 ? '开始生成讲解' : '继续生成讲解'}
                 title={generated === 0 ? '开始生成讲解' : '继续生成讲解'}
               >
@@ -199,8 +198,8 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, onR
   if (paused) {
     return (
       <div className="placeholder">
-        <p>{generated === 0 ? '讲解还没有开始生成。' : '讲解生成已暂停，这一页还没有讲解。'}</p>
-        <button className="secondary" onClick={onResume} disabled={pausing}>
+        <p>{pausing ? '正在讲完当前那一页，之后暂停。这一页还没有讲解。' : generated === 0 ? '讲解还没有开始生成。' : '讲解生成已暂停，这一页还没有讲解。'}</p>
+        <button className="secondary" onClick={onResume}>
           <Icon name="play" size={13} />
           {generated === 0 ? '开始生成' : '继续生成'}
         </button>
