@@ -443,6 +443,16 @@ button:disabled { cursor: default; }
 .gen-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 12px; color: var(--ink-2); }
 .gen-toggle:hover:not(:disabled) { background: var(--bg-app); color: var(--ink); }
 .gen-toggle:disabled { color: var(--ink-3); }
+/* The pause button and the arrow beside it read as one control; its menu hangs below, at the right edge. */
+.gen-pause { position: relative; flex: none; display: inline-flex; }
+.gen-pause .gen-toggle:first-child:not(:only-child) { border-radius: 6px 0 0 6px; }
+.gen-more { padding: 3px 4px; margin-left: -1px; border-radius: 0 6px 6px 0; }
+.gen-menu { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: 280px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); white-space: normal; }
+.gen-menu button { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13px; color: var(--ink); }
+.gen-menu button:hover { background: var(--bg-app); }
+.gen-menu strong { font-weight: 500; }
+.gen-menu .muted { font-size: 12px; line-height: 1.5; }
+.gen-menu p { margin: 0; padding: 8px 10px; }
 .gen-status.paused .bar span { background: var(--ink-3); }
 .placeholder .secondary { margin-top: 10px; }
 

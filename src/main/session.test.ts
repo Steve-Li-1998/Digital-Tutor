@@ -527,6 +527,40 @@ describe('Session', () => {
       expect(events.filter(([, kind]) => kind === 'summary')).toHaveLength(2)
     })
 
+    it('summarises a full segment on request, so that stopping there leaves nothing to send again', async () => {
+      const pdf = tmpPdf()
+      const seen: SeenRequest[] = []
+      const { session } = Session.open(pdf, config(every2))
+      const client = fakeClient(['E1', 'E2', 'S12', 'E3'], seen)
+      await session.generatePage(client, page(1), noEmit)
+      // Not full yet: nothing to do, and nothing is sent.
+      expect(session.segmentState()).toEqual({ enabled: true, every: 2, pages: 1, summarized: false })
+      expect(await session.summarizeSegment(client, noEmit)).toEqual({ ok: true, value: true })
+      expect(seen).toHaveLength(1)
+      await session.generatePage(client, page(2), noEmit)
+      expect(session.segmentState()).toMatchObject({ pages: 2, summarized: false })
+      const events: Array<[number, string, string]> = []
+      expect(await session.summarizeSegment(client, (e) => events.push([e.page, e.kind, e.delta]))).toEqual({ ok: true, value: true })
+      expect(events).toEqual([[3, 'summary', '第 1–2 页'], [3, 'summary', '']])
+      expect(session.segmentState()).toMatchObject({ pages: 2, summarized: true })
+      // Asked again, it does nothing; and the next page uses the summary that is there.
+      await session.summarizeSegment(client, noEmit)
+      expect(seen).toHaveLength(3)
+      // A question on the segment's last page is asked after that page, not after the summary.
+      const asked: SeenRequest[] = []
+      await session.ask(fakeClient(['A2'], asked), { page: 2, text: 'Q' }, noEmit)
+      expect(asked[0].messages).toHaveLength(5)
+      expect(JSON.stringify(asked[0].messages)).not.toContain('S12')
+      expect(JSON.stringify(asked[0].messages)).not.toContain('第 1–2 页')
+      // The same after the app was closed in between: the summary is kept and page 3 starts from it.
+      const again = Session.open(pdf, config(every2)).session
+      expect((await again.generatePage(client, page(3), noEmit)).ok).toBe(true)
+      expect(seen).toHaveLength(4)
+      expect(seen[3].messages).toHaveLength(1)
+      expect(texts(seen[3].messages[0].content)[0]).toContain('S12')
+      expect(again.segmentState()).toMatchObject({ pages: 1, summarized: false })
+    })
+
     it('repeats the last pages of a segment in full at the start of the next one', async () => {
       const pdf = tmpPdf()
       const seen: SeenRequest[] = []
@@ -614,10 +648,11 @@ describe('Session', () => {
       expect(texts(seen[0].messages[0].content)[0]).toContain('S12')
     })
 
-    it('follows a segment length that changes along the way', async () => {
+    it('keeps a segment closed once it has its summary, whatever the segment length becomes', async () => {
       const pdf = tmpPdf()
       let every = 2
-      const { session } = Session.open(pdf, config({ summary: { enabled: true, get every() { return every }, keep: 0 } }))
+      let enabled = true
+      const { session } = Session.open(pdf, config({ summary: { get enabled() { return enabled }, get every() { return every }, keep: 0 } }))
       const seen: SeenRequest[] = []
       const run = async (script: string[], pages: number[]): Promise<void> => {
         const client = fakeClient(script, seen)
@@ -627,34 +662,42 @@ describe('Session', () => {
       await run(['E1', 'E2'], [1, 2])
       expect((await session.generatePage(fakeClient(['S12', 'fail'], seen), page(3), noEmit)).ok).toBe(false)
 
-      // Longer segments now: the summarised segment is simply continued, with nothing but its pages sent.
+      // Longer segments now. The first one has its summary, so it stays closed: page 3 opens the second
+      // segment from that summary, and nothing is summarised twice.
       every = 4
-      await run(['E3', 'E4'], [3, 4])
-      expect(seen.at(-1)?.messages).toHaveLength(7)
-      expect(JSON.stringify(seen.at(-1)?.messages)).not.toContain('第 1–2 页')
-      // The summary of pages 1-2 no longer covers the segment, so it is gone from the file, not just unused.
-      expect(readFileSync(storePathFor(pdf), 'utf8')).not.toContain('S12')
-      expect(loadStore(storePathFor(pdf)).lines.some((l) => l.meta.lane === 'summary')).toBe(false)
-
-      // At the new length the whole segment is summarised afresh; the early summary of pages 1-2 is not used.
-      await run(['S14', 'E5'], [5])
-      expect(seen.at(-2)?.messages.at(-1)?.content).toContain('第 1–4 页')
-      expect(texts(seen.at(-1)?.messages[0].content)[0]).toContain('S14')
-      expect(texts(seen.at(-1)?.messages[0].content)[0]).not.toContain('S12')
+      await run(['E3'], [3])
+      expect(seen.at(-1)?.messages).toHaveLength(1)
+      expect(texts(seen.at(-1)?.messages[0].content)[0]).toContain('S12')
+      expect(session.segmentState()).toEqual({ enabled: true, every: 4, pages: 1, summarized: false })
+      // The second segment follows the new length: four pages, then its own summary.
+      await run(['E4', 'E5', 'E6'], [4, 5, 6])
+      await run(['S36', 'E7'], [7])
+      expect(seen.at(-2)?.messages.at(-1)?.content).toContain('第 3–6 页')
+      const opening = texts(seen.at(-1)?.messages[0].content)[0]
+      expect(opening.indexOf('S12')).toBeGreaterThan(-1)
+      expect(opening.indexOf('S36')).toBeGreaterThan(opening.indexOf('S12'))
 
       // Shorter segments now: a segment already past the new length is closed at the next page, whole.
-      await run(['E6', 'E7'], [6, 7])
+      await run(['E8', 'E9'], [8, 9])
       every = 2
-      await run(['S57', 'E8'], [8])
-      expect(seen.at(-2)?.messages.at(-1)?.content).toContain('第 5–7 页')
-      const opening = texts(seen.at(-1)?.messages[0].content)[0]
-      expect(opening.indexOf('S14')).toBeGreaterThan(-1)
-      expect(opening.indexOf('S57')).toBeGreaterThan(opening.indexOf('S14'))
-      // What is left are exactly the summaries in use: one per closed segment.
+      await run(['S79', 'E10'], [10])
+      expect(seen.at(-2)?.messages.at(-1)?.content).toContain('第 7–9 页')
+
+      // Summarised ahead of time, then segments switched off: the summary still closes its segment.
+      await run(['E11'], [11])
+      expect(await session.summarizeSegment(fakeClient(['S1011'], seen), noEmit)).toEqual({ ok: true, value: true })
+      enabled = false
+      await run(['E12', 'E13', 'E14'], [12, 13, 14])
+      expect(seen.at(-3)?.messages).toHaveLength(1)
+      expect(texts(seen.at(-3)?.messages[0].content)[0]).toContain('S1011')
+      // With segments off, the one that was begun simply goes on.
+      expect(seen.at(-1)?.messages).toHaveLength(5)
+
+      // Every summary written is in the file and in use: one per closed segment.
       const kept = loadStore(storePathFor(pdf)).lines.filter((l) => l.meta.lane === 'summary' && (l.raw as { role: string }).role === 'assistant')
-      expect(kept.map((l) => l.meta.page)).toEqual([4, 7])
-      expect(session.state().trunk.map((p) => p.text)).toEqual(['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8'])
-      expect(Session.open(pdf, config()).result.state.trunk).toHaveLength(8)
+      expect(kept.map((l) => l.meta.page)).toEqual([2, 6, 9, 11])
+      expect(session.state().trunk).toHaveLength(14)
+      expect(Session.open(pdf, config()).result.state.trunk).toHaveLength(14)
     })
 
     it('keeps one conversation when summaries are off', async () => {

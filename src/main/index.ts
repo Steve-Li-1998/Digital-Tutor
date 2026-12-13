@@ -5,7 +5,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { Entry } from '@napi-rs/keyring'
 import type {
   Effort,
-  ApiResult, DocState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
+  ApiResult, DocState, SegmentState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
 import { NO_KEY, classifyError, makeClient } from './claude'
 import { PausedStore, opensPaused } from './paused'
@@ -239,6 +239,22 @@ function registerIpc(): void {
       }
     },
   )
+
+  ipcMain.handle('segmentState', (e): SegmentState => {
+    const { enabled, every } = settings.get().summary
+    return paneOf(e)?.session?.segmentState() ?? { enabled, every, pages: 0, summarized: false }
+  })
+
+  ipcMain.handle('summarizeSegment', async (e): Promise<ApiResult<true>> => {
+    const pane = paneOf(e)
+    if (!pane?.session) return NO_SESSION
+    if (!hasKey(pane)) return NO_KEY
+    try {
+      return await pane.session.summarizeSegment(getClient(pane), emitTo(pane))
+    } catch (error) {
+      return { ok: false, ...classifyError(error) }
+    }
+  })
 
   ipcMain.handle('stopAnswer', (e): void => paneOf(e)?.session?.stopAnswer())
 

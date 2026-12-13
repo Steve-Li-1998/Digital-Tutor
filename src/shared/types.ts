@@ -191,6 +191,18 @@ export type ApiResult<T> =
       message: string
     }
 
+/** The segment the next page belongs to, or the one that has just been filled. */
+export interface SegmentState {
+  /** Whether long PDFs are cut into segments at all. */
+  enabled: boolean
+  /** Pages a segment holds. */
+  every: number
+  /** Pages explained in this segment so far. `every` or more: it is full, and the next page starts a new one. */
+  pages: number
+  /** Whether its summary has been written. Then it is closed, full or not: the next page starts a new one. */
+  summarized: boolean
+}
+
 export interface StreamEvent {
   lane: 'trunk' | 'branch'
   page: number
@@ -334,6 +346,13 @@ export interface TutorApi {
   /** Moves the existing context file aside and starts a fresh one. */
   resetDocument(): Promise<ApiResult<DocState>>
   generatePage(args: { page: number; total: number; imageBase64: string }): Promise<ApiResult<PageView>>
+  /** How far the segment being written has got. */
+  segmentState(): Promise<SegmentState>
+  /**
+   * Writes the summary of the segment that has just been filled, if it has none yet. Otherwise that is done
+   * when the next page is asked for; done now, the segment is still in the cache and need never be sent again.
+   */
+  summarizeSegment(): Promise<ApiResult<true>>
   /** Records that the reader paused generation for the open PDF. The page being written is still finished. */
   pauseGeneration(): Promise<void>
   /** Records that the reader started (or resumed) generation for the open PDF. */

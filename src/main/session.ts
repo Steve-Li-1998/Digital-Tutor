@@ -5,7 +5,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type {
   Effort,
   ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, StoreHeader, StoreLine, StreamEvent,
-  SummarySettings,
+  SegmentState, SummarySettings,
 } from '../shared/types'
 import { classifyError, isAssistant, isStaleThinking, questionContent, streamReply, toDisplay, toRequest } from './claude'
 import {
@@ -276,19 +276,6 @@ export class Session {
     return this.complete(client, [...chainTo(this.lines, last.id), user], 'summary', to, () => {})
   }
 
-  /**
-   * Removes the summary messages of a segment from the file for good. Called once a page has been added to
-   * a segment that already had a summary: that summary no longer covers the segment and will never be sent.
-   */
-  private dropSummaries(system: StoreLine): void {
-    const stale = new Set(
-      this.lines.filter((l) => l.meta.lane === 'summary' && chainTo(this.lines, l.id)[0]?.id === system.id).map((l) => l.id),
-    )
-    if (stale.size === 0 || !this.header) return
-    this.lines = this.lines.filter((l) => !stale.has(l.id))
-    rewriteStore(this.storePath, this.header, this.lines, this.heads)
-  }
-
   /** The summaries of all closed segments, each covering only its own pages, as the text that opens a new segment. */
   private summariesText(): string {
     const parts = segmentsOf(this.lines).flatMap((s) => (s.summary ? [toDisplay(s.summary).text] : []))
@@ -420,6 +407,41 @@ export class Session {
     }
   }
 
+  segmentState(): SegmentState {
+    const { summary } = this.config()
+    const current = segmentsOf(this.lines).at(-1)
+    return { enabled: summary.enabled, every: summary.every, pages: current?.replies.length ?? 0, summarized: Boolean(current?.summary) }
+  }
+
+  /**
+   * Summarises the segment that has just been filled, unless that was done. Asking for the next page does the
+   * same; this is for stopping at the end of a segment with nothing left to do for it.
+   */
+  async summarizeSegment(client: Anthropic, emit: Emit): Promise<ApiResult<true>> {
+    if (this.readonly) return { ok: false, code: 'error', message: '这份讲解是只读的。' }
+    if (this.generating) return { ok: false, code: 'busy', message: '正在生成中。' }
+    const { summary } = this.config()
+    const current = segmentsOf(this.lines).at(-1)
+    if (!summary.enabled || !current || current.summary || current.replies.length < summary.every) return { ok: true, value: true }
+    this.generating = true
+    try {
+      const summarized = await this.summarizeNoting(client, current, trunkReplies(this.lines).length + 1, emit)
+      return summarized.ok ? { ok: true, value: true } : summarized
+    } finally {
+      this.generating = false
+    }
+  }
+
+  /** Summarises a segment, telling the interface so on the page that comes after it. */
+  private async summarizeNoting(client: Anthropic, segment: Segment, page: number, emit: Emit): Promise<ApiResult<StoreLine>> {
+    const from = segment.replies[0].meta.page ?? 1
+    const to = segment.replies.at(-1)?.meta.page ?? from
+    emit({ lane: 'trunk', page, kind: 'summary', delta: from === to ? `第 ${from} 页` : `第 ${from}–${to} 页` })
+    const summarized = await this.summarize(client, segment)
+    emit({ lane: 'trunk', page, kind: 'summary', delta: '' })
+    return summarized
+  }
+
   /** Extends the trunk by one page: page screenshot in, explanation out. */
   async generatePage(
     client: Anthropic,
@@ -444,22 +466,19 @@ export class Session {
       ]
       let start: Start | null = null
       let trunk: StoreLine[]
-      let outdated: StoreLine | null = null
       if (!this.header) {
         start = this.startRecords(args.total)
         trunk = [start.system]
       } else if (!current) {
         start = { header: null, system: this.systemLine(1) }
         trunk = [start.system]
-      } else if (summary.enabled && current.replies.length >= summary.every) {
-        // The segment is full: summarise it (unless that was done already) and start the next from the summaries.
+      } else if (current.summary || (summary.enabled && current.replies.length >= summary.every)) {
+        // The segment is closed, or full: the next one starts from the summaries. A segment that has its summary
+        // is closed for good, whatever the settings say by now: a longer segment length does not reopen it, and
+        // the summary that was paid for is used. A full one is summarised first.
         if (!current.summary) {
           // The reader waits for this page meanwhile: say what is being done.
-          const from = current.replies[0].meta.page ?? 1
-          const to = current.replies.at(-1)?.meta.page ?? from
-          emit({ lane: 'trunk', page: args.page, kind: 'summary', delta: from === to ? `第 ${from} 页` : `第 ${from}–${to} 页` })
-          const summarized = await this.summarize(client, current)
-          emit({ lane: 'trunk', page: args.page, kind: 'summary', delta: '' })
+          const summarized = await this.summarizeNoting(client, current, args.page, emit)
           if (!summarized.ok) return summarized
         }
         const summaries = this.summariesText()
@@ -471,14 +490,10 @@ export class Session {
         if (carried.length === 0) content.splice(1, 0, { type: 'text', text: summaries })
       } else {
         trunk = chainTo(this.lines, (current.replies.at(-1) ?? current.system).id)
-        // The segment goes on (its length was raised, or summaries were switched off): a summary written for
-        // it so far will not cover it any more.
-        outdated = current.system
       }
       const user = newLine(trunk[trunk.length - 1].id, 'trunk', args.page, { role: 'user', content })
       const reply = await this.complete(client, [...trunk, user], 'trunk', args.page, emit, start)
       if (!reply.ok) return reply
-      if (outdated) this.dropSummaries(outdated)
       return { ok: true, value: { page: args.page, ...this.display(reply.value) } }
     } finally {
       this.generating = false

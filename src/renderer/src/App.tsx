@@ -33,6 +33,9 @@ export function App() {
   const [run, setRun] = useState(0)
   // The reader interrupted automatic generation. The main process remembers this per PDF.
   const [paused, setPaused] = useState(false)
+  // The reader asked to stop at the end of the segment being written, once its summary is there. Until then
+  // generation goes on, also past the pages it would otherwise stop at.
+  const [stopAtSegment, setStopAtSegment] = useState(false)
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
@@ -132,6 +135,7 @@ export function App() {
       setAspect(first.height / first.width)
       applyState(result.value.state)
       setPaused(result.value.paused)
+      setStopAtSegment(false)
       loadNotes(result.value.notes)
       setNotesNotice(null)
       if (!keepPage) setPage(1)
@@ -193,8 +197,8 @@ export function App() {
 
   // What the generation loop looks at. It reads these through a ref, so it always sees the current
   // values without being restarted: turning pages moves the target but never interrupts a request.
-  const live = useRef({ pdf, paused, readonly, target })
-  live.current = { pdf, paused, readonly, target }
+  const live = useRef({ pdf, paused, readonly, target, stopAtSegment })
+  live.current = { pdf, paused, readonly, target, stopAtSegment }
   // `token` changes whenever a document is (re)opened; a loop that started for an older one stops.
   const gen = useRef({ running: false, failed: false, token: 0 })
   const kickRef = useRef<() => void>(() => {})
@@ -205,7 +209,7 @@ export function App() {
     const g = gen.current
     const wanted = (): boolean => {
       const now = live.current
-      return !!now.pdf && !now.paused && !now.readonly && !g.failed && trunkCount.current < now.target
+      return !!now.pdf && !now.paused && !now.readonly && !g.failed && (now.stopAtSegment || trunkCount.current < now.target)
     }
     if (g.running || !wanted()) return
     g.running = true
@@ -214,11 +218,42 @@ export function App() {
       g.failed = true
       setGenError(message)
     }
+    // What to do about a request that failed. True: the reader agreed to drop stale thinking, ask again.
+    const again = async (result: { code: string; message: string }): Promise<boolean> => {
+      if (result.code === 'stale-thinking' && (await agreeToDropThinking())) return true
+      if (result.code === 'auth') setNeedKey(true)
+      fail(result.message)
+      return false
+    }
     void (async () => {
       try {
         while (token === g.token && wanted()) {
           const doc = live.current.pdf!
           const p = trunkCount.current + 1
+          if (live.current.stopAtSegment) {
+            // Stopping at the end of a segment: is this the end? Then its summary is written now, while the
+            // segment is still in the cache, and generation pauses with nothing of it left to send.
+            const segment = await window.tutor.segmentState()
+            if (token !== g.token) return
+            const full = segment.summarized || (segment.enabled && segment.pages >= segment.every)
+            if (live.current.stopAtSegment && (full || !segment.enabled || p > doc.numPages)) {
+              if (full && !segment.summarized) {
+                const summarized = await window.tutor.summarizeSegment()
+                if (token !== g.token) return
+                setLiveTrunk(null)
+                if (!summarized.ok) {
+                  if (await again(summarized)) continue
+                  return
+                }
+              }
+              live.current = { ...live.current, stopAtSegment: false, paused: true }
+              setStopAtSegment(false)
+              setPaused(true)
+              void window.tutor.pauseGeneration()
+              return
+            }
+          }
+          if (p > doc.numPages) return
           let imageBase64: string
           try {
             imageBase64 = await pageToJpegBase64(doc, p)
@@ -233,14 +268,24 @@ export function App() {
           if (token !== g.token) return
           setLiveTrunk(null)
           if (!result.ok) {
-            // The reader agreed to go on without the stale thinking: the same page is asked for again.
-            if (result.code === 'stale-thinking' && (await agreeToDropThinking())) continue
-            if (result.code === 'auth') setNeedKey(true)
-            fail(result.message)
+            if (await again(result)) continue
             return
           }
           trunkCount.current = p
           setTrunk((t) => [...t, result.value])
+          // That page filled its segment: the summary is written at once, while the segment is still in the
+          // cache, also when generation is to pause here. (After the last page there is nothing to open with it.)
+          if (p < doc.numPages) {
+            const segment = await window.tutor.segmentState()
+            if (token !== g.token) return
+            if (segment.enabled && segment.pages >= segment.every && !segment.summarized) {
+              const summarized = await window.tutor.summarizeSegment()
+              if (token !== g.token) return
+              setLiveTrunk(null)
+              // Agreed to drop stale thinking: the next page writes the summary on its way.
+              if (!summarized.ok && !(await again(summarized))) return
+            }
+          }
         }
       } finally {
         g.running = false
@@ -252,7 +297,7 @@ export function App() {
 
   useEffect(() => {
     kickRef.current()
-  }, [pdf, readonly, run, paused, behind])
+  }, [pdf, readonly, run, paused, behind, stopAtSegment])
 
   /**
    * Asks whether to go on after the API refused thinking written under different tools, and records a yes.
@@ -270,16 +315,19 @@ export function App() {
   const pause = async (): Promise<void> => {
     if (!doc) return
     // The page being written is finished and kept; the loop then asks for no further one.
+    setStopAtSegment(false)
     setPaused(true)
     setGenError(null)
     // The main process remembers the pause for this PDF.
     await window.tutor.pauseGeneration()
   }
 
+  // Also takes back a stop at the end of the segment that has not come about yet.
   const resume = (): void => {
     if (!doc) return
     gen.current.failed = false
     void window.tutor.resumeGeneration()
+    setStopAtSegment(false)
     setPaused(false)
   }
 
@@ -464,7 +512,7 @@ export function App() {
 
   const generationDone = readonly || trunk.length >= numPages
   // Caught up with the reader in "ahead" mode: more pages follow when they read on.
-  const generationIdle = !generationDone && !paused && !behind && !genError && !liveTrunk
+  const generationIdle = !generationDone && !paused && !behind && !genError && !liveTrunk && !stopAtSegment
   const askHint = readonly ? '只读模式，无法提问' : liveQuestion ? '正在回答…' : '这一页的讲解生成后才能提问'
 
   const notice = (
@@ -582,6 +630,9 @@ export function App() {
           onSwitchVersion={(id, direction) => void switchVersion(id, direction)}
           paused={paused}
           pausing={paused && liveTrunk !== null}
+          stopAtSegment={stopAtSegment}
+          segments={settings?.summary.enabled ?? false}
+          onPauseAfterSegment={() => setStopAtSegment(true)}
           summarizing={liveTrunk?.summarizing ?? null}
           onPause={() => void pause()}
           onResume={resume}
