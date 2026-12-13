@@ -454,7 +454,12 @@ export class Session {
       } else if (summary.enabled && current.replies.length >= summary.every) {
         // The segment is full: summarise it (unless that was done already) and start the next from the summaries.
         if (!current.summary) {
+          // The reader waits for this page meanwhile: say what is being done.
+          const from = current.replies[0].meta.page ?? 1
+          const to = current.replies.at(-1)?.meta.page ?? from
+          emit({ lane: 'trunk', page: args.page, kind: 'summary', delta: from === to ? `第 ${from} 页` : `第 ${from}–${to} 页` })
           const summarized = await this.summarize(client, current)
+          emit({ lane: 'trunk', page: args.page, kind: 'summary', delta: '' })
           if (!summarized.ok) return summarized
         }
         const summaries = this.summariesText()

@@ -162,12 +162,13 @@ export function App() {
       window.tutor.onStream((event) => {
         if (event.lane === 'trunk') {
           setLiveTrunk((prev) => {
-            const base = prev && prev.page === event.page ? prev : { page: event.page, thinking: '', text: '' }
-            return { ...base, [event.kind]: base[event.kind] + event.delta }
+            const base: LiveReply = prev && prev.page === event.page ? prev : { page: event.page, thinking: '', text: '' }
+            if (event.kind === 'summary') return { ...base, summarizing: event.delta || undefined }
+            return { ...base, summarizing: undefined, [event.kind]: base[event.kind] + event.delta }
           })
         } else {
           setLiveQuestion((prev) =>
-            prev && prev.page === event.page ? { ...prev, [event.kind]: prev[event.kind] + event.delta } : prev,
+            prev && prev.page === event.page && event.kind !== 'summary' ? { ...prev, [event.kind]: prev[event.kind] + event.delta } : prev,
           )
         }
       }),
@@ -553,6 +554,7 @@ export function App() {
           onSwitchVersion={(id, direction) => void switchVersion(id, direction)}
           paused={paused}
           pausing={paused && liveTrunk !== null}
+          summarizing={liveTrunk?.summarizing ?? null}
           onPause={() => void pause()}
           onResume={resume}
           qa={branches[page] ?? []}

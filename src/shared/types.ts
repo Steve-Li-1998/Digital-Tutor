@@ -194,7 +194,11 @@ export type ApiResult<T> =
 export interface StreamEvent {
   lane: 'trunk' | 'branch'
   page: number
-  kind: 'thinking' | 'text'
+  /**
+   * `summary`: before a page can be written, the segment before it is being summarised. `delta` names its
+   * pages (e.g. "第 1–30 页"), and is empty once that is done.
+   */
+  kind: 'thinking' | 'text' | 'summary'
   delta: string
 }
 

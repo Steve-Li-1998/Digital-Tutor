@@ -517,6 +517,16 @@ describe('Session', () => {
       expect(Session.open(pdf, config(every2)).result.state.trunk.map((p) => p.text)).toEqual(['E1', 'E2', 'E3'])
     })
 
+    it('says so while a segment is being summarised, on the page that waits for it', async () => {
+      const { session } = Session.open(tmpPdf(), config(every2))
+      const client = fakeClient(['E1', 'E2', 'S12', 'E3'], [])
+      const events: Array<[number, string, string]> = []
+      for (const n of [1, 2, 3]) await session.generatePage(client, page(n), (e) => events.push([e.page, e.kind, e.delta]))
+      // Nothing of the summary itself is shown: only that it is being written, then that it is done.
+      expect(events.filter(([p]) => p === 3)).toEqual([[3, 'summary', '第 1–2 页'], [3, 'summary', ''], [3, 'text', 'E3']])
+      expect(events.filter(([, kind]) => kind === 'summary')).toHaveLength(2)
+    })
+
     it('repeats the last pages of a segment in full at the start of the next one', async () => {
       const pdf = tmpPdf()
       const seen: SeenRequest[] = []

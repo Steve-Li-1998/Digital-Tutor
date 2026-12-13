@@ -10,6 +10,8 @@ import { SelectionToolbar } from './SelectionToolbar'
 
 export interface LiveReply extends ReplyView {
   page: number
+  /** Set while the segment before this page is being summarised: the pages it covers, e.g. "第 1–30 页". */
+  summarizing?: string
 }
 
 export interface LiveQuestion extends LiveReply {
@@ -35,6 +37,8 @@ interface Props {
   paused: boolean
   /** Pause was pressed while a page was being written: that page is finished first. */
   pausing: boolean
+  /** The pages being summarised before the next page can be written, or null. */
+  summarizing: string | null
   onPause: () => void
   onResume: () => void
   qa: QaView[]
@@ -128,7 +132,7 @@ export function AiPanel(props: Props) {
           <div className={(props.paused && !props.pausing) || props.generationStopped ? 'gen-status paused' : 'gen-status'} role="status">
             {(props.pausing || (!props.paused && !props.generationIdle && !props.generationStopped)) && <Icon name="loader" size={14} spin />}
             <span>
-              {props.pausing ? '本页完成后暂停' : props.paused ? (generated === 0 ? '未开始' : '已暂停') : props.generationStopped ? '已中断' : props.generationIdle ? '已生成' : '讲解生成中'}{' '}
+              {props.pausing ? '本页完成后暂停' : props.summarizing ? '正在生成概述' : props.paused ? (generated === 0 ? '未开始' : '已暂停') : props.generationStopped ? '已中断' : props.generationIdle ? '已生成' : '讲解生成中'}{' '}
               {generated} /{' '}
               {numPages}
             </span>
@@ -194,7 +198,7 @@ export function AiPanel(props: Props) {
 function Explain({ page, explanation, liveTrunk, generated, paused, pausing, onResume }: Props) {
   // Keyed by page so one page's folded/unfolded thinking does not carry over to the next.
   if (explanation) return <Reply key={page} reply={explanation} actions={<CopyButton text={explanation.text} />} />
-  if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming />
+  if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming waiting={liveTrunk.summarizing && `正在为${liveTrunk.summarizing}生成概述，完成后开始讲解这一页…`} />
   if (paused) {
     return (
       <div className="placeholder">
@@ -542,7 +546,7 @@ function formatTime(iso: string): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
 }
 
-function Reply({ reply, streaming = false, actions }: { reply: ReplyView; streaming?: boolean; actions?: ReactNode }) {
+function Reply({ reply, streaming = false, actions, waiting }: { reply: ReplyView; streaming?: boolean; actions?: ReactNode; waiting?: string }) {
   const thinkingOnly = streaming && !reply.text
   // The thinking summary is shown while the model is still thinking and folds
   // away by itself once the answer starts. After that the reader decides.
@@ -568,7 +572,7 @@ function Reply({ reply, streaming = false, actions }: { reply: ReplyView; stream
       )}
       {!reply.thinking && thinkingOnly && (
         <p className="muted with-icon">
-          <Icon name="loader" size={13} spin /> 正在思考…
+          <Icon name="loader" size={13} spin /> {waiting || '正在思考…'}
         </p>
       )}
       {/* With the thinking folded away (or none recorded), the tool uses are still listed here. */}
