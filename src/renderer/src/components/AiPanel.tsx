@@ -481,7 +481,8 @@ function Reply({ reply, streaming = false, actions }: { reply: ReplyView; stream
           {(reply.model || reply.at) && (
             <span className="reply-model">
               {[
-                reply.model && `由 ${reply.profile ? `${reply.profile} · ${reply.model}` : reply.model} 生成`,
+                reply.model &&
+                  `由 ${[reply.profile, reply.model, reply.effort].filter(Boolean).join(' · ')} 生成`,
                 reply.at && formatTime(reply.at),
               ]
                 .filter(Boolean)

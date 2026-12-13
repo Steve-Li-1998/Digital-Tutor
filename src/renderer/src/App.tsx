@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  Effort,
   ApiResult, DocState, ImageAttachment, PageView, QaView, SettingsView,
 } from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply } from './components/AiPanel'
@@ -316,6 +317,15 @@ export function App() {
     if (doc) await openPath(doc.pdfPath, true)
   }
 
+  // Effort is read fresh for every request, so nothing needs reloading.
+  const selectEffort = async (effort: Effort, effortEnabled: boolean): Promise<void> => {
+    const active = settings?.profiles.find((p) => p.id === settings.activeProfileId)
+    if (!active) return
+    const result = await window.tutor.selectModel({ profileId: active.id, model: active.model, effort, effortEnabled })
+    if (result.ok) setSettings(result.value)
+    else setGenError(result.message)
+  }
+
   const switchVersion = async (messageId: string, direction: -1 | 1): Promise<void> => {
     const target = page
     const result = await window.tutor.switchVersion({ page: target, messageId, direction })
@@ -456,7 +466,7 @@ export function App() {
           notice={notice}
           quote={quote}
           onQuote={quoteSelection}
-          picker={settings && <ModelPicker settings={settings} onSelect={selectModel} />}
+          picker={settings && <ModelPicker settings={settings} onSelect={selectModel} onEffort={selectEffort} />}
           cacheIndicator={settings && <CacheIndicator settings={settings.cache} last={lastCache} />}
         />
       </main>

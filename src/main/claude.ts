@@ -1,5 +1,5 @@
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
-import type { CacheSettings, ImageAttachment, ReplyView, StoreLine } from '../shared/types'
+import type { CacheSettings, Effort, ImageAttachment, ReplyView, StoreLine } from '../shared/types'
 import { REQUEST } from './config'
 import { roleOf } from './store'
 
@@ -77,6 +77,7 @@ export function toDisplay(line: StoreLine): ReplyView {
   if (line.meta.by) {
     view.model = line.meta.by.model
     view.profile = line.meta.by.profile
+    if (line.meta.by.effort) view.effort = line.meta.by.effort
   } else if (typeof raw.model === 'string') view.model = raw.model
   const read = raw.usage?.cache_read_input_tokens ?? 0
   const write = raw.usage?.cache_creation_input_tokens ?? 0
@@ -114,6 +115,7 @@ export type Delta = { kind: 'thinking' | 'text'; delta: string }
 export async function streamReply(
   client: Anthropic,
   model: string,
+  effort: Effort | null,
   cache: CacheSettings,
   request: ClaudeRequest,
   signal: AbortSignal,
@@ -122,7 +124,10 @@ export async function streamReply(
   const stream = client.messages.stream(
     {
       model,
-      ...REQUEST,
+      max_tokens: REQUEST.max_tokens,
+      thinking: REQUEST.thinking,
+      // Without an effort the model uses its own default.
+      ...(effort ? { output_config: { effort } } : {}),
       // Caches the growing prefix so each next page / question re-reads it cheaply.
       ...(cache.enabled ? { cache_control: { type: 'ephemeral' as const, ttl: cache.ttl } } : {}),
       system: request.system,

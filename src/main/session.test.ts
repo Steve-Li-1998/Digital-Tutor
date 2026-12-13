@@ -12,6 +12,7 @@ interface SeenRequest {
   model: string
   system: string
   messages: Array<{ role: string; content: unknown }>
+  output_config?: { effort?: string }
 }
 
 /** A stand-in client: each call takes the next scripted outcome and records the request. */
@@ -52,6 +53,7 @@ function tmpPdf(): string {
 const config = (overrides: Partial<RunConfig> = {}) => (): RunConfig => ({
   profile: 'Profile A',
   model: 'model-a',
+  effort: 'medium',
   systemPrompt: 'SYSTEM',
   pagePrompt: 'page {page} of {total}',
   cache: { enabled: true, ttl: '5m' },
@@ -97,7 +99,7 @@ describe('Session', () => {
     // The header describes the file, not who wrote it: that is on each reply.
     expect(stored.header).toMatchObject({ type: 'header', provider: 'anthropic', pdf: { pages: 2 } })
     expect(stored.header).not.toHaveProperty('model')
-    expect(stored.lines[2].meta.by).toEqual({ profile: 'Profile A', model: 'model-a' })
+    expect(stored.lines[2].meta.by).toEqual({ profile: 'Profile A', model: 'model-a', effort: 'medium' })
     expect(stored.lines.map((l) => [l.meta.lane, (l.raw as { role: string }).role])).toEqual([
       ['system', 'system'],
       ['trunk', 'user'],
@@ -391,22 +393,35 @@ describe('Session', () => {
     expect(other.session.state().trunk.map((p) => p.model)).toEqual(['model-a', 'model-b'])
   })
 
+  it('sends no effort and records none when the effort is switched off', async () => {
+    const pdf = tmpPdf()
+    const seen: SeenRequest[] = []
+    const { session } = Session.open(pdf, config({ effort: null }))
+    await session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
+    expect(seen[0].output_config).toBeUndefined()
+    const stored = loadStore(storePathFor(pdf)).lines
+    expect(stored.find((l) => l.meta.by)?.meta.by).toEqual({ profile: 'Profile A', model: 'model-a' })
+  })
+
   it('records the profile and the requested model with every reply, and reads them back from the file', async () => {
     const pdf = tmpPdf()
     const first = Session.open(pdf, config())
     await first.session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
     // Another profile and model for the next page and for a question.
-    const other = Session.open(pdf, config({ profile: 'Proxy B', model: 'model-b' }))
-    const client = fakeClient(['E2', 'A1'], [])
+    const other = Session.open(pdf, config({ profile: 'Proxy B', model: 'model-b', effort: 'high' }))
+    const seen: SeenRequest[] = []
+    const client = fakeClient(['E2', 'A1'], seen)
     await other.session.generatePage(client, page(2), noEmit)
     await other.session.ask(client, { page: 1, text: 'Q1' }, noEmit)
 
     const stored = loadStore(storePathFor(pdf)).lines
     expect(stored.filter((l) => l.meta.by).map((l) => l.meta.by)).toEqual([
-      { profile: 'Profile A', model: 'model-a' },
-      { profile: 'Proxy B', model: 'model-b' },
-      { profile: 'Proxy B', model: 'model-b' },
+      { profile: 'Profile A', model: 'model-a', effort: 'medium' },
+      { profile: 'Proxy B', model: 'model-b', effort: 'high' },
+      { profile: 'Proxy B', model: 'model-b', effort: 'high' },
     ])
+    // The chosen effort is what the API is asked for.
+    expect(seen.map((r) => r.output_config?.effort)).toEqual(['high', 'high'])
     // Questions and page screenshots carry no such record.
     expect(stored.filter((l) => (l.raw as { role: string }).role !== 'assistant').every((l) => !l.meta.by)).toBe(true)
 

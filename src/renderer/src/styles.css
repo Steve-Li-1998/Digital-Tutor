@@ -261,9 +261,25 @@ button:disabled { cursor: default; }
 }
 .picker-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .picker-row > span:first-child { flex: none; width: 64px; color: var(--ink-2); }
+.picker-row input[type='checkbox'] { flex: none; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.effort-slider:disabled { opacity: 0.45; cursor: default; }
+.effort-slider { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; }
+.effort-value { flex: none; width: 52px; text-align: right; }
 .picker-row em { font-style: normal; font-size: 11px; color: var(--ink-3); margin-left: 6px; }
-.picker-row select, .picker-manual input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-app); }
-.picker-manual { flex: 1; min-width: 0; display: flex; gap: 6px; }
+.picker-row select { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-app); }
+.model-combo { position: relative; flex: 1; min-width: 0; display: flex; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-app); }
+.model-combo:focus-within { border-color: var(--accent); }
+.model-combo input { flex: 1; min-width: 0; padding: 6px 8px; border: 0; border-radius: 8px 0 0 8px; background: none; outline: none; }
+.model-combo-arrow { flex: none; width: 30px; display: grid; place-items: center; border: 0; border-left: 1px solid var(--border); background: none; color: var(--ink-2); }
+.model-combo-arrow:last-of-type { border-radius: 0 8px 8px 0; }
+.model-combo-arrow:hover:not(:disabled) { background: var(--accent-soft); }
+.model-list {
+  position: absolute; bottom: calc(100% + 4px); left: 0; right: 0; z-index: 6; margin: 0; padding: 4px; list-style: none;
+  max-height: 260px; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+.model-list button { display: block; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 13px; }
+.model-list button:hover { background: var(--bg-app); }
+.model-list button.on { background: var(--accent-soft); color: var(--accent-ink); }
 .picker-note { margin: 0; font-size: 12px; line-height: 1.5; }
 .icon-btn.small { width: 28px; height: 28px; flex: none; }
 

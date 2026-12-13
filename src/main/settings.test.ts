@@ -18,8 +18,8 @@ const tmpFile = (): string => join(mkdtempSync(join(tmpdir(), 'tutor-settings-')
 function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
   return {
     profiles: [
-      { id: 'default', name: 'Anthropic', apiType: 'anthropic', urlMode: 'base', url: '', model: 'm1' },
-      { id: 'proxy', name: '代理', apiType: 'anthropic', urlMode: 'full', url: 'https://proxy.example/v1/messages', model: 'm2' },
+      { id: 'default', name: 'Anthropic', apiType: 'anthropic', urlMode: 'base', url: '', model: 'm1', effort: 'medium', effortEnabled: true },
+      { id: 'proxy', name: '代理', apiType: 'anthropic', urlMode: 'full', url: 'https://proxy.example/v1/messages', model: 'm2', effort: 'high', effortEnabled: true },
     ],
     activeProfileId: 'proxy',
     systemPrompt: 'S',
@@ -50,7 +50,7 @@ describe('normalize', () => {
       pagePrompt: 'P',
     })
     expect(result.profiles).toEqual([
-      { id: 'a', name: 'A', apiType: 'anthropic', urlMode: 'base', url: 'https://a.example', model: 'claude-opus-5-5' },
+      { id: 'a', name: 'A', apiType: 'anthropic', urlMode: 'base', url: 'https://a.example', model: 'claude-opus-5-5', effort: 'medium', effortEnabled: true },
     ])
     expect(result.activeProfileId).toBe('a')
     expect(result.systemPrompt).toBe('S')
@@ -104,7 +104,7 @@ describe('SettingsStore', () => {
     const store = new SettingsStore(tmpFile(), new MemorySecrets())
     const view = store.view()
     expect(view.profiles).toEqual([{ ...defaultSettings().profiles[0], hasKey: false }])
-    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: 'claude-opus-5-5' })
+    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: 'claude-opus-5-5', effort: 'medium' })
   })
 
   it('saves settings without ever writing a key to the file', () => {

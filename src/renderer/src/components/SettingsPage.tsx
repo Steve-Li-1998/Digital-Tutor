@@ -65,7 +65,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     const id = crypto.randomUUID()
     setProfiles((list) => [
       ...list,
-      { id, name: `配置 ${list.length + 1}`, apiType: 'anthropic', urlMode: 'base', url: '', model: view.defaults.model, hasKey: false },
+      { id, name: `配置 ${list.length + 1}`, apiType: 'anthropic', urlMode: 'base', url: '', model: view.defaults.model, effort: view.defaults.effort, effortEnabled: true, hasKey: false },
     ])
     setSelectedId(id)
   }

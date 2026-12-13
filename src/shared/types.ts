@@ -45,7 +45,7 @@ export interface StoreLine {
     lane: Lane
     page: number | null
     /** On a reply: the API profile and the model that were asked to write it. */
-    by?: { profile: string; model: string }
+    by?: { profile: string; model: string; effort?: Effort }
   }
   raw: unknown
 }
@@ -74,6 +74,8 @@ export interface ReplyView {
   model?: string
   /** Name of the API profile the reply was requested through, when recorded. */
   profile?: string
+  /** Effort the reply was requested with, when recorded. */
+  effort?: Effort
   /** When the reply was stored, as an ISO time. */
   at?: string
   /** Set when the reply read from or wrote to the prompt cache. */
@@ -125,6 +127,11 @@ export interface StreamEvent {
   delta: string
 }
 
+/** How hard the model works on a reply: thinking depth and overall token spend. */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+/** Effort levels, lowest first. */
+export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+
 /** The wire format an endpoint speaks. Only `anthropic` is implemented so far. */
 export type ApiType = 'anthropic' | 'openai' | 'gemini'
 
@@ -138,6 +145,10 @@ export interface ApiProfile {
   /** Empty means the official endpoint. */
   url: string
   model: string
+  /** Effort requested with this profile's model, when `effortEnabled`. */
+  effort: Effort
+  /** Off: no effort is sent and the model uses its own default. */
+  effortEnabled: boolean
   hasKey: boolean
 }
 
@@ -169,7 +180,7 @@ export interface Settings {
 }
 
 export interface SettingsView extends Settings {
-  defaults: { systemPrompt: string; pagePrompt: string; model: string }
+  defaults: { systemPrompt: string; pagePrompt: string; model: string; effort: Effort }
 }
 
 /** `key`: a string sets it, `null` removes it, leaving it out keeps the stored one. */
@@ -232,7 +243,7 @@ export interface TutorApi {
   /** Asks the profile's endpoint which models it offers. */
   listModels(profileId: string): Promise<ApiResult<ModelInfo[]>>
   /** Makes a profile the active one and sets the model it uses. */
-  selectModel(args: { profileId: string; model: string }): Promise<ApiResult<SettingsView>>
+  selectModel(args: { profileId: string; model: string; effort?: Effort; effortEnabled?: boolean }): Promise<ApiResult<SettingsView>>
   /** Token usage recorded on this computer, summed per day and model. */
   getUsage(): Promise<UsageDay[]>
   /** Deletes the recorded usage of one model, or of all models when `model` is null. Returns what is left. */

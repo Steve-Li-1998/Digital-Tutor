@@ -2,14 +2,16 @@
 export const DEFAULT_MODEL = 'claude-opus-5-5'
 
 /**
- * Request parameters that shape the output. Recorded in the header so a file
- * is always continued with the parameters it was started with.
+ * Request parameters that shape the output. The effort here is only the default:
+ * each request sends the effort chosen for the active profile.
  */
 export const REQUEST = {
   max_tokens: 16000,
   thinking: { type: 'adaptive', display: 'summarized' },
   output_config: { effort: 'medium' },
 } as const
+
+export const DEFAULT_EFFORT = 'medium'
 
 export const DEFAULT_SYSTEM_PROMPT = `你是一位耐心的大学课程辅导老师，正在陪一名学生逐页学习一份 PDF 课件。
 

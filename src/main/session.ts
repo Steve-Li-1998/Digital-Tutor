@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import type Anthropic from '@anthropic-ai/sdk'
 import type {
+  Effort,
   ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, StoreHeader, StoreLine, StreamEvent,
 } from '../shared/types'
 import { classifyError, isAssistant, questionContent, streamReply, toDisplay, toRequest } from './claude'
@@ -27,6 +28,8 @@ export interface RunConfig {
   /** Name of the API profile in use, recorded with every reply. */
   profile: string
   model: string
+  /** Null: send no effort and let the model use its default. */
+  effort: Effort | null
   systemPrompt: string
   pagePrompt: string
   cache: CacheSettings
@@ -340,9 +343,9 @@ export class Session {
   ): Promise<ApiResult<StoreLine>> {
     const user = chain[chain.length - 1]
     try {
-      const { profile, model, cache } = this.config()
+      const { profile, model, effort, cache } = this.config()
       const signal = lane === 'trunk' ? AbortSignal.any([this.aborter.signal, this.trunkAborter.signal]) : this.aborter.signal
-      const message = await streamReply(client, model, cache, toRequest(chain), signal, (d) =>
+      const message = await streamReply(client, model, effort, cache, toRequest(chain), signal, (d) =>
         emit({ lane, page, ...d }),
       )
       // A refused request was still billed, so it counts too.
@@ -351,7 +354,7 @@ export class Session {
         return { ok: false, code: 'refusal', message: '模型拒绝了这次请求，没有保存任何内容。' }
       }
       const reply = newLine(user.id, lane, page, message)
-      reply.meta.by = { profile, model }
+      reply.meta.by = effort ? { profile, model, effort } : { profile, model }
       if (start) {
         appendRecords(this.storePath, [start.header, start.system, user, reply])
         this.header = start.header

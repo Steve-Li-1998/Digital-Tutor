@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
-  ApiProfile, ApiType, CacheSettings, GenerationSettings, SettingsDraft, SettingsView,
+  ApiProfile, ApiType, CacheSettings, Effort, GenerationSettings, SettingsDraft, SettingsView,
 } from '../shared/types'
-import { DEFAULT_MODEL, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
+import { EFFORTS } from '../shared/types'
+import { DEFAULT_EFFORT, DEFAULT_MODEL, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
 
 /** Where API keys live. In the app this is the operating system's credential store. */
 export interface SecretStore {
@@ -29,7 +30,7 @@ const API_TYPES: ApiType[] = ['anthropic', 'openai', 'gemini']
 
 export function defaultSettings(): StoredSettings {
   return {
-    profiles: [{ id: 'default', name: 'Anthropic', apiType: 'anthropic', urlMode: 'base', url: '', model: DEFAULT_MODEL }],
+    profiles: [{ id: 'default', name: 'Anthropic', apiType: 'anthropic', urlMode: 'base', url: '', model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, effortEnabled: true }],
     activeProfileId: 'default',
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     pagePrompt: DEFAULT_PAGE_PROMPT,
@@ -62,6 +63,8 @@ export function normalize(raw: unknown): StoredSettings {
       urlMode: p.urlMode === 'full' ? 'full' : 'base',
       url: text(p.url).trim(),
       model: text(p.model).trim() || DEFAULT_MODEL,
+      effort: EFFORTS.includes(p.effort as Effort) ? (p.effort as Effort) : DEFAULT_EFFORT,
+      effortEnabled: typeof p.effortEnabled === 'boolean' ? p.effortEnabled : true,
     })
   }
   if (profiles.length === 0) profiles.push(...base.profiles)
@@ -155,7 +158,7 @@ export class SettingsStore {
     return {
       ...this.current,
       profiles: this.current.profiles.map((p) => ({ ...p, hasKey: this.secrets.get(p.id) !== null })),
-      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: DEFAULT_MODEL },
+      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT },
     }
   }
 
@@ -167,12 +170,12 @@ export class SettingsStore {
     return this.secrets.get(id)
   }
 
-  /** Makes a profile the active one and sets its model, keeping everything else. */
-  select(profileId: string, model: string): SettingsView {
+  /** Makes a profile the active one and sets its model (and effort, when given), keeping everything else. */
+  select(profileId: string, model: string, effort?: Effort, effortEnabled?: boolean): SettingsView {
     return this.save({
       ...this.current,
       activeProfileId: profileId,
-      profiles: this.current.profiles.map((p) => (p.id === profileId ? { ...p, model: model.trim() } : p)),
+      profiles: this.current.profiles.map((p) => (p.id === profileId ? { ...p, model: model.trim(), effort: effort ?? p.effort, effortEnabled: effortEnabled ?? p.effortEnabled } : p)),
     })
   }
 

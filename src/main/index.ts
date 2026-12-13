@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { Entry } from '@napi-rs/keyring'
 import type {
+  Effort,
   ApiResult, DocState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
 import { NO_KEY, classifyError, makeClient } from './claude'
@@ -58,8 +59,8 @@ function hasKey(): boolean {
 
 function runConfig(): RunConfig {
   const { systemPrompt, pagePrompt, cache } = settings.get()
-  const { name, model } = settings.activeProfile()
-  return { profile: name, model, systemPrompt, pagePrompt, cache }
+  const { name, model, effort, effortEnabled } = settings.activeProfile()
+  return { profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, cache }
 }
 
 const failure = (error: unknown): { ok: false; code: 'error'; message: string } => ({
@@ -205,9 +206,9 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('selectModel', (_e, args: { profileId: string; model: string }): ApiResult<SettingsView> => {
+  ipcMain.handle('selectModel', (_e, args: { profileId: string; model: string; effort?: Effort; effortEnabled?: boolean }): ApiResult<SettingsView> => {
     try {
-      const view = settings.select(args.profileId, args.model)
+      const view = settings.select(args.profileId, args.model, args.effort, args.effortEnabled)
       client = null
       return { ok: true, value: view }
     } catch (error) {
