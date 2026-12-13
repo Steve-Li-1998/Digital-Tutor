@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeMath, splitLooseStrong, splitUnfinishedMath } from './markdown'
+import { normalizeMath, splitLooseStrong, splitUnfinishedMath, siteName } from './markdown'
 
 describe('normalizeMath', () => {
   it('converts bracket delimiters to dollar delimiters', () => {
@@ -45,5 +45,16 @@ describe('splitLooseStrong', () => {
     expect(splitLooseStrong('2 ** 3 等于 8')).toEqual([{ strong: false, text: '2 ** 3 等于 8' }])
     expect(splitLooseStrong('没有加粗')).toEqual([{ strong: false, text: '没有加粗' }])
     expect(splitLooseStrong('只有一半 **开头')).toEqual([{ strong: false, text: '只有一半 **开头' }])
+  })
+})
+
+describe('siteName', () => {
+  it('names a site by the main part of its host', () => {
+    expect(siteName('https://www.bilibili.com/video/1')).toBe('bilibili')
+    expect(siteName('https://zh.wikipedia.org/wiki/X')).toBe('wikipedia')
+    expect(siteName('https://news.sina.com.cn/a')).toBe('sina')
+    expect(siteName('https://www.bbc.co.uk/news')).toBe('bbc')
+    expect(siteName('http://93.184.216.34/page')).toBe('93.184.216.34')
+    expect(siteName('localhost')).toBe('localhost')
   })
 })

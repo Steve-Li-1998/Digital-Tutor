@@ -3,7 +3,8 @@ import ReactMarkdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
-import { normalizeMath, splitLooseStrong, splitUnfinishedMath } from '../markdown'
+import type { Source } from '../../../shared/types'
+import { normalizeMath, siteName, splitCitations, splitLooseStrong, splitUnfinishedMath } from '../markdown'
 
 // A formula KaTeX cannot parse is shown as its LaTeX source in red instead of failing the whole reply.
 // Tables, strikethrough, task lists and bare links. A single "~" stays plain text: it is common in
@@ -15,6 +16,8 @@ const KATEX_OPTIONS = { throwOnError: false, errorColor: '#B42318' }
 interface MdNode {
   type: string
   value?: string
+  url?: string
+  data?: { hProperties?: Record<string, unknown> }
   children?: MdNode[]
 }
 
@@ -42,12 +45,57 @@ function remarkLooseStrong() {
   return (tree: MdNode): void => walk(tree)
 }
 
-export const Markdown = memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+/**
+ * Turns the `[3]` a reply cites a web source with into a small link to it, labelled with the site's name.
+ * Code and formulas are left alone, and so is any number that is not one of the reply's sources.
+ */
+function remarkCitations(sources: Source[]) {
+  const byId = new Map(sources.map((source) => [source.id, source]))
+  const known = new Set(byId.keys())
+  const walk = (node: MdNode): void => {
+    if (!node.children) return
+    const next: MdNode[] = []
+    for (const child of node.children) {
+      if (child.type === 'text' && child.value?.includes('[')) {
+        for (const part of splitCitations(child.value, known)) {
+          if ('text' in part) {
+            next.push({ type: 'text', value: part.text })
+            continue
+          }
+          const source = byId.get(part.cite)!
+          next.push({
+            type: 'link',
+            url: source.url,
+            data: { hProperties: { className: ['cite'], target: '_blank', rel: 'noreferrer', title: source.title === source.url ? source.url : `${source.title}\n${source.url}` } },
+            children: [{ type: 'text', value: siteName(source.url) }],
+          })
+        }
+      } else {
+        // A link's own text is not a place for citations.
+        if (!VERBATIM.has(child.type) && child.type !== 'link') walk(child)
+        next.push(child)
+      }
+    }
+    node.children = next
+  }
+  return () => (tree: MdNode): void => walk(tree)
+}
+
+const NO_SOURCES: Source[] = []
+
+export const Markdown = memo(function Markdown({
+  text, streaming = false, sources = NO_SOURCES,
+}: {
+  text: string
+  streaming?: boolean
+  /** Web sources the text may cite as `[number]`. */
+  sources?: Source[]
+}) {
   const normalized = normalizeMath(text)
   const { ready, pending } = streaming ? splitUnfinishedMath(normalized) : { ready: normalized, pending: '' }
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={[[remarkGfm, GFM_OPTIONS], remarkMath, remarkLooseStrong]} rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}>
+      <ReactMarkdown remarkPlugins={[[remarkGfm, GFM_OPTIONS], remarkMath, remarkLooseStrong, ...(sources.length ? [remarkCitations(sources)] : [])]} rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}>
         {ready}
       </ReactMarkdown>
       {pending && <p className="pending-math">{pending}</p>}

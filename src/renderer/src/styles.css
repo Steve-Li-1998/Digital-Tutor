@@ -452,3 +452,26 @@ button:disabled { cursor: default; }
 /* A caution inside a settings section. */
 .warning { align-items: flex-start; margin: 12px 0 0; padding: 9px 12px; border-radius: 8px; background: #fdf6e3; border: 1px solid #ecd9a0; color: #6b4e00; font-size: 12.5px; line-height: 1.55; }
 .warning > .icon { flex: none; margin-top: 2px; color: #a16a00; }
+
+/* A cited web source, shown as a small pill with the site's name. */
+.markdown a.cite {
+  display: inline-block; margin: 0 2px; padding: 0 7px; border-radius: 999px; vertical-align: 1px;
+  background: var(--bg-app); border: 1px solid var(--border); color: var(--ink-2);
+  font-size: 11px; line-height: 17px; text-decoration: none; white-space: nowrap;
+}
+.markdown a.cite:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
+
+/* Token counts and cost of one reply, shown while its "i" is hovered or focused. */
+.usage-info { position: relative; display: inline-flex; }
+.usage-pop {
+  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 4; display: none; flex-direction: column; gap: 4px;
+  width: 230px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); font-size: 12px; color: var(--ink-2);
+}
+.usage-info:hover .usage-pop, .usage-info:focus-within .usage-pop { display: flex; }
+.usage-row { display: flex; justify-content: space-between; gap: 12px; }
+.usage-row b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
+.usage-row.sub { padding-left: 10px; color: var(--ink-3); }
+.usage-row.sub b { color: var(--ink-2); }
+.usage-row.total { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--border); }
+.usage-note { margin-top: 2px; font-size: 11px; line-height: 1.45; color: var(--ink-3); }

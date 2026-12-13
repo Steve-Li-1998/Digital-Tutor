@@ -1,6 +1,7 @@
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import type { SearchProvider } from '../shared/types'
+import type { SearchHit } from './sources'
 
 // The two web tools the model can call: a search through a search API the
 // reader has a key for, and reading one page. Both hand back plain text.
@@ -14,13 +15,7 @@ const MAX_BYTES = 2 * 1024 * 1024
 const MAX_REDIRECTS = 5
 const TIMEOUT_MS = 20000
 
-interface SearchHit {
-  title: string
-  url: string
-  snippet: string
-}
-
-/** Runs a web search and returns the hits as text for the model. Throws with a message meant for the model. */
+/** Runs a web search and returns the hits. Throws with a message meant for the model. */
 export async function searchWeb(
   provider: SearchProvider,
   key: string,
@@ -29,21 +24,22 @@ export async function searchWeb(
   count: number,
   signal: AbortSignal,
   fetcher: Fetch = fetch,
-): Promise<string> {
+): Promise<SearchHit[]> {
   const text = query.trim()
   if (!text) throw new Error('搜索词是空的。')
   const hits = provider === 'tavily' ? await tavily(key, text, count, signal, fetcher) : await brave(key, text, count, signal, fetcher)
-  if (hits.length === 0) return `没有找到“${text}”的结果。`
-  return hits.slice(0, count).map((hit, i) => `${i + 1}. ${hit.title}\n${hit.url}\n${hit.snippet}`).join('\n\n')
+  return hits.filter((hit) => hit.url).slice(0, count)
 }
 
 async function tavily(key: string, query: string, count: number, signal: AbortSignal, fetcher: Fetch): Promise<SearchHit[]> {
-  const response = await fetcher('https://api.tavily.com/search', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-    body: JSON.stringify({ query, max_results: count }),
-    signal: withTimeout(signal),
-  })
+  const response = await connect(() =>
+    fetcher('https://api.tavily.com/search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify({ query, max_results: count }),
+      signal: withTimeout(signal),
+    }),
+  )
   if (!response.ok) throw new Error(`搜索服务返回了错误（HTTP ${response.status}）。`)
   const data = (await response.json()) as { results?: Array<{ title?: unknown; url?: unknown; content?: unknown }> }
   return (data.results ?? []).map((r) => ({ title: clean(r.title), url: clean(r.url), snippet: clean(r.content) }))
@@ -51,10 +47,9 @@ async function tavily(key: string, query: string, count: number, signal: AbortSi
 
 async function brave(key: string, query: string, count: number, signal: AbortSignal, fetcher: Fetch): Promise<SearchHit[]> {
   const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${count}`
-  const response = await fetcher(url, {
-    headers: { accept: 'application/json', 'x-subscription-token': key },
-    signal: withTimeout(signal),
-  })
+  const response = await connect(() =>
+    fetcher(url, { headers: { accept: 'application/json', 'x-subscription-token': key }, signal: withTimeout(signal) }),
+  )
   if (!response.ok) throw new Error(`搜索服务返回了错误（HTTP ${response.status}）。`)
   const data = (await response.json()) as {
     web?: { results?: Array<{ title?: unknown; url?: unknown; description?: unknown }> }
@@ -69,12 +64,25 @@ async function brave(key: string, query: string, count: number, signal: AbortSig
 
 const clean = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 
+/** Sends a request, turning a network failure into a message that says what went wrong. */
+async function connect(send: () => Promise<Response>): Promise<Response> {
+  try {
+    return await send()
+  } catch (error) {
+    const e = error as { name?: string; message?: string; cause?: { code?: string; message?: string } }
+    if (e.name === 'TimeoutError') throw new Error('连接超时。')
+    // Stopped on purpose: not a failure to describe.
+    if (e.name === 'AbortError') throw error
+    throw new Error(`连接失败（${e.cause?.code ?? e.cause?.message ?? e.message ?? '未知原因'}）。`)
+  }
+}
+
 function withTimeout(signal: AbortSignal): AbortSignal {
   return AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
 }
 
 /**
- * Reads one web page and returns its text. The address comes from the model,
+ * Reads one web page and returns its text, with the address it was finally read from. The address comes from the model,
  * which may have taken it from a page it read, so only public http(s)
  * addresses are fetched: nothing on this computer or its local network.
  * Redirects are followed by hand and checked the same way.
@@ -84,15 +92,17 @@ export async function fetchPage(
   signal: AbortSignal,
   fetcher: Fetch = fetch,
   resolve: (host: string) => Promise<string[]> = resolveHost,
-): Promise<string> {
+): Promise<{ url: string; text: string }> {
   let url = parsePublicUrl(address)
   for (let hop = 0; ; hop++) {
     await assertPublicHost(url.hostname, resolve)
-    const response = await fetcher(url, {
-      redirect: 'manual',
-      headers: { accept: 'text/html,text/plain;q=0.9,*/*;q=0.5', 'user-agent': 'Mozilla/5.0 (compatible; page-reader)' },
-      signal: withTimeout(signal),
-    })
+    const response = await connect(() =>
+      fetcher(url, {
+        redirect: 'manual',
+        headers: { accept: 'text/html,text/plain;q=0.9,*/*;q=0.5', 'user-agent': 'Mozilla/5.0 (compatible; page-reader)' },
+        signal: withTimeout(signal),
+      }),
+    )
     if (response.status >= 300 && response.status < 400) {
       const next = response.headers.get('location')
       if (!next || hop >= MAX_REDIRECTS) throw new Error('这个地址的跳转太多或无效。')
@@ -105,8 +115,9 @@ export async function fetchPage(
     if (!isHtml && !/^text\/|json|xml/.test(type)) throw new Error(`这个地址不是网页或文本（${type || '未知类型'}），无法读取。`)
     const body = await readLimited(response)
     const text = isHtml ? htmlToText(body) : body.trim()
-    if (!text) return '这个页面没有可读的文字内容（可能需要运行脚本才能显示）。'
-    return text.length > MAX_PAGE_CHARS ? `${text.slice(0, MAX_PAGE_CHARS)}\n\n（页面较长，后面的内容已省略。）` : text
+    if (!text) throw new Error('这个页面没有可读的文字内容（可能需要运行脚本才能显示）。')
+    const cut = text.length > MAX_PAGE_CHARS ? `${text.slice(0, MAX_PAGE_CHARS)}\n\n（页面较长，后面的内容已省略。）` : text
+    return { url: url.toString(), text: cut }
   }
 }
 

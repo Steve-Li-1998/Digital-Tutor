@@ -11,6 +11,7 @@ import { classifyError, isAssistant, isStaleThinking, questionContent, streamRep
 import {
   FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
+import { formatHits, formatPage, nextSourceId, sourcesIn, type SearchHit } from './sources'
 import type { ApiUsage } from './usage'
 import {
   appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf,
@@ -47,13 +48,13 @@ export interface RunConfig {
 }
 
 /**
- * The tools that reach the internet, as far as the reader switched them on. Each resolves with the text
- * for the model and rejects with a message for the model.
+ * The tools that reach the internet, as far as the reader switched them on. Each resolves with what it
+ * found and rejects with a message for the model.
  */
 export interface WebTools {
   /** `count`: how many results the model asked for, if it said. */
-  search: ((query: string, count: number | null, signal: AbortSignal) => Promise<string>) | null
-  fetch: ((url: string, signal: AbortSignal) => Promise<string>) | null
+  search: ((query: string, count: number | null, signal: AbortSignal) => Promise<SearchHit[]>) | null
+  fetch: ((url: string, signal: AbortSignal) => Promise<{ url: string; text: string }>) | null
 }
 
 /** One open PDF and its context file. */
@@ -160,7 +161,13 @@ export class Session {
 
   /** A reply as the interface shows it: its last message, with the page-viewing messages before it folded in. */
   private display(line: StoreLine): ReturnType<typeof toDisplay> {
-    return toDisplay(line, stepsBefore(this.lines, line))
+    const view = toDisplay(line, stepsBefore(this.lines, line))
+    // A reply can cite anything from the web that was in the conversation when it was written.
+    if (/\[\d+\]/.test(view.text)) {
+      const cited = sourcesIn(chainTo(this.lines, line.id)).filter((source) => view.text.includes(`[${source.id}]`))
+      if (cited.length) view.sources = cited
+    }
+    return view
   }
 
   /** The first message of the reply that ends at `line`. */
@@ -263,22 +270,23 @@ export class Session {
     return image?.source?.data ?? null
   }
 
-  /** Answers one tool call. A tool that fails tells the model so; it never fails the request. */
+  /**
+   * Answers one tool call. A tool that fails tells the model so; it never fails the request.
+   * What a web tool found comes back unnumbered: the caller numbers the sources.
+   */
   private async runTool(
     call: { id: string; name: string; input: unknown },
     visible: StoreLine[],
     web: WebTools,
     signal: AbortSignal,
-  ): Promise<Anthropic.ToolResultBlockParam> {
+  ): Promise<Anthropic.ToolResultBlockParam | { hits: SearchHit[] } | { url: string; text: string }> {
     if (call.name === VIEW_PAGE_TOOL) return this.viewPage(call, visible)
     const input = (call.input ?? {}) as { query?: unknown; count?: unknown; url?: unknown }
     const count = Number.isFinite(Number(input.count)) && input.count != null ? Math.round(Number(input.count)) : null
-    const run =
-      call.name === SEARCH_TOOL && web.search ? web.search(String(input.query ?? ''), count, signal)
-      : call.name === FETCH_TOOL && web.fetch ? web.fetch(String(input.url ?? ''), signal)
-      : Promise.reject(new Error('这个工具现在不可用。'))
     try {
-      return { type: 'tool_result', tool_use_id: call.id, content: await run }
+      if (call.name === SEARCH_TOOL && web.search) return { hits: await web.search(String(input.query ?? ''), count, signal) }
+      if (call.name === FETCH_TOOL && web.fetch) return await web.fetch(String(input.url ?? ''), signal)
+      throw new Error('这个工具现在不可用。')
     } catch (error) {
       // Stopping the request is not a tool failure.
       if (signal.aborted) throw error
@@ -537,10 +545,20 @@ export class Session {
           return { ok: false, code: 'error', message: '模型连续查看页面的次数过多，已停止，没有保存任何内容。' }
         }
         line.meta.step = true
-        const results: Anthropic.ToolResultBlockParam[] = []
-        for (const call of calls) {
-          results.push(await this.runTool(call, chain, web, signal))
-        }
+        // The model can ask for several things in one reply; they run side by side and go back together, in its order.
+        const outcomes = await Promise.all(calls.map((call) => this.runTool(call, chain, web, signal)))
+        // What came from the web is numbered here, after everything is back, so the numbers follow the model's order.
+        let nextId = nextSourceId([...chain, ...added])
+        const results = outcomes.map((outcome, i): Anthropic.ToolResultBlockParam => {
+          if ('type' in outcome) return outcome
+          const first = nextId
+          nextId += 'hits' in outcome ? outcome.hits.length : 1
+          const content =
+            'hits' in outcome
+              ? outcome.hits.length ? formatHits(outcome.hits, first) : '没有找到结果。'
+              : formatPage(first, outcome.url, outcome.text)
+          return { type: 'tool_result', tool_use_id: calls[i].id, content }
+        })
         const handed = newLine(line.id, lane, page, { role: 'user', content: results })
         handed.meta.step = true
         added.push(handed)

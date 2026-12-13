@@ -1,5 +1,5 @@
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
-import type { CacheSettings, Effort, ImageAttachment, ReplyView, StoreLine, ToolAction } from '../shared/types'
+import type { CacheSettings, Effort, ImageAttachment, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
 import { FETCH_TOOL, REQUEST, SEARCH_TOOL, VIEW_PAGE_TOOL } from './config'
 import { roleOf } from './store'
 
@@ -58,6 +58,9 @@ export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
   const parts = steps.filter(isAssistant).map(lineDisplay)
   view.thinking = [...parts.map((p) => p.thinking), view.thinking].filter(Boolean).join('\n\n')
   view.text = [...parts.map((p) => p.text), view.text].filter(Boolean).join('\n\n')
+  // Every request of the reply was billed.
+  const usages = [...parts.map((p) => p.usage), view.usage].filter((u): u is ReplyUsage => u !== undefined)
+  if (usages.length) view.usage = usages.reduce(addUsage)
   const actions: ToolAction[] = []
   const add = (kind: ToolAction['kind'], detail: string): void => {
     if (detail && !actions.some((a) => a.kind === kind && a.detail === detail)) actions.push({ kind, detail })
@@ -82,7 +85,13 @@ function lineDisplay(line: StoreLine): ReplyView {
     content: unknown
     role?: string
     model?: unknown
-    usage?: { cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }
+    usage?: {
+      input_tokens?: number | null
+      output_tokens?: number | null
+      cache_read_input_tokens?: number | null
+      cache_creation_input_tokens?: number | null
+      cache_creation?: { ephemeral_5m_input_tokens?: number | null; ephemeral_1h_input_tokens?: number | null } | null
+    }
   }
   const content = raw.content
   if (typeof content === 'string') return { thinking: '', text: content }
@@ -111,7 +120,31 @@ function lineDisplay(line: StoreLine): ReplyView {
   const read = raw.usage?.cache_read_input_tokens ?? 0
   const write = raw.usage?.cache_creation_input_tokens ?? 0
   if (read > 0 || write > 0) view.cache = { at: line.at, read, write }
+  if (raw.usage) {
+    const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+    const hour = count(raw.usage.cache_creation?.ephemeral_1h_input_tokens)
+    view.usage = {
+      requests: 1,
+      input: count(raw.usage.input_tokens),
+      output: count(raw.usage.output_tokens),
+      cacheRead: read,
+      cacheWrite1h: hour,
+      // Whatever was written and not said to be for an hour.
+      cacheWrite5m: Math.max(0, write - hour),
+    }
+  }
   return view
+}
+
+function addUsage(a: ReplyUsage, b: ReplyUsage): ReplyUsage {
+  return {
+    requests: a.requests + b.requests,
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite5m: a.cacheWrite5m + b.cacheWrite5m,
+    cacheWrite1h: a.cacheWrite1h + b.cacheWrite1h,
+  }
 }
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']

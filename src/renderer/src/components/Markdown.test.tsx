@@ -75,4 +75,25 @@ describe('Markdown', () => {
     expect(html).toContain('<li>一</li>')
     expect(html).toContain('<strong>重点</strong>')
   })
+  it('turns the numbers of cited sources into links named after the site', () => {
+    const sources = [
+      { id: 1, title: 'Meme wiki', url: 'https://www.cnmeme.com/entry' },
+      { id: 2, title: 'A video', url: 'https://www.bilibili.com/video/1' },
+    ]
+    const html = renderToStaticMarkup(
+      <Markdown text={'来源是主播 [1]。例子很多 [2][1]，但 [9] 不存在，代码 `a[1]` 和下标 x[2] 不是引用。'} sources={sources} />,
+    )
+    expect(html.match(/class="cite"/g)).toHaveLength(3)
+    expect(html).toContain('href="https://www.cnmeme.com/entry"')
+    expect(html).toContain('>cnmeme</a>')
+    expect(html).toContain('>bilibili</a>')
+    expect(html).toContain('target="_blank"')
+    // Everything else is left as written.
+    expect(html).toContain('[9] 不存在')
+    expect(html).toContain('<code>a[1]</code>')
+    expect(html).toContain('x[2]')
+  })
+  it('leaves bracketed numbers alone when the reply has no sources', () => {
+    expect(renderToStaticMarkup(<Markdown text={'见 [1] 和 [2]'} />)).toContain('见 [1] 和 [2]')
+  })
 })

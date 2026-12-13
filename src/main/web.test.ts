@@ -51,7 +51,7 @@ describe('isPublicAddress', () => {
 describe('fetchPage', () => {
   it('returns the text of a public page', async () => {
     const fetcher = fakeFetch({ 'https://example.com/a': () => html('<p>Hello</p>') })
-    expect(await fetchPage('https://example.com/a', live, fetcher, publicHost)).toBe('Hello')
+    expect(await fetchPage('https://example.com/a', live, fetcher, publicHost)).toEqual({ url: 'https://example.com/a', text: 'Hello' })
   })
   it('refuses anything that is not a public http(s) address, without sending a request', async () => {
     const calls: Call[] = []
@@ -72,12 +72,12 @@ describe('fetchPage', () => {
       'https://example.com/new': () => html('<p>Moved here</p>'),
       'https://example.com/trap': redirect('http://169.254.169.254/latest/meta-data'),
     })
-    expect(await fetchPage('https://example.com/old', live, fetcher, publicHost)).toBe('Moved here')
+    expect(await fetchPage('https://example.com/old', live, fetcher, publicHost)).toEqual({ url: 'https://example.com/new', text: 'Moved here' })
     await expect(fetchPage('https://example.com/trap', live, fetcher, publicHost)).rejects.toThrow('内部网络')
   })
   it('cuts a long page and says so', async () => {
     const fetcher = fakeFetch({ 'https://example.com/long': () => html(`<p>${'x'.repeat(MAX_PAGE_CHARS + 500)}</p>`) })
-    const text = await fetchPage('https://example.com/long', live, fetcher, publicHost)
+    const { text } = await fetchPage('https://example.com/long', live, fetcher, publicHost)
     expect(text.length).toBeLessThan(MAX_PAGE_CHARS + 100)
     expect(text).toContain('已省略')
   })
@@ -93,7 +93,7 @@ describe('fetchPage', () => {
     const fetcher = fakeFetch({
       'https://example.com/data.json': () => new Response('{"a":1}', { headers: { 'content-type': 'application/json' } }),
     })
-    expect(await fetchPage('https://example.com/data.json', live, fetcher, publicHost)).toBe('{"a":1}')
+    expect((await fetchPage('https://example.com/data.json', live, fetcher, publicHost)).text).toBe('{"a":1}')
   })
 })
 
@@ -104,7 +104,7 @@ describe('searchWeb', () => {
       { 'https://api.tavily.com/search': () => Response.json({ results: [{ title: 'T1', url: 'https://a.example', content: 'C1' }] }) },
       calls,
     )
-    expect(await searchWeb('tavily', 'KEY', ' adam optimizer ', 3, live, fetcher)).toBe('1. T1\nhttps://a.example\nC1')
+    expect(await searchWeb('tavily', 'KEY', ' adam optimizer ', 3, live, fetcher)).toEqual([{ title: 'T1', url: 'https://a.example', snippet: 'C1' }])
     expect((calls[0].init?.headers as Record<string, string>).authorization).toBe('Bearer KEY')
     expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({ query: 'adam optimizer', max_results: 3 })
   })
@@ -115,12 +115,12 @@ describe('searchWeb', () => {
       { [url]: () => Response.json({ web: { results: [{ title: 'B1', url: 'https://b.example', description: 'An <strong>Adam</strong> note' }] } }) },
       calls,
     )
-    expect(await searchWeb('brave', 'KEY', 'adam optimizer', 7, live, fetcher)).toBe('1. B1\nhttps://b.example\nAn Adam note')
+    expect(await searchWeb('brave', 'KEY', 'adam optimizer', 7, live, fetcher)).toEqual([{ title: 'B1', url: 'https://b.example', snippet: 'An Adam note' }])
     expect((calls[0].init?.headers as Record<string, string>)['x-subscription-token']).toBe('KEY')
   })
-  it('says so when nothing is found, and fails on an error or an empty query', async () => {
+  it('returns nothing when nothing is found, and fails on an error or an empty query', async () => {
     const empty = fakeFetch({ 'https://api.tavily.com/search': () => Response.json({ results: [] }) })
-    expect(await searchWeb('tavily', 'KEY', 'zzz', 5, live, empty)).toContain('没有找到')
+    expect(await searchWeb('tavily', 'KEY', 'zzz', 5, live, empty)).toEqual([])
     const denied = fakeFetch({ 'https://api.tavily.com/search': () => new Response('no', { status: 401 }) })
     await expect(searchWeb('tavily', 'KEY', 'zzz', 5, live, denied)).rejects.toThrow('401')
     await expect(searchWeb('tavily', 'KEY', '  ', 5, live, empty)).rejects.toThrow('空')

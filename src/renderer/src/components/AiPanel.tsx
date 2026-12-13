@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { ImageAttachment, PageView, QaView, ReplyView, ToolAction } from '../../../shared/types'
+import { costOf, formatCost } from '../../../shared/pricing'
+import type { ImageAttachment, PageView, QaView, ReplyUsage, ReplyView, ToolAction } from '../../../shared/types'
 import { imageFiles, sameImages, toAttachment } from '../images'
 import { ImageStrip } from './ImageStrip'
 import { Icon } from './Icon'
@@ -444,6 +445,35 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
+/** The small "i" under a reply: hovering (or focusing) it shows what the reply used and roughly what it cost. */
+function UsageInfo({ usage, model }: { usage: ReplyUsage; model?: string }) {
+  const write = usage.cacheWrite5m + usage.cacheWrite1h
+  const input = usage.input + usage.cacheRead + write
+  const cost = costOf(model, usage)
+  const n = (value: number): string => value.toLocaleString('en-US')
+  return (
+    <span className="usage-info">
+      <button className="icon-btn small" aria-label="这条回复的用量" aria-describedby={undefined}>
+        <Icon name="info" size={15} />
+      </button>
+      <span className="usage-pop" role="tooltip">
+        <span className="usage-row"><span>输入</span><b>{n(input)}</b></span>
+        <span className="usage-row sub"><span>其中缓存读取</span><b>{n(usage.cacheRead)}</b></span>
+        <span className="usage-row sub"><span>其中缓存写入</span><b>{n(write)}</b></span>
+        <span className="usage-row"><span>输出</span><b>{n(usage.output)}</b></span>
+        {usage.requests > 1 && <span className="usage-row"><span>请求次数</span><b>{usage.requests}</b></span>}
+        <span className="usage-row total">
+          <span>费用（估算）</span>
+          <b>{cost === null ? '未知' : formatCost(cost)}</b>
+        </span>
+        <span className="usage-note">
+          {cost === null ? '不认识这个模型的价格，无法估算。' : '按 Anthropic 官方标价估算，单位为 token 和美元；中转接口的实际扣费可能不同。'}
+        </span>
+      </span>
+    </span>
+  )
+}
+
 /** What the model did with its tools, one line each; the pages it looked at share a line. */
 function actionNotes(actions: ToolAction[]): Array<{ icon: string; text: string; title?: string }> {
   const notes: Array<{ icon: string; text: string; title?: string }> = []
@@ -499,10 +529,15 @@ function Reply({ reply, streaming = false, actions }: { reply: ReplyView; stream
           <Icon name={note.icon} size={13} /> {note.text}
         </p>
       ))}
-      {reply.text && <Markdown text={reply.text} streaming={streaming} />}
-      {!streaming && (reply.model || reply.at || actions) && (
+      {reply.text && <Markdown text={reply.text} streaming={streaming} sources={reply.sources} />}
+      {!streaming && (reply.model || reply.at || actions || reply.usage) && (
         <div className="reply-foot">
-          {actions && <div className="msg-actions">{actions}</div>}
+          {(actions || reply.usage) && (
+            <div className="msg-actions">
+              {actions}
+              {reply.usage && <UsageInfo usage={reply.usage} model={reply.model} />}
+            </div>
+          )}
           {(reply.model || reply.at) && (
             <span className="reply-model">
               {[

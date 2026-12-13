@@ -85,11 +85,31 @@ export interface CacheActivity {
   write: number
 }
 
+/** Something the model found on the web and can cite by its number. */
+export interface Source {
+  id: number
+  title: string
+  url: string
+}
+
 /** One use of a tool, as the interface names it. */
 export interface ToolAction {
   kind: 'page' | 'search' | 'fetch'
   /** The page number, the search words, or the address. */
   detail: string
+}
+
+/** The tokens one reply was billed for. A reply during which the model used tools is several requests, added up. */
+export interface ReplyUsage {
+  requests: number
+  /** Input tokens at the normal price: not read from or written to the cache. */
+  input: number
+  output: number
+  cacheRead: number
+  /** Written to the cache for five minutes. Also holds writes whose duration the API did not say. */
+  cacheWrite5m: number
+  /** Written to the cache for an hour. */
+  cacheWrite1h: number
 }
 
 /** What the UI shows for one model reply. */
@@ -106,6 +126,10 @@ export interface ReplyView {
   at?: string
   /** What the model did with its tools while writing this reply, in order: pages looked at, searches, web pages read. */
   actions?: ToolAction[]
+  /** Token counts of the request (or requests) that produced this reply. */
+  usage?: ReplyUsage
+  /** The web sources this reply cites, by the `[number]` written in its text. */
+  sources?: Source[]
   /** Set when the reply read from or wrote to the prompt cache. */
   cache?: CacheActivity
   /** Images attached to a question. */
