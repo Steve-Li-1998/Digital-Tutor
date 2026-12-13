@@ -117,6 +117,9 @@ export function AiPanel(props: Props) {
     if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
   }
 
+  // A page (or the summary before it) is being written right now.
+  const generationRunning = props.pausing || (!props.paused && !props.generationIdle && !props.generationStopped)
+
   return (
     <aside className="ai" style={{ width: props.width }}>
       <header className="ai-head">
@@ -130,11 +133,26 @@ export function AiPanel(props: Props) {
         </div>
         {!generationDone && numPages > 0 && (
           <div className={(props.paused && !props.pausing) || props.generationStopped ? 'gen-status paused' : 'gen-status'} role="status">
-            {(props.pausing || (!props.paused && !props.generationIdle && !props.generationStopped)) && <Icon name="loader" size={14} spin />}
-            <span>
-              {props.pausing ? '本页完成后暂停' : props.summarizing ? '正在生成概述' : props.paused ? (generated === 0 ? '未开始' : '已暂停') : props.generationStopped ? '已中断' : props.generationIdle ? '已生成' : '讲解生成中'}{' '}
-              {generated} /{' '}
-              {numPages}
+            {generationRunning && <Icon name="loader" size={14} spin />}
+            {/* What is going on, then how far it got. The count is of finished pages, and says so; it sits by
+                the bar and is never cut short: in a narrow panel the words before it give way. */}
+            <span className="gen-text" title={generationRunning ? `正在讲第 ${generated + 1} 页` : undefined}>
+              <span className="gen-state">
+                {props.pausing
+                  ? '本页后暂停 · '
+                  : props.summarizing
+                    ? '生成概述中 · '
+                    : props.paused
+                      ? generated === 0 ? '未开始 · ' : '已暂停 · '
+                      : props.generationStopped
+                        ? '已中断 · '
+                        : props.generationIdle
+                          ? ''
+                          : '讲解生成中 · '}
+              </span>
+              <span className="gen-count">
+                已完成 {generated} / {numPages}
+              </span>
             </span>
             <span className="bar">
               <span style={{ width: `${(generated / numPages) * 100}%` }} />
