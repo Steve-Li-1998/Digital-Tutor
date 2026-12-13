@@ -7,7 +7,8 @@
  */
 export interface StoreHeader {
   type: 'header'
-  version: 1
+  /** 2: files that may hold segments, summaries and tool rounds. */
+  version: 1 | 2
   /** The wire format of the stored messages. */
   provider: 'anthropic'
   /** Request parameters that shape the output; reused when the file is continued. */
@@ -30,12 +31,18 @@ export interface StoreHead {
   at: string
 }
 
-export type Lane = 'system' | 'trunk' | 'branch'
+/**
+ * `system`: the system prompt that starts a segment. `trunk`: page screenshots
+ * and their explanations. `branch`: questions and answers of one page.
+ * `summary`: the request for a segment's per-page summary and its reply.
+ */
+export type Lane = 'system' | 'trunk' | 'branch' | 'summary'
 
 /**
  * Every other line: one provider-native message, stored as-is in `raw`.
- * `id`/`parent` form the tree: the trunk is one chain, and each page's
- * questions hang off that page's explanation.
+ * `id`/`parent` form the tree. The trunk is cut into segments: each starts at
+ * its own system line and is one chain, and each page's questions hang off
+ * that page's explanation.
  */
 export interface StoreLine {
   id: string
@@ -46,6 +53,18 @@ export interface StoreLine {
     page: number | null
     /** On a reply: the API profile and the model that were asked to write it. */
     by?: { profile: string; model: string; effort?: Effort }
+    /**
+     * Part of a reply that is not its end: the model asking to look at a page,
+     * or the page handed back to it. The reply ends at the next line without this.
+     */
+    step?: boolean
+    /**
+     * On a system line: the reader agreed that this segment goes on without thinking the API no longer
+     * accepts. Every later request of the segment asks for such thinking to be dropped.
+     */
+    dropStaleThinking?: boolean
+    /** On a system line: which segment it starts, counting from 1. Absent means the first. */
+    segment?: number
   }
   raw: unknown
 }
@@ -66,6 +85,13 @@ export interface CacheActivity {
   write: number
 }
 
+/** One use of a tool, as the interface names it. */
+export interface ToolAction {
+  kind: 'page' | 'search' | 'fetch'
+  /** The page number, the search words, or the address. */
+  detail: string
+}
+
 /** What the UI shows for one model reply. */
 export interface ReplyView {
   thinking: string
@@ -78,6 +104,8 @@ export interface ReplyView {
   effort?: Effort
   /** When the reply was stored, as an ISO time. */
   at?: string
+  /** What the model did with its tools while writing this reply, in order: pages looked at, searches, web pages read. */
+  actions?: ToolAction[]
   /** Set when the reply read from or wrote to the prompt cache. */
   cache?: CacheActivity
   /** Images attached to a question. */
@@ -118,7 +146,15 @@ export interface OpenResult {
 
 export type ApiResult<T> =
   | { ok: true; value: T }
-  | { ok: false; code: 'auth' | 'refusal' | 'busy' | 'aborted' | 'error'; message: string }
+  | {
+      ok: false
+      /**
+       * `stale-thinking`: the API refused because the thinking already in this part of the conversation was
+       * written under different tools. The reader decides whether to go on without it (`dropStaleThinking`).
+       */
+      code: 'auth' | 'refusal' | 'busy' | 'aborted' | 'error' | 'stale-thinking'
+      message: string
+    }
 
 export interface StreamEvent {
   lane: 'trunk' | 'branch'
@@ -169,6 +205,26 @@ export interface GenerationSettings {
   autoStart: boolean
 }
 
+/** Cutting a long PDF into segments so a request never carries every page. */
+export interface SummarySettings {
+  /** Off: the whole PDF stays one conversation. */
+  enabled: boolean
+  /** Pages per segment. After that many, the pages are summarised and a new segment starts from the summaries. */
+  every: number
+}
+
+export type SearchProvider = 'tavily' | 'brave'
+
+/** Tools that reach the internet. Both are off unless the reader turns them on. */
+export interface WebSettings {
+  /** Which search service the search tool uses; `off` leaves the tool out. Its key is kept in the credential store. */
+  search: 'off' | SearchProvider
+  /** The most results one search may return; the model asks for a number and gets at most this many. */
+  maxResults: number
+  /** Offer the tool that reads a web page. */
+  fetch: boolean
+}
+
 export interface Settings {
   profiles: ApiProfile[]
   activeProfileId: string
@@ -177,9 +233,13 @@ export interface Settings {
   pagePrompt: string
   cache: CacheSettings
   generation: GenerationSettings
+  summary: SummarySettings
+  web: WebSettings
 }
 
 export interface SettingsView extends Settings {
+  /** Which search services have a key saved. */
+  searchKeys: Record<SearchProvider, boolean>
   defaults: { systemPrompt: string; pagePrompt: string; model: string; effort: Effort }
 }
 
@@ -190,6 +250,8 @@ export interface ProfileDraft extends Omit<ApiProfile, 'hasKey'> {
 
 export interface SettingsDraft extends Omit<Settings, 'profiles'> {
   profiles: ProfileDraft[]
+  /** Search service keys, like a profile's `key`: a string sets it, `null` removes it, leaving it out keeps it. */
+  searchKeys?: Partial<Record<SearchProvider, string | null>>
 }
 
 /** Token usage of one model on one local calendar day. */
@@ -248,5 +310,9 @@ export interface TutorApi {
   getUsage(): Promise<UsageDay[]>
   /** Deletes the recorded usage of one model, or of all models when `model` is null. Returns what is left. */
   resetUsage(model: string | null): Promise<UsageDay[]>
+  /** After a `stale-thinking` refusal: records that the refused part of the conversation goes on without that thinking. */
+  dropStaleThinking(): Promise<ApiResult<true>>
+  /** Registers how a page is drawn when the model asks to look at one. Resolves with JPEG base64, or null. */
+  onRenderPage(render: (page: number) => Promise<string | null>): () => void
   onStream(listener: (event: StreamEvent) => void): () => void
 }

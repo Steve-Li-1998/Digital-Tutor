@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { ImageAttachment, PageView, QaView, ReplyView } from '../../../shared/types'
+import type { ImageAttachment, PageView, QaView, ReplyView, ToolAction } from '../../../shared/types'
 import { imageFiles, sameImages, toAttachment } from '../images'
 import { ImageStrip } from './ImageStrip'
 import { Icon } from './Icon'
@@ -444,6 +444,26 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
+/** What the model did with its tools, one line each; the pages it looked at share a line. */
+function actionNotes(actions: ToolAction[]): Array<{ icon: string; text: string; title?: string }> {
+  const notes: Array<{ icon: string; text: string; title?: string }> = []
+  const pages = actions.filter((a) => a.kind === 'page').map((a) => a.detail)
+  if (pages.length) notes.push({ icon: 'book', text: `查看了第 ${pages.join('、')} 页` })
+  for (const action of actions) {
+    if (action.kind === 'search') notes.push({ icon: 'search', text: `搜索了“${action.detail}”` })
+    if (action.kind === 'fetch') {
+      let host = action.detail
+      try {
+        host = new URL(action.detail).hostname
+      } catch {
+        // Shown as the model wrote it.
+      }
+      notes.push({ icon: 'globe', text: `读取了 ${host}`, title: action.detail })
+    }
+  }
+  return notes
+}
+
 /** Local date and time to the minute, e.g. 2026-12-13 12:07. Empty when the time cannot be read. */
 function formatTime(iso: string): string {
   const d = new Date(iso)
@@ -474,6 +494,11 @@ function Reply({ reply, streaming = false, actions }: { reply: ReplyView; stream
           <Icon name="loader" size={13} spin /> 正在思考…
         </p>
       )}
+      {actionNotes(reply.actions ?? []).map((note) => (
+        <p className="viewed-note muted with-icon" key={note.text} title={note.title}>
+          <Icon name={note.icon} size={13} /> {note.text}
+        </p>
+      ))}
       {reply.text && <Markdown text={reply.text} streaming={streaming} />}
       {!streaming && (reply.model || reply.at || actions) && (
         <div className="reply-foot">

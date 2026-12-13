@@ -26,6 +26,8 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     pagePrompt: 'page {page}/{total}',
     cache: { enabled: true, ttl: '1h' },
     generation: { mode: 'ahead', ahead: 3, autoStart: true },
+    summary: { enabled: true, every: 40 },
+    web: { search: 'off', maxResults: 5, fetch: false },
     ...overrides,
   }
 }

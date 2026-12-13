@@ -21,6 +21,16 @@ const api: TutorApi = {
   selectModel: (args) => ipcRenderer.invoke('selectModel', args),
   getUsage: () => ipcRenderer.invoke('getUsage'),
   resetUsage: (model) => ipcRenderer.invoke('resetUsage', model),
+  dropStaleThinking: () => ipcRenderer.invoke('dropStaleThinking'),
+  onRenderPage: (render) => {
+    const handler = (_event: unknown, request: { id: number; page: number }): void => {
+      void render(request.page)
+        .catch(() => null)
+        .then((data) => ipcRenderer.send('pageRendered', { id: request.id, data }))
+    }
+    ipcRenderer.on('renderPage', handler)
+    return () => ipcRenderer.removeListener('renderPage', handler)
+  },
   onStream: (listener) => {
     const handler = (_event: unknown, payload: StreamEvent): void => listener(payload)
     ipcRenderer.on('stream', handler)

@@ -27,6 +27,12 @@ const PATHS: Record<string, ReactElement> = {
     </>
   ),
   loader: <path d="M21 12a9 9 0 1 1-6.219-8.56" />,
+  search: <><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>,
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" />
+    </>
+  ),
   copy: (
     <>
       <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />

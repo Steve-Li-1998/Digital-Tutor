@@ -91,14 +91,60 @@ export function roleOf(line: StoreLine): string {
   return (line.raw as { role?: string } | null)?.role ?? ''
 }
 
-/** The system line followed by the trunk messages, in order. */
-export function trunkChain(lines: StoreLine[]): StoreLine[] {
-  return lines.filter((l) => l.meta.lane === 'system' || l.meta.lane === 'trunk')
+/** Trunk explanations, one per generated page, in page order: the message each explanation ends with. */
+export function trunkReplies(lines: StoreLine[]): StoreLine[] {
+  return lines.filter((l) => l.meta.lane === 'trunk' && roleOf(l) === 'assistant' && !l.meta.step)
 }
 
-/** Trunk explanations (assistant messages), one per generated page, in page order. */
-export function trunkReplies(lines: StoreLine[]): StoreLine[] {
-  return lines.filter((l) => l.meta.lane === 'trunk' && roleOf(l) === 'assistant')
+/**
+ * One stretch of the trunk that is sent as a conversation of its own: a system
+ * line, the pages explained after it, and the summary that closes it.
+ */
+export interface Segment {
+  system: StoreLine
+  /** The explanations of this segment's pages, in page order. */
+  replies: StoreLine[]
+  /** The summary of exactly these pages, if one was written. */
+  summary: StoreLine | null
+}
+
+/** The trunk's segments, oldest first. A file written before segments existed is one segment. */
+export function segmentsOf(lines: StoreLine[]): Segment[] {
+  // A line's parent always comes before it in the file.
+  const rootOf = new Map<string, string>()
+  const byRoot = new Map<string, Segment>()
+  const segments: Segment[] = []
+  for (const line of lines) {
+    const root = line.parent ? rootOf.get(line.parent) : line.id
+    if (!root) continue
+    rootOf.set(line.id, root)
+    if (line.meta.lane === 'system') {
+      const segment: Segment = { system: line, replies: [], summary: null }
+      byRoot.set(line.id, segment)
+      segments.push(segment)
+      continue
+    }
+    const segment = byRoot.get(root)
+    if (!segment || roleOf(line) !== 'assistant' || line.meta.step) continue
+    if (line.meta.lane === 'trunk') {
+      segment.replies.push(line)
+      // A summary written before this page no longer covers the segment.
+      segment.summary = null
+    } else if (line.meta.lane === 'summary') segment.summary = line
+  }
+  return segments
+}
+
+/** The messages of a reply that come before its last one: the model looking at pages. Empty for a plain reply. */
+export function stepsBefore(lines: StoreLine[], line: StoreLine): StoreLine[] {
+  const byId = new Map(lines.map((l) => [l.id, l]))
+  const steps: StoreLine[] = []
+  let current = line.parent ? byId.get(line.parent) : undefined
+  while (current?.meta.step) {
+    steps.push(current)
+    current = current.parent ? byId.get(current.parent) : undefined
+  }
+  return steps.reverse()
 }
 
 /**

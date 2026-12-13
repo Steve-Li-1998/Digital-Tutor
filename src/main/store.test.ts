@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { StoreHeader } from '../shared/types'
 import {
-  appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, storePathFor, threadOf, trunkChain, trunkReplies,
+  appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, storePathFor, threadOf, trunkReplies,
 } from './store'
 
 const header: StoreHeader = {
@@ -134,7 +134,7 @@ describe('thread heads', () => {
 describe('tree queries', () => {
   it('separates trunk and branches', () => {
     const s = sample()
-    expect(trunkChain(s.all)).toEqual([s.sys, s.u1, s.a1, s.u2, s.a2])
+    expect(chainTo(s.all, s.a2.id)).toEqual([s.sys, s.u1, s.a1, s.u2, s.a2])
     expect(trunkReplies(s.all)).toEqual([s.a1, s.a2])
     expect(threadOf(s.all, s.r1.id)).toEqual([s.q1, s.r1])
     // A thread that ends at the page's explanation is empty.

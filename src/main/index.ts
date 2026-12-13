@@ -9,7 +9,9 @@ import type {
 } from '../shared/types'
 import { NO_KEY, classifyError, makeClient } from './claude'
 import { PausedStore, opensPaused } from './paused'
+import { DEFAULT_SEARCH_RESULTS } from './config'
 import { Session, type RunConfig } from './session'
+import { fetchPage, searchWeb } from './web'
 import { SettingsStore, type SecretStore } from './settings'
 import { UsageLog, toRecord } from './usage'
 
@@ -58,9 +60,20 @@ function hasKey(): boolean {
 }
 
 function runConfig(): RunConfig {
-  const { systemPrompt, pagePrompt, cache } = settings.get()
+  const { systemPrompt, pagePrompt, cache, summary, web } = settings.get()
+  // The search tool is only offered when there is a key to search with.
+  const provider = web.search === 'off' ? null : web.search
+  const searchKey = provider && settings.searchKey(provider)
   const { name, model, effort, effortEnabled } = settings.activeProfile()
-  return { profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, cache }
+  return {
+    profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, cache, summary,
+    web: {
+      search: provider && searchKey ? (query, count, signal) =>
+            // The model says how many it wants; the setting caps it.
+            searchWeb(provider, searchKey, query, Math.min(web.maxResults, Math.max(1, count ?? DEFAULT_SEARCH_RESULTS)), signal) : null,
+      fetch: web.fetch ? (url, signal) => fetchPage(url, signal) : null,
+    },
+  }
 }
 
 const failure = (error: unknown): { ok: false; code: 'error'; message: string } => ({
@@ -75,7 +88,28 @@ function emit(event: StreamEvent): void {
   window?.webContents.send('stream', event)
 }
 
+// The model can ask to look at a page that was never sent. Only the renderer can draw the PDF.
+const renders = new Map<number, (data: string | null) => void>()
+let renderSeq = 0
+
+function renderPage(page: number): Promise<string | null> {
+  if (!window) return Promise.resolve(null)
+  const id = ++renderSeq
+  return new Promise((resolve) => {
+    const done = (data: string | null): void => {
+      if (renders.delete(id)) resolve(data)
+    }
+    renders.set(id, done)
+    window?.webContents.send('renderPage', { id, page })
+    setTimeout(() => done(null), 20000)
+  })
+}
+
 function registerIpc(): void {
+  ipcMain.on('pageRendered', (_e, args: { id: number; data: string | null }) => {
+    renders.get(args.id)?.(typeof args.data === 'string' ? args.data : null)
+  })
+
   ipcMain.handle('pickPdf', async (): Promise<string | null> => {
     if (!window) return null
     const result = await dialog.showOpenDialog(window, {
@@ -94,7 +128,7 @@ function registerIpc(): void {
   ipcMain.handle('openDocument', (_e, pdfPath: string): ApiResult<OpenResult> => {
     try {
       session?.close()
-      const opened = Session.open(pdfPath, runConfig, (model, usage) => usageLog.add(toRecord(model, usage)))
+      const opened = Session.open(pdfPath, runConfig, (model, usage) => usageLog.add(toRecord(model, usage)), renderPage)
       session = opened.session
       const paused = opensPaused(pausedPdfs.get(session.pdfPath), settings.get().generation.autoStart)
       return { ok: true, value: { ...opened.result, paused } }
@@ -125,6 +159,15 @@ function registerIpc(): void {
       }
     },
   )
+
+  ipcMain.handle('dropStaleThinking', (): ApiResult<true> => {
+    if (!session) return NO_SESSION
+    try {
+      return session.dropStaleThinking()
+    } catch (error) {
+      return failure(error)
+    }
+  })
 
   ipcMain.handle('pauseGeneration', async (): Promise<void> => {
     if (!session) return

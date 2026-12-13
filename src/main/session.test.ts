@@ -13,18 +13,31 @@ interface SeenRequest {
   system: string
   messages: Array<{ role: string; content: unknown }>
   output_config?: { effort?: string }
+  tools?: Array<{ name: string; description?: string }>
+  betas?: string[]
+  thinking?: { block_binding?: { prefix_mismatch_behavior?: string } }
 }
 
+/** A scripted reply in which the model asks to look at a page before going on. */
+type Look = { look: number }
+/** A scripted reply in which the model calls some other tool. */
+type Use = { use: string; input: Record<string, unknown> }
+
 /** A stand-in client: each call takes the next scripted outcome and records the request. */
-function fakeClient(script: Array<'fail' | 'refuse' | string>, seen: SeenRequest[]): Anthropic {
-  return {
-    messages: {
+function fakeClient(script: Array<'fail' | 'refuse' | 'bound' | string | Look | Use>, seen: SeenRequest[]): Anthropic {
+  const messages = {
       stream(params: SeenRequest) {
         seen.push(structuredClone(params))
-        const next = script.shift() ?? 'fail'
+        const step = script.shift() ?? 'fail'
+        const call = typeof step !== 'object' ? null : 'use' in step ? { name: step.use, input: step.input } : { name: 'view_page', input: { page: step.look } }
+        const look = call ? ('look' in (step as object) ? (step as Look).look : call.name) : null
+        const next = typeof step !== 'object' ? step : `look${look}`
         return {
           async *[Symbol.asyncIterator]() {
             if (next === 'fail') throw new Error('boom')
+            if (next === 'bound') {
+              throw Object.assign(new Error('400 Invalid `signature` in `thinking` block. The block is bound to a different conversation.'), { status: 400 })
+            }
             yield { type: 'content_block_delta', delta: { type: 'text_delta', text: next } }
           },
           finalMessage: async () => ({
@@ -34,14 +47,16 @@ function fakeClient(script: Array<'fail' | 'refuse' | string>, seen: SeenRequest
             content: [
               { type: 'thinking', thinking: 'summary', signature: `sig-${next}` },
               { type: 'text', text: next },
+              ...(look === null ? [] : [{ type: 'tool_use', id: `call-${look}`, name: call?.name, input: call?.input }]),
             ],
-            stop_reason: next === 'refuse' ? 'refusal' : 'end_turn',
+            stop_reason: look !== null ? 'tool_use' : next === 'refuse' ? 'refusal' : 'end_turn',
             usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 40, cache_creation_input_tokens: 9 },
           }),
         }
       },
-    },
-  } as unknown as Anthropic
+  }
+  // Requests that ask for stale thinking to be dropped go through the beta endpoint.
+  return { messages, beta: { messages } } as unknown as Anthropic
 }
 
 function tmpPdf(): string {
@@ -57,6 +72,8 @@ const config = (overrides: Partial<RunConfig> = {}) => (): RunConfig => ({
   systemPrompt: 'SYSTEM',
   pagePrompt: 'page {page} of {total}',
   cache: { enabled: true, ttl: '5m' },
+  summary: { enabled: false, every: 30 },
+  web: { search: null, fetch: null },
   ...overrides,
 })
 
@@ -478,6 +495,316 @@ describe('Session', () => {
     await session.pauseGeneration()
     expect(await session.generatePage(client, page(2), noEmit)).toMatchObject({ ok: true, value: { page: 2, text: 'E2' } })
     expect(session.state().trunk).toHaveLength(2)
+  })
+
+  describe('segments and summaries', () => {
+    const every2 = { summary: { enabled: true, every: 2 } }
+    const texts = (content: unknown): string[] =>
+      (content as Array<{ type: string; text?: string }>).filter((b) => b.type === 'text').map((b) => b.text ?? '')
+
+    it('summarises a full segment and starts the next one from the summary', async () => {
+      const pdf = tmpPdf()
+      const seen: SeenRequest[] = []
+      const { session } = Session.open(pdf, config(every2))
+      const client = fakeClient(['E1', 'E2', 'S12', 'E3'], seen)
+      for (const n of [1, 2, 3]) expect((await session.generatePage(client, page(n), noEmit)).ok).toBe(true)
+
+      expect(seen).toHaveLength(4)
+      // The summary request continues the first segment and asks about its pages only.
+      expect(seen[2].messages).toHaveLength(5)
+      expect(seen[2].messages[4].content).toContain('第 1–2 页')
+      // Page 3 opens a new conversation: the summary, then the screenshot. No earlier page is sent.
+      expect(seen[3].system).toBe('SYSTEM')
+      expect(seen[3].messages).toHaveLength(1)
+      const first = seen[3].messages[0].content as Array<{ type: string }>
+      expect(first.map((b) => b.type)).toEqual(['text', 'image', 'text'])
+      expect(texts(first)[0]).toContain('S12')
+      // Every request offers the page-viewing tool.
+      expect(seen.every((r) => r.tools?.[0]?.name === 'view_page')).toBe(true)
+
+      expect(session.state().trunk.map((p) => [p.page, p.text])).toEqual([[1, 'E1'], [2, 'E2'], [3, 'E3']])
+      // The same pages come back from the file.
+      expect(Session.open(pdf, config(every2)).result.state.trunk.map((p) => p.text)).toEqual(['E1', 'E2', 'E3'])
+    })
+
+    it('summarises only its own pages and hands every earlier summary to a later segment', async () => {
+      const pdf = tmpPdf()
+      const seen: SeenRequest[] = []
+      const { session } = Session.open(pdf, config(every2))
+      const client = fakeClient(['E1', 'E2', 'S12', 'E3', 'E4', 'S34', 'E5'], seen)
+      for (const n of [1, 2, 3, 4, 5]) await session.generatePage(client, page(n), noEmit)
+
+      // The second summary is asked inside the second segment: pages 3 and 4, not the earlier summary again.
+      const second = seen[5]
+      expect(second.messages).toHaveLength(5)
+      expect(second.messages[4].content).toContain('第 3–4 页')
+      // The third segment starts with both summaries, in order, each as it was written.
+      const opening = texts(seen[6].messages[0].content)[0]
+      expect(opening.indexOf('S12')).toBeGreaterThan(-1)
+      expect(opening.indexOf('S34')).toBeGreaterThan(opening.indexOf('S12'))
+      expect(seen[6].messages).toHaveLength(1)
+    })
+
+    it('writes nothing when the summary fails, and picks up from there', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config(every2))
+      await session.generatePage(fakeClient(['E1', 'E2'], []), page(1), noEmit)
+      await session.generatePage(fakeClient(['E2'], []), page(2), noEmit)
+      const before = readFileSync(storePathFor(pdf), 'utf8')
+
+      expect((await session.generatePage(fakeClient(['fail'], []), page(3), noEmit)).ok).toBe(false)
+      expect(readFileSync(storePathFor(pdf), 'utf8')).toBe(before)
+
+      // A summary that was written is not asked for again when only the page after it fails.
+      expect((await session.generatePage(fakeClient(['S12', 'fail'], []), page(3), noEmit)).ok).toBe(false)
+      const seen: SeenRequest[] = []
+      expect((await session.generatePage(fakeClient(['E3'], seen), page(3), noEmit)).ok).toBe(true)
+      expect(seen).toHaveLength(1)
+      expect(texts(seen[0].messages[0].content)[0]).toContain('S12')
+    })
+
+    it('keeps one conversation when summaries are off', async () => {
+      const pdf = tmpPdf()
+      const seen: SeenRequest[] = []
+      const { session } = Session.open(pdf, config({ summary: { enabled: false, every: 2 } }))
+      const client = fakeClient(['E1', 'E2', 'E3'], seen)
+      for (const n of [1, 2, 3]) await session.generatePage(client, page(n), noEmit)
+      expect(seen).toHaveLength(3)
+      expect(seen[2].messages).toHaveLength(5)
+    })
+
+    it('a question sees only its own segment up to its page', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config(every2))
+      const client = fakeClient(['E1', 'E2', 'S12', 'E3'], [])
+      for (const n of [1, 2, 3]) await session.generatePage(client, page(n), noEmit)
+
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient(['A1', 'A3'], seen), { page: 1, text: 'Q1' }, noEmit)
+      await session.ask(fakeClient(['A3'], seen), { page: 3, text: 'Q3' }, noEmit)
+      expect(seen[0].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
+      // The question on page 3 hangs off the second segment: summary + page 3, then the question.
+      expect(seen[1].messages).toHaveLength(3)
+      expect(texts(seen[1].messages[0].content)[0]).toContain('S12')
+    })
+  })
+
+  describe('looking at pages', () => {
+    const drawn: number[] = []
+    const draw = async (n: number): Promise<string | null> => {
+      drawn.push(n)
+      return `drawn${n}`
+    }
+    type Result = { type: string; tool_use_id: string; is_error?: boolean; content: unknown }
+    const results = (request: SeenRequest): Result[] => request.messages[request.messages.length - 1].content as Result[]
+
+    it('hands the model a later page drawn from the PDF, and shows the answer as one reply', async () => {
+      const pdf = tmpPdf()
+      drawn.length = 0
+      const { session } = Session.open(pdf, config(), () => {}, draw)
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+
+      const seen: SeenRequest[] = []
+      const asked = await session.ask(fakeClient([{ look: 2 }, 'A1'], seen), { page: 1, text: 'Q1' }, noEmit)
+      expect(drawn).toEqual([2])
+      // The second request carries the call and the page handed back.
+      expect(seen[1].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user'])
+      const [result] = results(seen[1])
+      expect(result).toMatchObject({ type: 'tool_result', tool_use_id: 'call-2' })
+      expect(result.content).toMatchObject([{ type: 'image', source: { data: 'drawn2' } }, { type: 'text' }])
+
+      if (!asked.ok) throw new Error(asked.message)
+      expect(asked.value.map((m) => m.role)).toEqual(['user', 'assistant'])
+      expect(asked.value[1]).toMatchObject({ text: 'look2\n\nA1', actions: [{ kind: 'page', detail: '2' }] })
+      // Read back from the file, it is the same single reply.
+      const reopened = Session.open(pdf, config()).result.state.branches[1]
+      expect(reopened.map((m) => [m.role, m.text])).toEqual([['user', 'Q1'], ['assistant', 'look2\n\nA1']])
+    })
+
+    it('uses the stored screenshot and adds the old explanation for a page of an earlier segment', async () => {
+      const pdf = tmpPdf()
+      drawn.length = 0
+      const { session } = Session.open(pdf, config({ summary: { enabled: true, every: 2 } }), () => {}, draw)
+      const seen: SeenRequest[] = []
+      const client = fakeClient(['E1', 'E2', 'S12', { look: 1 }, 'E3'], seen)
+      for (const n of [1, 2, 3]) await session.generatePage(client, page(n), noEmit)
+
+      expect(drawn).toEqual([])
+      const [result] = results(seen[4])
+      const content = result.content as Array<{ type: string; text?: string; source?: { data: string } }>
+      expect(content[0].source?.data).toBe('img1')
+      expect(content[1].text).toContain('E1')
+      // Still one explanation per page.
+      const state = session.state()
+      expect(state.trunk).toHaveLength(3)
+      expect(state.trunk[2]).toMatchObject({ page: 3, text: 'look1\n\nE3', actions: [{ kind: 'page', detail: '1' }] })
+      // The next page continues after the whole reply, steps included.
+      await session.generatePage(fakeClient(['E4'], seen), page(4), noEmit)
+      expect(seen[5].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user'])
+    })
+
+    it('tells the model when a page does not exist', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config(), () => {}, draw)
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient([{ look: 9 }, 'A1'], seen), { page: 1, text: 'Q1' }, noEmit)
+      expect(results(seen[1])[0]).toMatchObject({ is_error: true })
+    })
+
+    it('saves nothing when the request after a look fails', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config(), () => {}, draw)
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const before = readFileSync(storePathFor(pdf), 'utf8')
+      const asked = await session.ask(fakeClient([{ look: 2 }, 'fail'], []), { page: 1, text: 'Q1' }, noEmit)
+      expect(asked.ok).toBe(false)
+      expect(readFileSync(storePathFor(pdf), 'utf8')).toBe(before)
+    })
+
+    it('keeps versions, switching and deletion working for answers that looked at pages', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config(), () => {}, draw)
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const asked = await session.ask(fakeClient([{ look: 2 }, 'A1'], []), { page: 1, text: 'Q1' }, noEmit)
+      if (!asked.ok) throw new Error(asked.message)
+      const [question, answer] = asked.value
+
+      const seen: SeenRequest[] = []
+      const again = await session.regenerateAnswer(fakeClient(['A1b'], seen), { page: 1, answerId: answer.id }, noEmit)
+      if (!again.ok) throw new Error(again.message)
+      // The new answer is asked right after the question, without the first answer's look.
+      expect(seen[0].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
+      expect(again.value[1]).toMatchObject({ text: 'A1b', versions: { index: 2, count: 2 } })
+
+      const back = session.switchVersion({ page: 1, messageId: again.value[1].id, direction: -1 })
+      if (!back.ok) throw new Error(back.message)
+      expect(back.value[1]).toMatchObject({ id: answer.id, text: 'look2\n\nA1', versions: { index: 1, count: 2 } })
+
+      // A follow-up continues after the whole first answer.
+      const followed = await session.ask(fakeClient(['A2'], seen), { page: 1, text: 'Q2' }, noEmit)
+      if (!followed.ok) throw new Error(followed.message)
+      expect(seen[1].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant', 'user'])
+      expect(followed.value.map((m) => m.text)).toEqual(['Q1', 'look2\n\nA1', 'Q2', 'A2'])
+
+      const deleted = session.deleteQuestion({ page: 1, questionId: question.id })
+      expect(deleted).toEqual({ ok: true, value: [] })
+      expect(loadStore(storePathFor(pdf)).lines.every((l) => l.meta.lane !== 'branch')).toBe(true)
+    })
+
+    it('offers the tool on every request without storing its definition', async () => {
+      const pdf = tmpPdf()
+      const seen: SeenRequest[] = []
+      const { session } = Session.open(pdf, config())
+      await session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
+      await session.ask(fakeClient(['A1'], seen), { page: 1, text: 'Q1' }, noEmit)
+      expect(seen.map((r) => r.tools?.[0]?.name)).toEqual(['view_page', 'view_page'])
+      expect(seen.every((r) => r.betas === undefined)).toBe(true)
+      expect(readFileSync(storePathFor(pdf), 'utf8')).not.toContain('view_page')
+    })
+
+    it('stops when the API refuses stale thinking, and drops it only after the reader agrees', async () => {
+      const pdf = tmpPdf()
+      const every3 = config({ summary: { enabled: true, every: 3 } })
+      const { session } = Session.open(pdf, every3)
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const before = readFileSync(storePathFor(pdf), 'utf8')
+
+      // The app's tools changed since page 1: the API refuses. Nothing is retried or written by itself.
+      const seen: SeenRequest[] = []
+      const client = fakeClient(['bound', 'E2', 'E3', 'S13', 'E4'], seen)
+      expect(await session.generatePage(client, page(2), noEmit)).toMatchObject({ ok: false, code: 'stale-thinking' })
+      expect(seen).toHaveLength(1)
+      expect(readFileSync(storePathFor(pdf), 'utf8')).toBe(before)
+
+      // The reader agrees: the choice goes into the file, and the request is sent again asking for a drop.
+      expect(session.dropStaleThinking()).toEqual({ ok: true, value: true })
+      expect(loadStore(storePathFor(pdf)).lines[0].meta.dropStaleThinking).toBe(true)
+      expect((await session.generatePage(client, page(2), noEmit)).ok).toBe(true)
+      expect(seen[1].betas).toEqual(['thinking-binding-controls-2026-08-01'])
+      expect(seen[1].thinking?.block_binding).toEqual({ prefix_mismatch_behavior: 'drop_block' })
+      expect(seen[1].messages).toEqual(seen[0].messages)
+
+      // After a restart the segment still asks for it, questions included; the next segment is ordinary again.
+      const reopened = Session.open(pdf, every3).session
+      await reopened.generatePage(client, page(3), noEmit)
+      await reopened.generatePage(client, page(4), noEmit)
+      await reopened.ask(fakeClient(['A1'], seen), { page: 1, text: 'Q1' }, noEmit)
+      expect(seen.slice(2).map((r) => r.thinking?.block_binding?.prefix_mismatch_behavior)).toEqual([
+        'drop_block', 'drop_block', undefined, 'drop_block',
+      ])
+      expect(reopened.state().trunk.map((p) => p.text)).toEqual(['E1', 'E2', 'E3', 'E4'])
+    })
+
+    it('reports an ordinary error when the API refuses even with the drop', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config())
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      await session.generatePage(fakeClient(['bound'], []), page(2), noEmit)
+      session.dropStaleThinking()
+      expect(await session.generatePage(fakeClient(['bound'], []), page(2), noEmit)).toMatchObject({ ok: false, code: 'error' })
+    })
+
+    it('has nothing to agree to when no request was refused', () => {
+      const { session } = Session.open(tmpPdf(), config())
+      expect(session.dropStaleThinking().ok).toBe(false)
+    })
+  })
+
+  describe('web tools', () => {
+    type Result = { tool_use_id: string; is_error?: boolean; content: unknown }
+    const lastResults = (request: SeenRequest): Result[] => request.messages[request.messages.length - 1].content as Result[]
+
+    it('offers only the tools that are switched on', async () => {
+      const names = async (web: RunConfig['web']): Promise<string[]> => {
+        const seen: SeenRequest[] = []
+        await Session.open(tmpPdf(), config({ web })).session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
+        return (seen[0].tools ?? []).map((t) => t.name)
+      }
+      const on = async (): Promise<string> => ''
+      expect(await names({ search: null, fetch: null })).toEqual(['view_page'])
+      expect(await names({ search: on, fetch: null })).toEqual(['view_page', 'search_web'])
+      expect(await names({ search: on, fetch: on })).toEqual(['view_page', 'search_web', 'fetch_url'])
+    })
+
+    it('runs a search and a page read for the model and shows them on the answer', async () => {
+      const asked: string[] = []
+      const web: RunConfig['web'] = {
+        search: async (query, count) => (asked.push(`search:${query}:${count}`), 'RESULTS'),
+        fetch: async (url) => (asked.push(`fetch:${url}`), 'PAGE TEXT'),
+      }
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config({ web }))
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const seen: SeenRequest[] = []
+      const script = [
+        { use: 'search_web', input: { query: 'adam optimizer', count: 8 } },
+        { use: 'fetch_url', input: { url: 'https://example.com/adam' } },
+        'A1',
+      ]
+      const answered = await session.ask(fakeClient(script, seen), { page: 1, text: 'Q1' }, noEmit)
+      expect(asked).toEqual(['search:adam optimizer:8', 'fetch:https://example.com/adam'])
+      expect(lastResults(seen[1])[0]).toMatchObject({ content: 'RESULTS' })
+      expect(lastResults(seen[2])[0]).toMatchObject({ content: 'PAGE TEXT' })
+      if (!answered.ok) throw new Error(answered.message)
+      expect(answered.value[1].actions).toEqual([
+        { kind: 'search', detail: 'adam optimizer' },
+        { kind: 'fetch', detail: 'https://example.com/adam' },
+      ])
+    })
+
+    it('tells the model when a tool fails or is switched off, and still answers', async () => {
+      const web: RunConfig['web'] = { search: async () => Promise.reject(new Error('搜索服务返回了错误（HTTP 401）。')), fetch: null }
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config({ web }))
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const seen: SeenRequest[] = []
+      const script = [{ use: 'search_web', input: { query: 'x' } }, { use: 'fetch_url', input: { url: 'https://example.com' } }, 'A1']
+      const answered = await session.ask(fakeClient(script, seen), { page: 1, text: 'Q1' }, noEmit)
+      expect(answered.ok).toBe(true)
+      expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true, content: '搜索服务返回了错误（HTTP 401）。' })
+      expect(lastResults(seen[2])[0]).toMatchObject({ is_error: true, content: '这个工具现在不可用。' })
+    })
   })
 
   it('is read-only when the PDF changed', async () => {

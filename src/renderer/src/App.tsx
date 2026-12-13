@@ -114,6 +114,18 @@ export function App() {
     [],
   )
 
+  // The model can ask to look at any page; draw it from the open PDF.
+  const pdfRef = useRef(pdf)
+  pdfRef.current = pdf
+  useEffect(
+    () =>
+      window.tutor.onRenderPage(async (wanted) => {
+        const open = pdfRef.current
+        return open && wanted >= 1 && wanted <= open.numPages ? pageToJpegBase64(open, wanted) : null
+      }),
+    [],
+  )
+
   // How far explanations should reach right now: the whole PDF, or a few pages past the one being read.
   const target = settings ? generationTarget(settings.generation, page, numPages) : 0
   const behind = trunk.length < target
@@ -162,6 +174,8 @@ export function App() {
           if (!result.ok) {
             // Pausing aborts the request on purpose; anything else is a failure to show.
             if (result.code === 'aborted' && live.current.paused) return
+            // The reader agreed to go on without the stale thinking: the same page is asked for again.
+            if (result.code === 'stale-thinking' && (await agreeToDropThinking())) continue
             if (result.code === 'auth') setNeedKey(true)
             fail(result.message)
             return
@@ -180,6 +194,19 @@ export function App() {
   useEffect(() => {
     kickRef.current()
   }, [pdf, readonly, run, paused, behind])
+
+  /**
+   * Asks whether to go on after the API refused thinking written under different tools, and records a yes.
+   * Resolves true when the refused request can be sent again.
+   */
+  const agreeToDropThinking = async (): Promise<boolean> => {
+    const yes = window.confirm(
+      '接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。\n\n' +
+        '继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。' +
+        '这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。\n\n要继续吗？',
+    )
+    return yes && (await window.tutor.dropStaleThinking()).ok
+  }
 
   const pause = async (): Promise<void> => {
     if (!doc) return
@@ -217,7 +244,8 @@ export function App() {
     setAskError(null)
     setBranches((b) => ({ ...b, [target]: shown }))
     setLiveQuestion({ page: target, question, questionImages, thinking: '', text: '' })
-    const result = await call(target)
+    let result = await call(target)
+    if (!result.ok && result.code === 'stale-thinking' && (await agreeToDropThinking())) result = await call(target)
     setLiveQuestion(null)
     if (!result.ok) {
       if (result.code === 'auth') setNeedKey(true)

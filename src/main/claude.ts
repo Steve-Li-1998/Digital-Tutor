@@ -1,6 +1,6 @@
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
-import type { CacheSettings, Effort, ImageAttachment, ReplyView, StoreLine } from '../shared/types'
-import { REQUEST } from './config'
+import type { CacheSettings, Effort, ImageAttachment, ReplyView, StoreLine, ToolAction } from '../shared/types'
+import { FETCH_TOOL, REQUEST, SEARCH_TOOL, VIEW_PAGE_TOOL } from './config'
 import { roleOf } from './store'
 
 // Adapter between the provider-neutral tree in the store and the Claude API.
@@ -47,8 +47,37 @@ export function toRequest(chain: StoreLine[]): ClaudeRequest {
   return { system, messages }
 }
 
-/** Extracts the thinking summary, the visible text and the writing model from a stored raw message. */
-export function toDisplay(line: StoreLine): ReplyView {
+/**
+ * What the interface shows for a reply. A reply during which the model looked
+ * at pages is stored as several messages: `steps` are the ones before its
+ * last, and their thinking and text are shown as part of the one reply.
+ */
+export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
+  const view = lineDisplay(line)
+  if (steps.length === 0) return view
+  const parts = steps.filter(isAssistant).map(lineDisplay)
+  view.thinking = [...parts.map((p) => p.thinking), view.thinking].filter(Boolean).join('\n\n')
+  view.text = [...parts.map((p) => p.text), view.text].filter(Boolean).join('\n\n')
+  const actions: ToolAction[] = []
+  const add = (kind: ToolAction['kind'], detail: string): void => {
+    if (detail && !actions.some((a) => a.kind === kind && a.detail === detail)) actions.push({ kind, detail })
+  }
+  for (const step of steps) {
+    if (!isAssistant(step)) continue
+    type Call = { type: string; name?: string; input?: { page?: unknown; query?: unknown; url?: unknown } }
+    for (const block of (step.raw as { content: Call[] }).content) {
+      if (block.type !== 'tool_use') continue
+      if (block.name === VIEW_PAGE_TOOL && Number.isInteger(Number(block.input?.page))) add('page', String(block.input?.page))
+      else if (block.name === SEARCH_TOOL) add('search', String(block.input?.query ?? '').trim())
+      else if (block.name === FETCH_TOOL) add('fetch', String(block.input?.url ?? '').trim())
+    }
+  }
+  if (actions.length) view.actions = actions
+  return view
+}
+
+/** Extracts the thinking summary, the visible text and the writing model from one stored raw message. */
+function lineDisplay(line: StoreLine): ReplyView {
   const raw = line.raw as {
     content: unknown
     role?: string
@@ -109,6 +138,9 @@ export function isAssistant(line: StoreLine): boolean {
   return roleOf(line) === 'assistant'
 }
 
+/** Beta that lets a request say what to do with thinking blocks that no longer match their conversation. */
+const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01'
+
 export type Delta = { kind: 'thinking' | 'text'; delta: string }
 
 /** Streams one reply and resolves with the complete API message. */
@@ -118,11 +150,18 @@ export async function streamReply(
   effort: Effort | null,
   cache: CacheSettings,
   request: ClaudeRequest,
+  /** Not stored with the conversation: every request offers the tools as the app has them now. */
+  tools: unknown[],
+  /**
+   * The API ties each thinking block to the system prompt, tools and messages it was produced after, and
+   * can refuse a request where they differ (see `isStaleThinking`). With this set it is asked to leave the
+   * blocks that no longer match out instead.
+   */
+  dropStaleThinking: boolean,
   signal: AbortSignal,
   onDelta: (delta: Delta) => void,
 ): Promise<Anthropic.Message> {
-  const stream = client.messages.stream(
-    {
+  const body = {
       model,
       max_tokens: REQUEST.max_tokens,
       thinking: REQUEST.thinking,
@@ -130,17 +169,39 @@ export async function streamReply(
       ...(effort ? { output_config: { effort } } : {}),
       // Caches the growing prefix so each next page / question re-reads it cheaply.
       ...(cache.enabled ? { cache_control: { type: 'ephemeral' as const, ttl: cache.ttl } } : {}),
+      tools: tools as Anthropic.ToolUnion[],
       system: request.system,
       messages: request.messages,
-    },
-    { signal },
-  )
+  }
+  const stream = dropStaleThinking
+    ? client.beta.messages.stream(
+        {
+          ...body,
+          betas: [THINKING_BINDING_BETA],
+          tools: tools as Anthropic.Beta.BetaToolUnion[],
+          thinking: { ...REQUEST.thinking, block_binding: { prefix_mismatch_behavior: 'drop_block' } },
+          messages: body.messages as Anthropic.Beta.BetaMessageParam[],
+        },
+        { signal },
+      )
+    : client.messages.stream(body, { signal })
   for await (const event of stream) {
     if (event.type !== 'content_block_delta') continue
     if (event.delta.type === 'thinking_delta') onDelta({ kind: 'thinking', delta: event.delta.thinking })
     else if (event.delta.type === 'text_delta') onDelta({ kind: 'text', delta: event.delta.text })
   }
-  return stream.finalMessage()
+  // Stored as it came back either way; the beta response only adds fields.
+  return (await stream.finalMessage()) as Anthropic.Message
+}
+
+/**
+ * Whether a request was refused because thinking blocks in it were written under different tools or a
+ * different system prompt: the tools changed with an update of the app, or the conversation predates them.
+ * The documented way to tell is this sentence of the message; the error carries no code.
+ */
+export function isStaleThinking(error: unknown): boolean {
+  const e = error as { status?: unknown; message?: unknown } | null
+  return e?.status === 400 && String(e.message).includes('bound to a different conversation')
 }
 
 export type FailureCode = 'auth' | 'aborted' | 'error'

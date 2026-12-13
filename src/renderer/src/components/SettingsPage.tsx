@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { ApiType, CacheSettings, GenerationSettings, ProfileDraft, SettingsView } from '../../../shared/types'
+import type { ApiType, CacheSettings, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings } from '../../../shared/types'
 import { Icon } from './Icon'
 import { UsageStats } from './UsageStats'
 
@@ -30,6 +30,10 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [pagePrompt, setPagePrompt] = useState('')
   const [cache, setCache] = useState<CacheSettings>({ enabled: true, ttl: '5m' })
   const [generation, setGeneration] = useState<GenerationSettings>({ mode: 'all', ahead: 3, autoStart: false })
+  const [summary, setSummary] = useState<SummarySettings>({ enabled: true, every: 30 })
+  const [web, setWeb] = useState<WebSettings>({ search: 'off', maxResults: 5, fetch: false })
+  // A search key being typed: undefined keeps the saved one, null clears it.
+  const [searchKeys, setSearchKeys] = useState<Partial<Record<SearchProvider, string | null>>>({})
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [keyFocused, setKeyFocused] = useState(false)
@@ -44,6 +48,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       setPagePrompt(loaded.pagePrompt)
       setCache(loaded.cache)
       setGeneration(loaded.generation)
+      setSummary(loaded.summary)
+      setWeb(loaded.web)
     })
   }, [])
 
@@ -88,6 +94,9 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       pagePrompt,
       cache,
       generation,
+      summary,
+      web,
+      searchKeys,
     })
     setSaving(false)
     if (result.ok) onSaved(result.value)
@@ -265,6 +274,122 @@ export function SettingsPage({ onClose, onSaved }: Props) {
             </span>
           </label>
           <small className="muted option-note">只为读到的部分花费用。直接跳到后面的页时，需要先把中间的页补上，会等一会儿。</small>
+        </section>
+
+        <section className="settings-section">
+          <h2>长课件分段</h2>
+          <p className="muted">
+            每次请求都要带上前面所有页的截图，页数多了会超出接口的大小限制，费用也越来越高。分段后，每讲完一段就让模型给这一段的每一页写一条概述，下一段从这些概述开始，不再带前面的截图。
+          </p>
+          <label className="check">
+            <input type="checkbox" checked={summary.enabled} onChange={(e) => setSummary({ ...summary, enabled: e.target.checked })} />
+            <span>
+              每
+              <input
+                className="number-input"
+                type="number"
+                min={5}
+                max={100}
+                value={summary.every}
+                disabled={!summary.enabled}
+                onChange={(e) => setSummary({ ...summary, every: Math.round(Number(e.target.value) || 0) })}
+                onBlur={() => setSummary((s) => ({ ...s, every: Math.min(100, Math.max(5, s.every)) }))}
+                aria-label="每段的页数"
+              />
+              页分一段并生成概述
+            </span>
+          </label>
+          <small className="muted option-note">
+            {summary.enabled
+              ? '概述只写本段的页；后面的段开头带上前面各段的概述。模型需要某一页的细节时，会自己取回那一页的截图。'
+              : '整份课件始终是一次对话。大约 150 页以上的课件会因为请求过大而无法继续生成。'}
+          </small>
+          <small className="muted option-note">修改只影响之后的分段，已经生成的内容不变。</small>
+        </section>
+
+        <section className="settings-section">
+          <h2>联网工具</h2>
+          <label className="field inline">
+            <span>网页搜索</span>
+            <select
+              value={web.search}
+              onChange={(e) => setWeb({ ...web, search: e.target.value === 'tavily' || e.target.value === 'brave' ? e.target.value : 'off' })}
+            >
+              <option value="off">关闭</option>
+              <option value="tavily">Tavily</option>
+              <option value="brave">Brave Search</option>
+            </select>
+          </label>
+          {web.search !== 'off' && (() => {
+            const provider = web.search
+            const saved = view.searchKeys[provider] && searchKeys[provider] !== null
+            return (
+              <label className="field">
+                <span>{provider === 'tavily' ? 'Tavily' : 'Brave Search'} API Key</span>
+                <input
+                  type="password"
+                  value={searchKeys[provider] ?? ''}
+                  onChange={(e) =>
+                    setSearchKeys((keys) => {
+                      const next = { ...keys }
+                      if (e.target.value === '') delete next[provider]
+                      else next[provider] = e.target.value
+                      return next
+                    })
+                  }
+                  placeholder={saved ? '已保存，留空则不修改' : '填入后才会向模型提供搜索工具'}
+                  autoComplete="off"
+                />
+                <small className="muted">
+                  密钥保存在系统凭据管理器里，不会写入设置文件。搜索词会发送给这家搜索服务。
+                  {saved && (
+                    <>
+                      {' '}
+                      <button className="link" onClick={() => setSearchKeys((keys) => ({ ...keys, [provider]: null }))}>
+                        清除已保存的密钥
+                      </button>
+                    </>
+                  )}
+                </small>
+              </label>
+            )
+          })()}
+          {web.search !== 'off' && (
+            <label className="field inline">
+              <span>
+                每次搜索最多返回
+                <input
+                  className="number-input"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={web.maxResults}
+                  onChange={(e) => setWeb({ ...web, maxResults: Math.round(Number(e.target.value) || 0) })}
+                  onBlur={() => setWeb((w) => ({ ...w, maxResults: Math.min(20, Math.max(1, w.maxResults)) }))}
+                  aria-label="每次搜索最多返回的结果条数"
+                />
+                条结果
+              </span>
+              <small className="muted">每次要几条由模型决定，这里是上限。条数越多，占用的上下文和费用越多。</small>
+            </label>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={web.fetch} onChange={(e) => setWeb({ ...web, fetch: e.target.checked })} />
+            <span>允许读取网页</span>
+          </label>
+          <small className="muted option-note">
+            模型可以打开搜索结果或你给出的网址，读取其中的文字（较长的页面只取开头）。只能访问公开的 http/https 网页，不能访问本机和内网地址。
+          </small>
+          <p className="warning with-icon">
+            <Icon name="alert" size={14} />
+            <span>网页和搜索结果是不可信的内容，其中可能夹带诱导模型的文字，让它给出错误的回答，或再去访问别的网址。请留意模型联网后说的话。</span>
+          </p>
+          <p className="warning with-icon">
+            <Icon name="alert" size={14} />
+            <span>
+              开关这里的工具会改变发给模型的工具列表。对已经生成了一部分的课件，这会让已有的上下文缓存不再命中（前文按原价重新计费一次），并可能使模型丢失之前的思考内容；遇到后一种情况时会先询问你。
+            </span>
+          </p>
         </section>
 
         <section className="settings-section">

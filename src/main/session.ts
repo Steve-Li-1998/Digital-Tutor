@@ -5,16 +5,25 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type {
   Effort,
   ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, StoreHeader, StoreLine, StreamEvent,
+  SummarySettings,
 } from '../shared/types'
-import { classifyError, isAssistant, questionContent, streamReply, toDisplay, toRequest } from './claude'
-import { REQUEST, fillPagePrompt } from './config'
+import { classifyError, isAssistant, isStaleThinking, questionContent, streamReply, toDisplay, toRequest } from './claude'
+import {
+  FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, fillPagePrompt, fillSummaryPrompt, toolsFor,
+} from './config'
 import type { ApiUsage } from './usage'
 import {
-  appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, roleOf, storePathFor, threadOf, trunkChain,
-  trunkReplies,
+  appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf,
+  trunkReplies, type Segment,
 } from './store'
 
 type Emit = (event: StreamEvent) => void
+
+/** Renders a page of the open PDF as a JPEG (base64), or resolves with null when it cannot. */
+export type PageRenderer = (page: number) => Promise<string | null>
+
+/** What a new stretch of the file is written with: the header for a new file, and the segment's system line. */
+type Start = { header: StoreHeader | null; system: StoreLine }
 
 /** Called with the token counts of every completed request. */
 export type UsageSink = (model: string, usage: ApiUsage) => void
@@ -33,6 +42,18 @@ export interface RunConfig {
   systemPrompt: string
   pagePrompt: string
   cache: CacheSettings
+  summary: SummarySettings
+  web: WebTools
+}
+
+/**
+ * The tools that reach the internet, as far as the reader switched them on. Each resolves with the text
+ * for the model and rejects with a message for the model.
+ */
+export interface WebTools {
+  /** `count`: how many results the model asked for, if it said. */
+  search: ((query: string, count: number | null, signal: AbortSignal) => Promise<string>) | null
+  fetch: ((url: string, signal: AbortSignal) => Promise<string>) | null
 }
 
 /** One open PDF and its context file. */
@@ -47,6 +68,10 @@ export class Session {
   private readonly aborter = new AbortController()
   /** Stops only the page being explained right now; questions are not affected. */
   private trunkAborter = new AbortController()
+  /** The segment (by its system line) whose last request the API refused over stale thinking, until the reader decides. */
+  private refusedSegment: string | null = null
+  /** Page count of the PDF, known from the header or from the first page generated. */
+  private totalPages = 0
 
   private constructor(
     readonly pdfPath: string,
@@ -54,12 +79,18 @@ export class Session {
     private readonly sha256: string,
     private readonly config: () => RunConfig,
     private readonly onUsage: UsageSink,
+    private readonly renderPage: PageRenderer,
   ) {}
 
-  static open(pdfPath: string, config: () => RunConfig, onUsage: UsageSink = () => {}): { session: Session; result: OpenResult } {
+  static open(
+    pdfPath: string,
+    config: () => RunConfig,
+    onUsage: UsageSink = () => {},
+    renderPage: PageRenderer = async () => null,
+  ): { session: Session; result: OpenResult } {
     const data = readFileSync(pdfPath)
     const sha256 = createHash('sha256').update(data).digest('hex')
-    const session = new Session(pdfPath, storePathFor(pdfPath), sha256, config, onUsage)
+    const session = new Session(pdfPath, storePathFor(pdfPath), sha256, config, onUsage, renderPage)
     session.load()
     return { session, result: { state: session.state(), pdfData: new Uint8Array(data), paused: false } }
   }
@@ -69,6 +100,7 @@ export class Session {
     this.header = header
     this.lines = lines
     this.heads = heads
+    this.totalPages = header?.pdf.pages ?? 0
     if (!header) this.status = 'new'
     else if (header.pdf.sha256 !== this.sha256) this.status = 'pdf-changed'
     else this.status = 'ok'
@@ -80,7 +112,7 @@ export class Session {
   }
 
   state(): DocState {
-    const trunk: PageView[] = trunkReplies(this.lines).map((line, i) => ({ page: i + 1, ...toDisplay(line) }))
+    const trunk: PageView[] = trunkReplies(this.lines).map((line, i) => ({ page: i + 1, ...this.display(line) }))
     const branches: Record<number, QaView[]> = {}
     for (const page of this.heads.keys()) {
       const thread = this.thread(page)
@@ -99,8 +131,10 @@ export class Session {
 
   /** The page's question thread as the interface shows it. */
   private thread(page: number): QaView[] {
-    return threadOf(this.lines, this.heads.get(page)).map((line) => {
-      const view: QaView = { id: line.id, role: isAssistant(line) ? 'assistant' : 'user', ...toDisplay(line) }
+    // An answer during which the model looked at pages is several messages; it is shown as its last one.
+    const shown = threadOf(this.lines, this.heads.get(page)).filter((l) => !l.meta.step)
+    return shown.map((line) => {
+      const view: QaView = { id: line.id, role: isAssistant(line) ? 'assistant' : 'user', ...this.display(line) }
       const versions = this.versionsOf(line)
       if (versions.length > 1) view.versions = { index: versions.indexOf(line) + 1, count: versions.length }
       return view
@@ -112,9 +146,37 @@ export class Session {
    * same question, or the questions asked at the same place in the thread.
    */
   private versionsOf(line: StoreLine): StoreLine[] {
-    return this.lines.filter(
-      (l) => l.parent === line.parent && l.meta.lane === 'branch' && l.meta.page === line.meta.page && roleOf(l) === roleOf(line),
-    )
+    const first = this.replyStart(line)
+    const role = roleOf(line)
+    return this.lines
+      .filter(
+        (l) =>
+          l.parent === first.parent && l.meta.lane === 'branch' && l.meta.page === line.meta.page && roleOf(l) === role &&
+          // A page handed back to the model is a user message too, but not a question.
+          (role === 'assistant' || !l.meta.step),
+      )
+      .map((l) => this.replyEnd(l))
+  }
+
+  /** A reply as the interface shows it: its last message, with the page-viewing messages before it folded in. */
+  private display(line: StoreLine): ReturnType<typeof toDisplay> {
+    return toDisplay(line, stepsBefore(this.lines, line))
+  }
+
+  /** The first message of the reply that ends at `line`. */
+  private replyStart(line: StoreLine): StoreLine {
+    return stepsBefore(this.lines, line)[0] ?? line
+  }
+
+  /** The last message of the reply that starts at `line`. */
+  private replyEnd(line: StoreLine): StoreLine {
+    let current = line
+    while (current.meta.step) {
+      const next = this.lines.find((l) => l.parent === current.id)
+      if (!next) break
+      current = next
+    }
+    return current
   }
 
   /** Where the thread ends when it goes through `line`: follows the newest continuation down to its last message. */
@@ -154,17 +216,104 @@ export class Session {
    * They are only written together with the first successful reply, so a
    * failed first request leaves no file behind.
    */
-  private startRecords(pages: number): { header: StoreHeader; system: StoreLine } {
-    const { systemPrompt } = this.config()
+  private startRecords(pages: number): Start {
     const header: StoreHeader = {
       type: 'header',
-      version: 1,
+      version: 2,
       provider: 'anthropic',
       request: REQUEST,
       pdf: { sha256: this.sha256, pages },
       createdAt: new Date().toISOString(),
     }
-    return { header, system: newLine(null, 'system', null, { role: 'system', content: systemPrompt }) }
+    return { header, system: this.systemLine(1) }
+  }
+
+  /** The line that starts a segment. */
+  private systemLine(segment: number): StoreLine {
+    const line = newLine(null, 'system', null, { role: 'system', content: this.config().systemPrompt })
+    if (segment > 1) line.meta.segment = segment
+    return line
+  }
+
+  /**
+   * Has the model describe each page of a full segment in a line or two. The
+   * request continues the segment, so it reads the cached pages; the reply is
+   * kept beside the trunk and stands in for these pages in later segments.
+   */
+  private async summarize(client: Anthropic, segment: Segment): Promise<ApiResult<StoreLine>> {
+    const last = segment.replies[segment.replies.length - 1]
+    const from = segment.replies[0].meta.page ?? 1
+    const to = last.meta.page ?? from
+    const user = newLine(last.id, 'summary', to, { role: 'user', content: fillSummaryPrompt(from, to) })
+    return this.complete(client, [...chainTo(this.lines, last.id), user], 'summary', to, () => {})
+  }
+
+  /** The summaries of all closed segments, each covering only its own pages, as the text that opens a new segment. */
+  private summariesText(): string {
+    const parts = segmentsOf(this.lines).flatMap((s) => (s.summary ? [toDisplay(s.summary).text] : []))
+    return [SUMMARY_INTRO, ...parts].join('\n\n')
+  }
+
+  /** The screenshot that was sent when this page was explained, if it was. */
+  private storedImage(page: number): string | null {
+    const line = this.lines.find((l) => l.meta.lane === 'trunk' && l.meta.page === page && roleOf(l) === 'user' && !l.meta.step)
+    const content = (line?.raw as { content?: unknown } | undefined)?.content
+    if (!Array.isArray(content)) return null
+    const image = content.find((b: { type?: string }) => b.type === 'image') as { source?: { data?: string } } | undefined
+    return image?.source?.data ?? null
+  }
+
+  /** Answers one tool call. A tool that fails tells the model so; it never fails the request. */
+  private async runTool(
+    call: { id: string; name: string; input: unknown },
+    visible: StoreLine[],
+    web: WebTools,
+    signal: AbortSignal,
+  ): Promise<Anthropic.ToolResultBlockParam> {
+    if (call.name === VIEW_PAGE_TOOL) return this.viewPage(call, visible)
+    const input = (call.input ?? {}) as { query?: unknown; count?: unknown; url?: unknown }
+    const count = Number.isFinite(Number(input.count)) && input.count != null ? Math.round(Number(input.count)) : null
+    const run =
+      call.name === SEARCH_TOOL && web.search ? web.search(String(input.query ?? ''), count, signal)
+      : call.name === FETCH_TOOL && web.fetch ? web.fetch(String(input.url ?? ''), signal)
+      : Promise.reject(new Error('这个工具现在不可用。'))
+    try {
+      return { type: 'tool_result', tool_use_id: call.id, content: await run }
+    } catch (error) {
+      // Stopping the request is not a tool failure.
+      if (signal.aborted) throw error
+      const message = error instanceof Error ? error.message : String(error)
+      return { type: 'tool_result', tool_use_id: call.id, is_error: true, content: message }
+    }
+  }
+
+  /**
+   * Answers one call of the page-viewing tool: the page's screenshot, and the
+   * explanation written for it when that is not part of the conversation asking.
+   */
+  private async viewPage(call: { id: string; input: unknown }, visible: StoreLine[]): Promise<Anthropic.ToolResultBlockParam> {
+    const page = Number((call.input as { page?: unknown } | null)?.page)
+    const total = this.totalPages
+    const fail = (text: string): Anthropic.ToolResultBlockParam => ({
+      type: 'tool_result', tool_use_id: call.id, is_error: true, content: text,
+    })
+    if (!Number.isInteger(page) || page < 1 || (total > 0 && page > total)) {
+      return fail(`没有这一页。课件共 ${total} 页，页码从 1 开始。`)
+    }
+    const data = this.storedImage(page) ?? (await this.renderPage(page).catch(() => null))
+    if (!data) return fail(`没能取得第 ${page} 页的截图。`)
+    const explanation = trunkReplies(this.lines)[page - 1]
+    let note = `第 ${page} 页的截图。`
+    if (!explanation) note += '这一页还没有讲解过。'
+    else if (!visible.includes(explanation)) note += `\n\n当时对这一页的讲解：\n\n${this.display(explanation).text}`
+    return {
+      type: 'tool_result',
+      tool_use_id: call.id,
+      content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
+        { type: 'text', text: note },
+      ],
+    }
   }
 
   /** Extends the trunk by one page: page screenshot in, explanation out. */
@@ -182,18 +331,37 @@ export class Session {
     this.generating = true
     this.trunkAborter = new AbortController()
     try {
-      const start = this.header ? null : this.startRecords(args.total)
-      const trunk = start ? [start.system] : trunkChain(this.lines)
-      const user = newLine(trunk[trunk.length - 1].id, 'trunk', args.page, {
-        role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: args.imageBase64 } },
-          { type: 'text', text: fillPagePrompt(this.config().pagePrompt, args.page, args.total) },
-        ],
-      })
+      if (!this.totalPages) this.totalPages = args.total
+      const { summary, pagePrompt } = this.config()
+      const current = segmentsOf(this.lines).at(-1)
+      const content: Anthropic.ContentBlockParam[] = [
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: args.imageBase64 } },
+        { type: 'text', text: fillPagePrompt(pagePrompt, args.page, args.total) },
+      ]
+      let start: Start | null = null
+      let trunk: StoreLine[]
+      if (!this.header) {
+        start = this.startRecords(args.total)
+        trunk = [start.system]
+      } else if (!current) {
+        start = { header: null, system: this.systemLine(1) }
+        trunk = [start.system]
+      } else if (summary.enabled && current.replies.length >= summary.every) {
+        // The segment is full: summarise it (unless that was done already) and start the next from the summaries.
+        if (!current.summary) {
+          const summarized = await this.summarize(client, current)
+          if (!summarized.ok) return summarized
+        }
+        start = { header: null, system: this.systemLine(segmentsOf(this.lines).length + 1) }
+        trunk = [start.system]
+        content.unshift({ type: 'text', text: this.summariesText() })
+      } else {
+        trunk = chainTo(this.lines, (current.replies.at(-1) ?? current.system).id)
+      }
+      const user = newLine(trunk[trunk.length - 1].id, 'trunk', args.page, { role: 'user', content })
       const reply = await this.complete(client, [...trunk, user], 'trunk', args.page, emit, start)
       if (!reply.ok) return reply
-      return { ok: true, value: { page: args.page, ...toDisplay(reply.value) } }
+      return { ok: true, value: { page: args.page, ...this.display(reply.value) } }
     } finally {
       this.generating = false
     }
@@ -219,7 +387,7 @@ export class Session {
   ): Promise<ApiResult<QaView[]>> {
     return this.inThread(args.page, async () => {
       const answer = this.find(args.page, args.answerId, 'assistant')
-      const question = answer && this.lines.find((l) => l.id === answer.parent)
+      const question = answer && this.lines.find((l) => l.id === this.replyStart(answer).parent)
       if (!question) return { ok: false, code: 'error', message: '找不到这个回答。' }
       const reply = await this.complete(client, chainTo(this.lines, question.id), 'branch', args.page, emit, null, false)
       return reply.ok ? { ok: true, value: this.thread(args.page) } : reply
@@ -328,45 +496,90 @@ export class Session {
   /**
    * Sends `chain` (whose last line is the user message to answer) and, on
    * success, appends the reply, together with that user message when it is new
-   * and preceded by the header and system line if this is the file's first
-   * reply. Nothing is written for a failed or refused request, so the file
-   * never holds an unanswered message and a failed regeneration changes nothing.
+   * and preceded by `start` when the reply opens a new file or segment. While
+   * the model asks to look at pages, the pages are handed to it and the request
+   * is repeated; those in-between messages are stored as steps of the reply.
+   * Nothing is written for a failed or refused request, so the file never holds
+   * an unanswered message and a failed regeneration changes nothing.
    */
   private async complete(
     client: Anthropic,
     chain: StoreLine[],
-    lane: 'trunk' | 'branch',
+    lane: 'trunk' | 'branch' | 'summary',
     page: number,
     emit: Emit,
-    start: { header: StoreHeader; system: StoreLine } | null = null,
+    start: Start | null = null,
     userIsNew = true,
   ): Promise<ApiResult<StoreLine>> {
     const user = chain[chain.length - 1]
     try {
-      const { profile, model, effort, cache } = this.config()
-      const signal = lane === 'trunk' ? AbortSignal.any([this.aborter.signal, this.trunkAborter.signal]) : this.aborter.signal
-      const message = await streamReply(client, model, effort, cache, toRequest(chain), signal, (d) =>
-        emit({ lane, page, ...d }),
-      )
-      // A refused request was still billed, so it counts too.
-      this.onUsage(model, message.usage)
-      if (message.stop_reason === 'refusal') {
-        return { ok: false, code: 'refusal', message: '模型拒绝了这次请求，没有保存任何内容。' }
+      const { profile, model, effort, cache, web } = this.config()
+      const tools = toolsFor({ search: web.search !== null, fetch: web.fetch !== null })
+      // Set once the reader agreed to go on without thinking the API no longer accepts in this segment.
+      const dropStale = chain[0].meta.dropStaleThinking === true
+      const signal = lane === 'branch' ? this.aborter.signal : AbortSignal.any([this.aborter.signal, this.trunkAborter.signal])
+      const added: StoreLine[] = []
+      for (let round = 0; ; round++) {
+        const message = await streamReply(client, model, effort, cache, toRequest([...chain, ...added]), tools, dropStale, signal, (d) => {
+          if (lane !== 'summary') emit({ lane, page, ...d })
+        })
+        // A refused request was still billed, so it counts too.
+        this.onUsage(model, message.usage)
+        if (message.stop_reason === 'refusal') {
+          return { ok: false, code: 'refusal', message: '模型拒绝了这次请求，没有保存任何内容。' }
+        }
+        const line = newLine((added.at(-1) ?? user).id, lane, page, message)
+        line.meta.by = effort ? { profile, model, effort } : { profile, model }
+        added.push(line)
+        const calls = message.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
+        if (message.stop_reason !== 'tool_use' || calls.length === 0) break
+        if (round >= MAX_TOOL_ROUNDS) {
+          return { ok: false, code: 'error', message: '模型连续查看页面的次数过多，已停止，没有保存任何内容。' }
+        }
+        line.meta.step = true
+        const results: Anthropic.ToolResultBlockParam[] = []
+        for (const call of calls) {
+          results.push(await this.runTool(call, chain, web, signal))
+        }
+        const handed = newLine(line.id, lane, page, { role: 'user', content: results })
+        handed.meta.step = true
+        added.push(handed)
       }
-      const reply = newLine(user.id, lane, page, message)
-      reply.meta.by = effort ? { profile, model, effort } : { profile, model }
-      if (start) {
-        appendRecords(this.storePath, [start.header, start.system, user, reply])
+      const reply = added[added.length - 1]
+      const written = [...(start ? [start.system] : []), ...(userIsNew ? [user] : []), ...added]
+      appendRecords(this.storePath, [...(start?.header ? [start.header] : []), ...written])
+      if (start?.header) {
         this.header = start.header
-        this.lines.push(start.system)
         this.status = 'ok'
-      } else appendRecords(this.storePath, userIsNew ? [user, reply] : [reply])
-      if (userIsNew) this.lines.push(user)
-      this.lines.push(reply)
+      }
+      this.lines.push(...written)
       if (lane === 'branch') this.heads.set(page, reply.id)
       return { ok: true, value: reply }
     } catch (error) {
+      // The tools are whatever the app has now. When they differ from what this segment's thinking was
+      // written under, the API refuses. Going on means losing that thinking, so the reader is asked first.
+      if (isStaleThinking(error) && chain[0].meta.dropStaleThinking !== true && this.lines.includes(chain[0])) {
+        this.refusedSegment = chain[0].id
+        return {
+          ok: false,
+          code: 'stale-thinking',
+          message: '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。',
+        }
+      }
       return { ok: false, ...classifyError(error) }
     }
+  }
+
+  /**
+   * The reader's yes after a `stale-thinking` refusal: marks the refused segment in the file, so this and
+   * every later request of it ask the API to drop the thinking it no longer accepts.
+   */
+  dropStaleThinking(): ApiResult<true> {
+    const system = this.lines.find((l) => l.id === this.refusedSegment)
+    if (this.readonly || !this.header || !system) return { ok: false, code: 'error', message: '没有需要处理的请求。' }
+    system.meta.dropStaleThinking = true
+    rewriteStore(this.storePath, this.header, this.lines, this.heads)
+    this.refusedSegment = null
+    return { ok: true, value: true }
   }
 }

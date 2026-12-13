@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
-  ApiProfile, ApiType, CacheSettings, Effort, GenerationSettings, SettingsDraft, SettingsView,
+  ApiProfile, ApiType, CacheSettings, Effort, GenerationSettings, SearchProvider, SummarySettings, WebSettings, SettingsDraft, SettingsView,
 } from '../shared/types'
 import { EFFORTS } from '../shared/types'
 import { DEFAULT_EFFORT, DEFAULT_MODEL, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
@@ -22,7 +22,19 @@ export interface StoredSettings {
   pagePrompt: string
   cache: CacheSettings
   generation: GenerationSettings
+  summary: SummarySettings
+  web: WebSettings
 }
+
+/** The most search results the setting can allow; both search services take up to this many. */
+export const MAX_SEARCH_RESULTS = 20
+export const SEARCH_PROVIDERS: SearchProvider[] = ['tavily', 'brave']
+/** Where a search service's key is kept in the secret store, next to the profiles' keys. */
+const searchKeyId = (provider: SearchProvider): string => `search-${provider}`
+
+/** Bounds of the segment length a reader can set. */
+export const MIN_SEGMENT_PAGES = 5
+export const MAX_SEGMENT_PAGES = 100
 
 /** Interface types the app can actually talk to. */
 export const SUPPORTED_API_TYPES: ApiType[] = ['anthropic']
@@ -37,6 +49,9 @@ export function defaultSettings(): StoredSettings {
     cache: { enabled: true, ttl: '5m' },
     // Nothing is generated (and nothing is spent) until the reader presses start, unless they opt in.
     generation: { mode: 'all', ahead: 3, autoStart: false },
+    // Long PDFs are cut into segments so that no request has to carry every page.
+    summary: { enabled: true, every: 30 },
+    web: { search: 'off', maxResults: 5, fetch: false },
   }
 }
 
@@ -74,6 +89,10 @@ export function normalize(raw: unknown): StoredSettings {
     typeof input.generation === 'object' && input.generation !== null ? input.generation : {}
   ) as Record<string, unknown>
   const ahead = Math.round(Number(generation.ahead))
+  const summary = (typeof input.summary === 'object' && input.summary !== null ? input.summary : {}) as Record<string, unknown>
+  const every = Math.round(Number(summary.every))
+  const web = (typeof input.web === 'object' && input.web !== null ? input.web : {}) as Record<string, unknown>
+  const maxResults = Math.round(Number(web.maxResults))
   return {
     profiles,
     activeProfileId: seen.has(active) ? active : profiles[0].id,
@@ -87,6 +106,15 @@ export function normalize(raw: unknown): StoredSettings {
       mode: generation.mode === 'ahead' ? 'ahead' : 'all',
       ahead: Number.isFinite(ahead) ? Math.min(50, Math.max(0, ahead)) : base.generation.ahead,
       autoStart: typeof generation.autoStart === 'boolean' ? generation.autoStart : base.generation.autoStart,
+    },
+    summary: {
+      enabled: typeof summary.enabled === 'boolean' ? summary.enabled : base.summary.enabled,
+      every: Number.isFinite(every) ? Math.min(MAX_SEGMENT_PAGES, Math.max(MIN_SEGMENT_PAGES, every)) : base.summary.every,
+    },
+    web: {
+      search: SEARCH_PROVIDERS.includes(web.search as SearchProvider) ? (web.search as SearchProvider) : 'off',
+      maxResults: Number.isFinite(maxResults) ? Math.min(MAX_SEARCH_RESULTS, Math.max(1, maxResults)) : base.web.maxResults,
+      fetch: web.fetch === true,
     },
   }
 }
@@ -117,6 +145,8 @@ export function validateDraft(draft: SettingsDraft): string | null {
     }
   }
   if (!ids.has(draft.activeProfileId)) return '请选择一组正在使用的配置。'
+  const search = draft.web?.search
+  if (search && search !== 'off' && !SEARCH_PROVIDERS.includes(search)) return '不支持这个搜索服务。'
   if (!draft.systemPrompt?.trim()) return '系统提示词不能为空。'
   if (!draft.pagePrompt?.trim()) return '用户提示词不能为空。'
   return null
@@ -158,12 +188,17 @@ export class SettingsStore {
     return {
       ...this.current,
       profiles: this.current.profiles.map((p) => ({ ...p, hasKey: this.secrets.get(p.id) !== null })),
+      searchKeys: { tavily: this.searchKey('tavily') !== null, brave: this.searchKey('brave') !== null },
       defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT },
     }
   }
 
   profile(id: string): StoredProfile | undefined {
     return this.current.profiles.find((p) => p.id === id)
+  }
+
+  searchKey(provider: SearchProvider): string | null {
+    return this.secrets.get(searchKeyId(provider))
   }
 
   keyOf(id: string): string | null {
@@ -186,6 +221,7 @@ export class SettingsStore {
     const next = normalize({
       ...draft,
       profiles: draft.profiles.map(({ key: _key, ...profile }) => profile),
+      searchKeys: undefined,
     })
     // Write through a temporary file so a crash cannot leave half a settings file.
     const temp = `${this.file}.tmp`
@@ -197,6 +233,11 @@ export class SettingsStore {
     for (const p of draft.profiles) {
       if (p.key === null || p.key?.trim() === '') this.secrets.delete(p.id)
       else if (typeof p.key === 'string') this.secrets.set(p.id, p.key.trim())
+    }
+    for (const provider of SEARCH_PROVIDERS) {
+      const key = draft.searchKeys?.[provider]
+      if (key === null || key?.trim() === '') this.secrets.delete(searchKeyId(provider))
+      else if (typeof key === 'string') this.secrets.set(searchKeyId(provider), key.trim())
     }
     this.current = next
     return this.view()
