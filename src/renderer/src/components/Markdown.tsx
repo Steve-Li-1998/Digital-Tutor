@@ -1,9 +1,10 @@
-import { memo } from 'react'
+import { memo, useContext, type ComponentProps } from 'react'
 import ReactMarkdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import type { Source } from '../../../shared/types'
+import { PageLinkContext, pageOfLink } from '../pageLink'
 import { normalizeMath, siteName, splitCitations, splitLooseStrong, splitUnfinishedMath } from '../markdown'
 
 // A formula KaTeX cannot parse is shown as its LaTeX source in red instead of failing the whole reply.
@@ -81,6 +82,39 @@ function remarkCitations(sources: Source[]) {
   return () => (tree: MdNode): void => walk(tree)
 }
 
+/**
+ * A link in rendered Markdown. One to a page of the PDF (`#page=3`) shows that page; one to a web page
+ * opens in the browser. Anything else goes nowhere: the app never navigates away from itself.
+ */
+function Link({ href, children, node: _node, ...rest }: ComponentProps<'a'> & { node?: unknown }) {
+  const goto = useContext(PageLinkContext)
+  const page = pageOfLink(href)
+  if (page !== null) {
+    return (
+      <a
+        {...rest}
+        href={href}
+        className="page-link"
+        title={`跳到第 ${page} 页`}
+        onClick={(event) => {
+          event.preventDefault()
+          goto(page)
+        }}
+      >
+        {children}
+      </a>
+    )
+  }
+  const external = /^https?:/i.test(href ?? '')
+  return (
+    <a {...rest} href={href} {...(external ? { target: '_blank', rel: 'noreferrer' } : { onClick: (event) => event.preventDefault() })}>
+      {children}
+    </a>
+  )
+}
+
+const COMPONENTS = { a: Link }
+
 const NO_SOURCES: Source[] = []
 
 export const Markdown = memo(function Markdown({
@@ -95,7 +129,7 @@ export const Markdown = memo(function Markdown({
   const { ready, pending } = streaming ? splitUnfinishedMath(normalized) : { ready: normalized, pending: '' }
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={[[remarkGfm, GFM_OPTIONS], remarkMath, remarkLooseStrong, ...(sources.length ? [remarkCitations(sources)] : [])]} rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}>
+      <ReactMarkdown components={COMPONENTS} remarkPlugins={[[remarkGfm, GFM_OPTIONS], remarkMath, remarkLooseStrong, ...(sources.length ? [remarkCitations(sources)] : [])]} rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}>
         {ready}
       </ReactMarkdown>
       {pending && <p className="pending-math">{pending}</p>}

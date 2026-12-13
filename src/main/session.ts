@@ -9,9 +9,11 @@ import type {
 } from '../shared/types'
 import { classifyError, isAssistant, isStaleThinking, questionContent, streamReply, toDisplay, toRequest } from './claude'
 import {
+  NOTES_TOOL,
   FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { formatHits, formatPage, nextSourceId, sourcesIn, type SearchHit } from './sources'
+import { MAX_NOTES_READ, appendTo, mergeSave, notesPathFor, readNotes, replaceIn, writeNotes } from './notes'
 import type { ApiUsage } from './usage'
 import {
   appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf,
@@ -81,19 +83,26 @@ export class Session {
     private readonly config: () => RunConfig,
     private readonly onUsage: UsageSink,
     private readonly renderPage: PageRenderer,
+    /** Told the new text whenever the model changed the notes. */
+    private readonly onNotes: (text: string) => void,
   ) {}
+
+  private get notesPath(): string {
+    return notesPathFor(this.pdfPath)
+  }
 
   static open(
     pdfPath: string,
     config: () => RunConfig,
     onUsage: UsageSink = () => {},
     renderPage: PageRenderer = async () => null,
+    onNotes: (text: string) => void = () => {},
   ): { session: Session; result: OpenResult } {
     const data = readFileSync(pdfPath)
     const sha256 = createHash('sha256').update(data).digest('hex')
-    const session = new Session(pdfPath, storePathFor(pdfPath), sha256, config, onUsage, renderPage)
+    const session = new Session(pdfPath, storePathFor(pdfPath), sha256, config, onUsage, renderPage, onNotes)
     session.load()
-    return { session, result: { state: session.state(), pdfData: new Uint8Array(data), paused: false } }
+    return { session, result: { state: session.state(), pdfData: new Uint8Array(data), paused: false, notes: readNotes(session.notesPath) } }
   }
 
   private load(): void {
@@ -281,6 +290,7 @@ export class Session {
     signal: AbortSignal,
   ): Promise<Anthropic.ToolResultBlockParam | { hits: SearchHit[] } | { url: string; text: string }> {
     if (call.name === VIEW_PAGE_TOOL) return this.viewPage(call, visible)
+    if (call.name === NOTES_TOOL) return this.useNotes(call)
     const input = (call.input ?? {}) as { query?: unknown; count?: unknown; url?: unknown }
     const count = Number.isFinite(Number(input.count)) && input.count != null ? Math.round(Number(input.count)) : null
     try {
@@ -292,6 +302,41 @@ export class Session {
       if (signal.aborted) throw error
       const message = error instanceof Error ? error.message : String(error)
       return { type: 'tool_result', tool_use_id: call.id, is_error: true, content: message }
+    }
+  }
+
+  /** Answers a call of the notes tool. Reading and writing happen in one go, so calls cannot interleave. */
+  private useNotes(call: { id: string; name: string; input: unknown }): Anthropic.ToolResultBlockParam {
+    const input = (call.input ?? {}) as { action?: unknown; text?: unknown; old_text?: unknown; new_text?: unknown }
+    const action = input.action
+    const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+    try {
+      const current = readNotes(this.notesPath)
+      if (action !== 'read' && action !== 'append' && action !== 'edit') throw new Error('action 必须是 read、append 或 edit。')
+      if (action === 'read') {
+        const shown = current.length > MAX_NOTES_READ ? `${current.slice(0, MAX_NOTES_READ)}\n\n（笔记较长，后面的内容已省略。）` : current
+        return { type: 'tool_result', tool_use_id: call.id, content: current.trim() ? shown : '笔记还是空的。' }
+      }
+      const next = action === 'append' ? appendTo(current, text(input.text)) : replaceIn(current, text(input.old_text), text(input.new_text))
+      writeNotes(this.notesPath, next)
+      this.onNotes(next)
+      return { type: 'tool_result', tool_use_id: call.id, content: action === 'append' ? '已追加到笔记末尾。' : '已修改笔记。' }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return { type: 'tool_result', tool_use_id: call.id, is_error: true, content: message }
+    }
+  }
+
+  /** Saves the notes from the reader's editor; see `mergeSave`. */
+  saveNotes(args: { text: string; base: string }): ApiResult<{ text: string; kept: boolean }> {
+    try {
+      const disk = readNotes(this.notesPath)
+      const merged = mergeSave(disk, args.base, args.text)
+      if (merged === null) return { ok: true, value: { text: disk, kept: false } }
+      if (merged !== disk) writeNotes(this.notesPath, merged)
+      return { ok: true, value: { text: merged, kept: true } }
+    } catch (error) {
+      return { ok: false, code: 'error', message: error instanceof Error ? error.message : String(error) }
     }
   }
 

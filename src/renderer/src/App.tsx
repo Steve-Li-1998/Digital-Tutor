@@ -12,6 +12,8 @@ import { ModelPicker } from './components/ModelPicker'
 import { SettingsPage } from './components/SettingsPage'
 import { Thumbnails } from './components/Thumbnails'
 import { Viewer } from './components/Viewer'
+import { NotesPanel } from './components/NotesPanel'
+import { PageLinkContext } from './pageLink'
 import { loadPdf, pageToJpegBase64, type Pdf } from './pdf'
 
 export function App() {
@@ -40,6 +42,49 @@ export function App() {
     (text: string): void => setQuote((q) => ({ n: (q?.n ?? 0) + 1, text })),
     [],
   )
+  // The notes of the open PDF. `base` is what the file held when the editor last agreed with it.
+  const [notes, setNotes] = useState('')
+  const [notesNotice, setNotesNotice] = useState<string | null>(null)
+  const notesState = useRef({ base: '', text: '', timer: 0 as number | undefined })
+
+  const loadNotes = (text: string): void => {
+    window.clearTimeout(notesState.current.timer)
+    notesState.current = { base: text, text, timer: undefined }
+    setNotes(text)
+  }
+
+  // Typing is saved shortly after it stops. If the model changed the file meanwhile, see saveNotes in the main process.
+  const editNotes = (text: string): void => {
+    const state = notesState.current
+    state.text = text
+    setNotes(text)
+    setNotesNotice(null)
+    window.clearTimeout(state.timer)
+    state.timer = window.setTimeout(() => {
+      state.timer = undefined
+      void window.tutor.saveNotes({ text, base: state.base }).then((result) => {
+        if (!result.ok) return setNotesNotice(`笔记没有保存：${result.message}`)
+        state.base = result.value.text
+        // Typed more since: the next save carries it. Otherwise show what is on disk now.
+        if (state.text !== text) return
+        if (!result.value.kept) setNotesNotice('AI 刚刚修改了笔记，已载入它修改后的内容；你最后输入的几个字没有保存。')
+        if (result.value.text !== text) {
+          state.text = result.value.text
+          setNotes(result.value.text)
+        }
+      })
+    }, 300)
+  }
+
+  // The model changed the notes. Unsaved typing is kept: its save combines the two.
+  useEffect(
+    () =>
+      window.tutor.onNotesChanged((text) => {
+        if (notesState.current.timer === undefined && notesState.current.text === notesState.current.base) loadNotes(text)
+      }),
+    [],
+  )
+
   // Number of generated pages, readable by the generation loop without re-running it.
   const trunkCount = useRef(0)
 
@@ -74,6 +119,8 @@ export function App() {
       setAspect(first.height / first.width)
       applyState(result.value.state)
       setPaused(result.value.paused)
+      loadNotes(result.value.notes)
+      setNotesNotice(null)
       if (!keepPage) setPage(1)
       setPdf(loaded)
     } catch (error) {
@@ -425,6 +472,7 @@ export function App() {
   )
 
   return (
+    <PageLinkContext.Provider value={goto}>
     <div className="app">
       <header className="topbar">
         <div className="top-left">
@@ -492,6 +540,16 @@ export function App() {
           onEditQuestion={editQuestion}
           onDeleteQuestion={(id) => void deleteQuestion(id)}
           notice={notice}
+          notes={
+            <NotesPanel
+              text={notes}
+              onChange={editNotes}
+              fileName={(doc?.name ?? '').replace(/\.pdf$/i, '') + '.notes.md'}
+              page={page}
+              locked={liveQuestion !== null}
+              notice={notesNotice}
+            />
+          }
           quote={quote}
           onQuote={quoteSelection}
           picker={settings && <ModelPicker settings={settings} onSelect={selectModel} onEffort={selectEffort} />}
@@ -500,5 +558,6 @@ export function App() {
       </main>
       {settingsLayer}
     </div>
+    </PageLinkContext.Provider>
   )
 }

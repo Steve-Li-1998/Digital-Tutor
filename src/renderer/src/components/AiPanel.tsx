@@ -48,6 +48,8 @@ interface Props {
   onRegenerate: (answerId: string) => void
   onEditQuestion: (questionId: string, text: string, images: ImageAttachment[]) => void
   onDeleteQuestion: (questionId: string) => void
+  /** The reader's notes, shown in place of the explanation while the notes tab is open. */
+  notes: ReactNode
   /** Banner shown above the content (errors, read-only notice). */
   notice: ReactNode
   /** The configuration / model switch shown under the question box. */
@@ -98,6 +100,9 @@ export function AiPanel(props: Props) {
     if (el && follow.current) el.scrollTop = el.scrollHeight
   }, [asking, liveHere?.text, liveHere?.thinking, qa.length])
 
+  // The explanation and questions of the page, or the notes of the whole PDF.
+  const [tab, setTab] = useState<'explain' | 'notes'>('explain')
+
   const onScroll = (): void => {
     const el = scrollRef.current
     if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
@@ -106,7 +111,14 @@ export function AiPanel(props: Props) {
   return (
     <aside className="ai">
       <header className="ai-head">
-        <span className="pill">第 {page} 页</span>
+        <div className="tabs" role="tablist" aria-label="右侧显示的内容">
+          <button role="tab" aria-selected={tab === 'explain'} className={tab === 'explain' ? 'tab on' : 'tab'} onClick={() => setTab('explain')}>
+            第 {page} 页
+          </button>
+          <button role="tab" aria-selected={tab === 'notes'} className={tab === 'notes' ? 'tab on' : 'tab'} onClick={() => setTab('notes')}>
+            笔记
+          </button>
+        </div>
         {!generationDone && numPages > 0 && (
           <div className={props.paused || props.generationStopped ? 'gen-status paused' : 'gen-status'} role="status">
             {!props.paused && !props.generationIdle && !props.generationStopped && <Icon name="loader" size={14} spin />}
@@ -141,7 +153,8 @@ export function AiPanel(props: Props) {
         )}
       </header>
 
-      <div className="ai-body" ref={scrollRef} onScroll={onScroll} onCopy={onCopy}>
+      {tab === 'notes' && props.notes}
+      <div className="ai-body" ref={scrollRef} onScroll={onScroll} onCopy={onCopy} hidden={tab === 'notes'}>
         {props.notice}
         <Explain {...props} />
         <Qa
@@ -480,6 +493,8 @@ function actionNotes(actions: ToolAction[]): Array<{ icon: string; text: string;
   const pages = actions.filter((a) => a.kind === 'page').map((a) => a.detail)
   if (pages.length) notes.push({ icon: 'book', text: `查看了第 ${pages.join('、')} 页` })
   for (const action of actions) {
+    if (action.kind === 'notes-read') notes.push({ icon: 'pencil', text: '读取了笔记' })
+    if (action.kind === 'notes-write') notes.push({ icon: 'pencil', text: '修改了笔记' })
     if (action.kind === 'search') notes.push({ icon: 'search', text: `搜索了“${action.detail}”` })
     if (action.kind === 'fetch') {
       let host = action.detail

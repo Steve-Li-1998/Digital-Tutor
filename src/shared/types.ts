@@ -94,8 +94,8 @@ export interface Source {
 
 /** One use of a tool, as the interface names it. */
 export interface ToolAction {
-  kind: 'page' | 'search' | 'fetch'
-  /** The page number, the search words, or the address. */
+  kind: 'page' | 'search' | 'fetch' | 'notes-read' | 'notes-write'
+  /** The page number, the search words, or the address; empty for the notes. */
   detail: string
 }
 
@@ -166,6 +166,8 @@ export interface OpenResult {
   pdfData: Uint8Array
   /** Generation is stopped for this PDF: the reader paused it, or it has not been started by hand yet. */
   paused: boolean
+  /** The reader's notes for this PDF, as they are on disk. */
+  notes: string
 }
 
 export type ApiResult<T> =
@@ -334,6 +336,14 @@ export interface TutorApi {
   getUsage(): Promise<UsageDay[]>
   /** Deletes the recorded usage of one model, or of all models when `model` is null. Returns what is left. */
   resetUsage(model: string | null): Promise<UsageDay[]>
+  /**
+   * Saves the notes from the editor. `base` is the text the editor started from; when the model changed the
+   * file in the meantime the two are combined if possible. Resolves with what is now on disk, and `kept: false`
+   * when the editor's text could not be combined and was not saved.
+   */
+  saveNotes(args: { text: string; base: string }): Promise<ApiResult<{ text: string; kept: boolean }>>
+  /** Called when the model changed the notes. */
+  onNotesChanged(listener: (text: string) => void): () => void
   /** After a `stale-thinking` refusal: records that the refused part of the conversation goes on without that thinking. */
   dropStaleThinking(): Promise<ApiResult<true>>
   /** Registers how a page is drawn when the model asks to look at one. Resolves with JPEG base64, or null. */

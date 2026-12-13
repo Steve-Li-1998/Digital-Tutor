@@ -31,9 +31,10 @@ export function fillPagePrompt(template: string, page: number, total: number): s
   return template.replaceAll('{page}', String(page)).replaceAll('{total}', String(total))
 }
 
-/** Names of the tools: a page of the PDF, a web search, the text of a web page. */
+/** Names of the tools: a page of the PDF, the reader's notes, a web search, the text of a web page. */
 export const VIEW_PAGE_TOOL = 'view_page'
 
+export const NOTES_TOOL = 'notes'
 export const SEARCH_TOOL = 'search_web'
 export const FETCH_TOOL = 'fetch_url'
 
@@ -45,6 +46,25 @@ const VIEW_PAGE = {
     type: 'object' as const,
     properties: { page: { type: 'integer' as const, description: '页码，从 1 开始。' } },
     required: ['page'],
+  },
+}
+
+const NOTES_LINKS = '笔记里可以写链接：[第 3 页](#page=3) 点击后跳到课件的第 3 页，[标题](https://…) 打开网页。整理某一页的内容时，带上那一页的链接。'
+
+const NOTES_RULE = '只在学生明确要求时才写入或修改笔记（例如“记到笔记里”“把这页的要点整理进笔记”）；逐页讲解课件时不要主动写笔记。'
+
+const NOTES = {
+  name: NOTES_TOOL,
+  description: `学生为这份课件记的笔记（一个 Markdown 文件）。学生也会直接编辑它，所以修改前先用 read 读取最新内容。action 决定做什么：read 读取全文；append 把 text 追加到末尾；edit 把 old_text 这段原文替换成 new_text，用于修改、删除（new_text 留空）或在中间插入（new_text 写成原文加上要插入的内容）。不能整篇重写。公式用 $...$ 和 $$...$$。${NOTES_LINKS}${NOTES_RULE}`,
+  input_schema: {
+    type: 'object' as const,
+    properties: {
+      action: { type: 'string' as const, enum: ['read', 'append', 'edit'], description: '要做的事。' },
+      text: { type: 'string' as const, description: 'append 时：要追加的 Markdown 内容。' },
+      old_text: { type: 'string' as const, description: 'edit 时：笔记里要被替换的原文，逐字一致，并且只出现一次。' },
+      new_text: { type: 'string' as const, description: 'edit 时：替换成的内容；留空表示删除这段原文。' },
+    },
+    required: ['action'],
   },
 }
 
@@ -76,10 +96,11 @@ const FETCH = {
 /**
  * The tools offered with every request. They are not stored with the
  * conversation: each request carries them as the app has them now. The page
- * viewer is always there; the web tools only when the reader switched them on.
+ * viewer and the notes are always there; the web tools only when the reader
+ * switched them on.
  */
-export function toolsFor(web: { search: boolean; fetch: boolean }): Array<typeof VIEW_PAGE | typeof SEARCH | typeof FETCH> {
-  return [VIEW_PAGE, ...(web.search ? [SEARCH] : []), ...(web.fetch ? [FETCH] : [])]
+export function toolsFor(web: { search: boolean; fetch: boolean }): Array<{ name: string; description: string; input_schema: object }> {
+  return [VIEW_PAGE, NOTES, ...(web.search ? [SEARCH] : []), ...(web.fetch ? [FETCH] : [])]
 }
 
 /** How many results a search returns when the model does not say. */

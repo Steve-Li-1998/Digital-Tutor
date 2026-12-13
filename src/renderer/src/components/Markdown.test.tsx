@@ -96,4 +96,10 @@ describe('Markdown', () => {
   it('leaves bracketed numbers alone when the reply has no sources', () => {
     expect(renderToStaticMarkup(<Markdown text={'见 [1] 和 [2]'} />)).toContain('见 [1] 和 [2]')
   })
+  it('marks links to a page of the PDF and opens web links outside the app', () => {
+    const html = renderToStaticMarkup(<Markdown text={'见 [第 3 页](#page=3) 和 [论文](https://example.com/p) 以及 [别的](other.md)'} />)
+    expect(html).toContain('<a href="#page=3" class="page-link" title="跳到第 3 页">第 3 页</a>')
+    expect(html).toContain('<a href="https://example.com/p" target="_blank" rel="noreferrer">论文</a>')
+    expect(html).toContain('<a href="other.md">别的</a>')
+  })
 })

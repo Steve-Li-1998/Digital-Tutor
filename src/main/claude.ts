@@ -1,6 +1,6 @@
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
 import type { CacheSettings, Effort, ImageAttachment, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
-import { FETCH_TOOL, REQUEST, SEARCH_TOOL, VIEW_PAGE_TOOL } from './config'
+import { FETCH_TOOL, NOTES_TOOL, REQUEST, SEARCH_TOOL, VIEW_PAGE_TOOL } from './config'
 import { roleOf } from './store'
 
 // Adapter between the provider-neutral tree in the store and the Claude API.
@@ -67,12 +67,13 @@ export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
   }
   for (const step of steps) {
     if (!isAssistant(step)) continue
-    type Call = { type: string; name?: string; input?: { page?: unknown; query?: unknown; url?: unknown } }
+    type Call = { type: string; name?: string; input?: { page?: unknown; query?: unknown; url?: unknown; action?: unknown } }
     for (const block of (step.raw as { content: Call[] }).content) {
       if (block.type !== 'tool_use') continue
       if (block.name === VIEW_PAGE_TOOL && Number.isInteger(Number(block.input?.page))) add('page', String(block.input?.page))
       else if (block.name === SEARCH_TOOL) add('search', String(block.input?.query ?? '').trim())
       else if (block.name === FETCH_TOOL) add('fetch', String(block.input?.url ?? '').trim())
+      else if (block.name === NOTES_TOOL) add(block.input?.action === 'read' ? 'notes-read' : 'notes-write', ' ')
     }
   }
   if (actions.length) view.actions = actions

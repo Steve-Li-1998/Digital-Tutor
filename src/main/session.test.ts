@@ -5,6 +5,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import { describe, expect, it } from 'vitest'
 import type { StreamEvent } from '../shared/types'
 import { Session, type RunConfig } from './session'
+import { notesPathFor } from './notes'
 import { loadStore, storePathFor } from './store'
 
 interface SeenRequest {
@@ -769,9 +770,9 @@ describe('Session', () => {
       }
       const search = async (): Promise<never[]> => []
       const fetch = async (): Promise<{ url: string; text: string }> => ({ url: '', text: '' })
-      expect(await names({ search: null, fetch: null })).toEqual(['view_page'])
-      expect(await names({ search, fetch: null })).toEqual(['view_page', 'search_web'])
-      expect(await names({ search, fetch })).toEqual(['view_page', 'search_web', 'fetch_url'])
+      expect(await names({ search: null, fetch: null })).toEqual(['view_page', 'notes'])
+      expect(await names({ search, fetch: null })).toEqual(['view_page', 'notes', 'search_web'])
+      expect(await names({ search, fetch })).toEqual(['view_page', 'notes', 'search_web', 'fetch_url'])
     })
 
     it('numbers what comes from the web across a conversation, and resolves the numbers an answer cites', async () => {
@@ -864,6 +865,81 @@ describe('Session', () => {
       expect(answered.ok).toBe(true)
       expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true, content: '搜索服务返回了错误（HTTP 401）。' })
       expect(lastResults(seen[2])[0]).toMatchObject({ is_error: true, content: '这个工具现在不可用。' })
+    })
+  })
+
+  describe('notes', () => {
+    type Result = { tool_use_id: string; is_error?: boolean; content: unknown }
+    const lastResults = (request: SeenRequest): Result[] => request.messages[request.messages.length - 1].content as Result[]
+    const use = (name: string, input: Record<string, unknown> = {}) => ({ use: name, input })
+
+    it('opens with the notes on disk and always offers the notes tools', async () => {
+      const pdf = tmpPdf()
+      writeFileSync(notesPathFor(pdf), '# 我的笔记\n')
+      const seen: SeenRequest[] = []
+      const opened = Session.open(pdf, config())
+      expect(opened.result.notes).toBe('# 我的笔记\n')
+      await opened.session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
+      expect((seen[0].tools ?? []).map((t) => t.name)).toEqual(['view_page', 'notes'])
+    })
+
+    it('lets the model read, add to and change the notes, and tells the interface', async () => {
+      const pdf = tmpPdf()
+      const told: string[] = []
+      const { session } = Session.open(pdf, config(), () => {}, async () => null, (text) => told.push(text))
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const seen: SeenRequest[] = []
+      const script = [
+        use('notes', { action: 'read' }),
+        use('notes', { action: 'append', text: '学习率是 0.1。' }),
+        use('notes', { action: 'edit', old_text: '0.1', new_text: '0.01' }),
+        use('notes', { action: 'read' }),
+        'A1',
+      ]
+      const answered = await session.ask(fakeClient(script, seen), { page: 1, text: '记一下' }, noEmit)
+      expect(lastResults(seen[1])[0].content).toBe('笔记还是空的。')
+      expect(lastResults(seen[4])[0].content).toBe('学习率是 0.01。\n')
+      expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('学习率是 0.01。\n')
+      expect(told).toEqual(['学习率是 0.1。\n', '学习率是 0.01。\n'])
+      if (!answered.ok) throw new Error(answered.message)
+      expect(answered.value[1].actions?.map((a) => a.kind)).toEqual(['notes-read', 'notes-write'])
+    })
+
+    it('tells the model when an edit does not match, and leaves the notes alone', async () => {
+      const pdf = tmpPdf()
+      writeFileSync(notesPathFor(pdf), '原来的内容\n')
+      const { session } = Session.open(pdf, config())
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient([use('notes', { action: 'edit', old_text: '不存在', new_text: 'x' }), 'A1'], seen), { page: 1, text: 'Q' }, noEmit)
+      expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true })
+      expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('原来的内容\n')
+    })
+
+    it('rejects a call without a known action', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config())
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient([use('notes', { action: 'rewrite', text: 'x' }), 'A1'], seen), { page: 1, text: 'Q' }, noEmit)
+      expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true })
+      expect(existsSync(notesPathFor(pdf))).toBe(false)
+    })
+
+    it('saves the reader\'s edits, keeping what the model appended meanwhile', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config())
+      expect(session.saveNotes({ text: '我写的', base: '' })).toEqual({ ok: true, value: { text: '我写的', kept: true } })
+      // The model appends while the editor still holds the earlier text plus new typing.
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      await session.ask(fakeClient([use('notes', { action: 'append', text: 'AI 写的' }), 'A1'], []), { page: 1, text: 'Q' }, noEmit)
+      const saved = session.saveNotes({ text: '我写的，又改了', base: '我写的' })
+      expect(saved).toEqual({ ok: true, value: { text: '我写的，又改了\n\nAI 写的\n', kept: true } })
+      expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('我写的，又改了\n\nAI 写的\n')
+      // A change underneath that cannot be combined is not overwritten.
+      expect(session.saveNotes({ text: '过时的编辑', base: '完全不同的旧内容' })).toEqual({
+        ok: true, value: { text: '我写的，又改了\n\nAI 写的\n', kept: false },
+      })
     })
   })
 

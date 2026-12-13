@@ -475,3 +475,24 @@ button:disabled { cursor: default; }
 .usage-row.sub b { color: var(--ink-2); }
 .usage-row.total { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--border); }
 .usage-note { margin-top: 2px; font-size: 11px; line-height: 1.45; color: var(--ink-3); }
+
+/* ---- notes ---- */
+.notes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.notes-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--border); }
+.notes-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.notes-bar .tab { padding: 4px 12px; font-size: 12px; }
+.notes-view, .notes-empty { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; }
+.notes-empty p { margin: 0 0 8px; font-size: 13px; line-height: 1.6; }
+.notes-editor {
+  flex: 1; min-height: 0; resize: none; border: 0; outline: none; padding: 20px; background: var(--surface); color: var(--ink);
+  font-family: var(--mono); font-size: 13px; line-height: 1.65;
+}
+.notes-editor[readonly] { color: var(--ink-2); }
+.notes-notice { flex: none; margin: 0; padding: 8px 20px; background: #fdf6e3; border-bottom: 1px solid #ecd9a0; color: #6b4e00; font-size: 12px; line-height: 1.5; }
+.ai-body[hidden] { display: none; }
+
+/* A link to a page of the PDF. */
+.markdown a.page-link { padding: 0 5px; border-radius: 5px; background: var(--accent-soft); color: var(--accent-ink); text-decoration: none; cursor: pointer; white-space: nowrap; }
+.markdown a.page-link:hover { background: var(--accent); color: #fff; }
+.notes-tools { flex: none; display: flex; gap: 8px; padding: 8px 20px; border-bottom: 1px solid var(--border); }
+.notes-tools button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; font-size: 12px; }

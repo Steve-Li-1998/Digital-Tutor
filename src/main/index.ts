@@ -128,7 +128,9 @@ function registerIpc(): void {
   ipcMain.handle('openDocument', (_e, pdfPath: string): ApiResult<OpenResult> => {
     try {
       session?.close()
-      const opened = Session.open(pdfPath, runConfig, (model, usage) => usageLog.add(toRecord(model, usage)), renderPage)
+      const opened = Session.open(pdfPath, runConfig, (model, usage) => usageLog.add(toRecord(model, usage)), renderPage, (text) =>
+        window?.webContents.send('notesChanged', text),
+      )
       session = opened.session
       const paused = opensPaused(pausedPdfs.get(session.pdfPath), settings.get().generation.autoStart)
       return { ok: true, value: { ...opened.result, paused } }
@@ -159,6 +161,11 @@ function registerIpc(): void {
       }
     },
   )
+
+  ipcMain.handle('saveNotes', (_e, args: { text: string; base: string }): ApiResult<{ text: string; kept: boolean }> => {
+    if (!session) return NO_SESSION
+    return session.saveNotes({ text: String(args?.text ?? ''), base: String(args?.base ?? '') })
+  })
 
   ipcMain.handle('dropStaleThinking', (): ApiResult<true> => {
     if (!session) return NO_SESSION
