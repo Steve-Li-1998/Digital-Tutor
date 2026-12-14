@@ -23,7 +23,6 @@ export const en: Dictionary = {
   '当前这组 API 配置没有可用的密钥，或密钥无效。': 'The current API profile has no usable key, or its key is invalid.',
   打开设置: 'Open settings',
   '讲解生成已暂停：{error}': 'Generation has stopped: {error}',
-  重试: 'Retry',
   '只读模式，无法提问': 'Read-only: questions cannot be asked',
   '正在回答…': 'Answering…',
   '这一页的讲解生成后才能提问': 'Questions can be asked once this page has been explained',
@@ -37,7 +36,8 @@ export const en: Dictionary = {
     'The API refused this request: the thinking already in this part of the conversation was written with different tools (the app’s tools have been updated, or this PDF was explained before there were tools).',
   '继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。':
     'If you continue, the model can no longer read the earlier thinking of this part. The text of the explanations and answers is not affected, and the thinking can still be viewed in the interface. The choice is recorded in the PDF’s context file, and every later request of this part is handled the same way.',
-  '要继续吗？': 'Continue?',
+  '确认后，请重新发送刚才的问题。': 'Then send your question again.',
+  不带之前的思考继续: 'Continue without the earlier thinking',
   '删除这个问题、它的回答，以及后面的所有问答吗？它们会从文件中永久删除，无法恢复。':
     'Delete this question, its answer and every question and answer after it? They are removed from the file for good and cannot be restored.',
   '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
@@ -85,7 +85,6 @@ export const de: Dictionary = {
   '当前这组 API 配置没有可用的密钥，或密钥无效。': 'Das aktuelle API-Profil hat keinen verwendbaren API-Schlüssel, oder der Schlüssel ist ungültig.',
   打开设置: 'Einstellungen öffnen',
   '讲解生成已暂停：{error}': 'Die Erstellung wurde angehalten: {error}',
-  重试: 'Erneut versuchen',
   '只读模式，无法提问': 'Schreibgeschützt: keine Fragen möglich',
   '正在回答…': 'Antwort wird geschrieben…',
   '这一页的讲解生成后才能提问': 'Fragen sind möglich, sobald diese Seite erklärt ist',
@@ -99,7 +98,8 @@ export const de: Dictionary = {
     'Die API hat diese Anfrage abgelehnt: Die Überlegungen, die in diesem Abschnitt der Unterhaltung bereits stehen, sind mit anderen Werkzeugen entstanden (die Werkzeuge des Programms wurden aktualisiert, oder dieses PDF wurde erklärt, bevor es Werkzeuge gab).',
   '继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。':
     'Wenn Sie fortfahren, kann das Modell die bisherigen Überlegungen dieses Abschnitts nicht mehr lesen. Der Text der Erklärungen und Antworten bleibt unberührt, und die Überlegungen lassen sich in der Oberfläche weiterhin ansehen. Die Entscheidung wird in der Kontextdatei des PDFs vermerkt; alle späteren Anfragen dieses Abschnitts werden ebenso behandelt.',
-  '要继续吗？': 'Möchten Sie fortfahren?',
+  '确认后，请重新发送刚才的问题。': 'Senden Sie Ihre Frage danach erneut.',
+  不带之前的思考继续: 'Ohne die bisherigen Überlegungen fortfahren',
   '删除这个问题、它的回答，以及后面的所有问答吗？它们会从文件中永久删除，无法恢复。':
     'Diese Frage, ihre Antwort und alle folgenden Fragen und Antworten löschen? Sie werden endgültig aus der Datei entfernt und lassen sich nicht wiederherstellen.',
   '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':

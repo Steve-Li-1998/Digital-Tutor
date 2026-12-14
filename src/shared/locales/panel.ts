@@ -39,6 +39,7 @@ export const en: Dictionary = {
     'Finishing the page being written, then pausing. This page has no explanation yet.',
   '讲解还没有开始生成。': 'Generation of the explanations has not started yet.',
   '讲解生成已暂停，这一页还没有讲解。': 'Generation is paused; this page has no explanation yet.',
+  '讲解生成已中断，这一页还没有讲解。': 'Generation was interrupted; this page has no explanation yet.',
   开始生成: 'Start generating',
   继续生成: 'Resume generating',
   '这一页的讲解还没有生成。': 'The explanation of this page has not been generated yet.',
@@ -219,6 +220,8 @@ export const de: Dictionary = {
   '讲解还没有开始生成。': 'Die Erstellung der Erklärungen hat noch nicht begonnen.',
   '讲解生成已暂停，这一页还没有讲解。':
     'Die Erstellung ist pausiert; für diese Seite gibt es noch keine Erklärung.',
+  '讲解生成已中断，这一页还没有讲解。':
+    'Die Erstellung wurde unterbrochen; für diese Seite gibt es noch keine Erklärung.',
   开始生成: 'Erstellung starten',
   继续生成: 'Erstellung fortsetzen',
   '这一页的讲解还没有生成。': 'Die Erklärung dieser Seite wurde noch nicht erstellt.',

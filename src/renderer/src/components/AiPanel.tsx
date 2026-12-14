@@ -47,6 +47,8 @@ interface Props {
   summarizing: string | null
   onPause: () => void
   onResume: () => void
+  /** Tries again after generation stopped on an error. */
+  onRetry: () => void
   qa: QaView[]
   liveQuestion: LiveQuestion | null
   askError: string | null
@@ -175,10 +177,13 @@ export function AiPanel(props: Props) {
                 <Icon name="play" size={13} />
                 {generated === 0 ? t('开始') : t('继续')}
               </button>
+            ) : props.generationStopped ? (
+              <button className="gen-toggle" onClick={props.onRetry} aria-label={t('继续生成讲解')} title={t('继续生成讲解')}>
+                <Icon name="play" size={13} />
+                {t('继续')}
+              </button>
             ) : (
-              !props.generationStopped && (
-                <PauseButton generated={generated} numPages={numPages} segments={props.segments} onPause={props.onPause} onPauseAfterSegment={props.onPauseAfterSegment} />
-              )
+              <PauseButton generated={generated} numPages={numPages} segments={props.segments} onPause={props.onPause} onPauseAfterSegment={props.onPauseAfterSegment} />
             )}
           </div>
         )}
@@ -282,7 +287,7 @@ function PauseButton({ generated, numPages, segments, onPause, onPauseAfterSegme
   )
 }
 
-function Explain({ page, explanation, liveTrunk, generated, paused, pausing, onResume }: Props) {
+function Explain({ page, explanation, liveTrunk, generated, paused, pausing, generationStopped, onResume }: Props) {
   // Keyed by page so one page's folded/unfolded thinking does not carry over to the next.
   if (explanation) return <Reply key={page} reply={explanation} actions={<CopyButton text={explanation.text} />} />
   if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming waiting={liveTrunk.summarizing && t('正在为{pages}生成概述，这一页的讲解排在它之后…', { pages: liveTrunk.summarizing })} />
@@ -294,6 +299,14 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, onR
           <Icon name="play" size={13} />
           {generated === 0 ? t('开始生成') : t('继续生成')}
         </button>
+      </div>
+    )
+  }
+  // Stopped on an error: the reason is in the notice above, and the way on is the button in the header.
+  if (generationStopped) {
+    return (
+      <div className="placeholder">
+        <p>{t('讲解生成已中断，这一页还没有讲解。')}</p>
       </div>
     )
   }

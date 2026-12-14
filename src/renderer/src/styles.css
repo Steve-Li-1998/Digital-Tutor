@@ -159,6 +159,7 @@ button:disabled { cursor: default; }
 .notice { display: flex; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--bg-app); border: 1px solid var(--border); font-size: 13px; }
 .notice > .icon { margin-top: 3px; color: var(--ink-2); }
 .notice p { margin: 0 0 4px; }
+.notice .secondary { margin-top: 6px; }
 .notice.error { background: var(--danger-soft); border-color: #f4c7c3; }
 .notice.error > .icon { color: var(--danger); }
 

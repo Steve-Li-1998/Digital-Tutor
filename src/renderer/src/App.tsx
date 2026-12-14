@@ -46,6 +46,8 @@ export function App() {
   const [liveQuestion, setLiveQuestion] = useState<LiveQuestion | null>(null)
   const [genError, setGenError] = useState<string | null>(null)
   const [askError, setAskError] = useState<string | null>(null)
+  // The API refused thinking written under different tools, in generation or in a question; the reader decides in the notice.
+  const [staleThinking, setStaleThinking] = useState<'generation' | 'question' | null>(null)
   const [needKey, setNeedKey] = useState(false)
   const [run, setRun] = useState(0)
   // The reader interrupted automatic generation. The main process remembers this per PDF.
@@ -138,11 +140,17 @@ export function App() {
     setLiveQuestion(null)
     setGenError(null)
     setAskError(null)
+    setStaleThinking(null)
   }
 
   const openPath = async (path: string, keepPage = false): Promise<void> => {
     setOpening(true)
     setOpenError(null)
+    // From here the main process has another session than the one this window shows, until the new state is
+    // applied. A page asked for in between would be written there and never shown here: the loop for the old
+    // state stops, and none starts before the new one is in.
+    gen.current.token += 1
+    gen.current.opening = true
     try {
       const result = await window.tutor.openDocument(path)
       if (!result.ok) {
@@ -162,7 +170,9 @@ export function App() {
     } catch (error) {
       setOpenError(error instanceof Error ? error.message : String(error))
     } finally {
+      gen.current.opening = false
       setOpening(false)
+      kickRef.current()
     }
   }
 
@@ -224,7 +234,8 @@ export function App() {
   const live = useRef({ pdf, paused, readonly, target, stopAtSegment })
   live.current = { pdf, paused, readonly, target, stopAtSegment }
   // `token` changes whenever a document is (re)opened; a loop that started for an older one stops.
-  const gen = useRef({ running: false, failed: false, token: 0 })
+  // `opening`: a document is being (re)opened, and what the window shows is not yet what the main process holds.
+  const gen = useRef({ running: false, failed: false, token: 0, opening: false })
   const kickRef = useRef<() => void>(() => {})
 
   // The trunk generates itself: one page after another, up to the target. There is only ever one
@@ -233,7 +244,7 @@ export function App() {
     const g = gen.current
     const wanted = (): boolean => {
       const now = live.current
-      return !!now.pdf && !now.paused && !now.readonly && !g.failed && (now.stopAtSegment || trunkCount.current < now.target)
+      return !g.opening && !!now.pdf && !now.paused && !now.readonly && !g.failed && (now.stopAtSegment || trunkCount.current < now.target)
     }
     if (g.running || !wanted()) return
     g.running = true
@@ -242,12 +253,11 @@ export function App() {
       g.failed = true
       setGenError(message)
     }
-    // What to do about a request that failed. True: the reader agreed to drop stale thinking, ask again.
-    const again = async (result: { code: string; message: string }): Promise<boolean> => {
-      if (result.code === 'stale-thinking' && (await agreeToDropThinking())) return true
+    // A request failed: generation stops, and the notice says why and what can be done.
+    const stop = (result: { code: string; message: string }): void => {
+      if (result.code === 'stale-thinking') setStaleThinking('generation')
       if (result.code === 'auth') setNeedKey(true)
       fail(result.message)
-      return false
     }
     void (async () => {
       try {
@@ -266,7 +276,7 @@ export function App() {
                 if (token !== g.token) return
                 setLiveTrunk(null)
                 if (!summarized.ok) {
-                  if (await again(summarized)) continue
+                  stop(summarized)
                   return
                 }
               }
@@ -292,7 +302,7 @@ export function App() {
           if (token !== g.token) return
           setLiveTrunk(null)
           if (!result.ok) {
-            if (await again(result)) continue
+            stop(result)
             return
           }
           trunkCount.current = p
@@ -306,8 +316,10 @@ export function App() {
               const summarized = await window.tutor.summarizeSegment()
               if (token !== g.token) return
               setLiveTrunk(null)
-              // Agreed to drop stale thinking: the next page writes the summary on its way.
-              if (!summarized.ok && !(await again(summarized))) return
+              if (!summarized.ok) {
+                stop(summarized)
+                return
+              }
             }
           }
         }
@@ -324,18 +336,14 @@ export function App() {
   }, [pdf, readonly, run, paused, behind, stopAtSegment])
 
   /**
-   * Asks whether to go on after the API refused thinking written under different tools, and records a yes.
-   * Resolves true when the refused request can be sent again.
+   * The reader's yes in the notice after the API refused thinking written under different tools: it is recorded,
+   * and generation goes on. A refused question is for the reader to send again.
    */
-  const agreeToDropThinking = async (): Promise<boolean> => {
-    const yes = window.confirm(
-      [
-        t('接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。'),
-        t('继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。'),
-        t('要继续吗？'),
-      ].join('\n\n'),
-    )
-    return yes && (await window.tutor.dropStaleThinking()).ok
+  const dropStaleThinking = async (): Promise<void> => {
+    const from = staleThinking
+    if (!(await window.tutor.dropStaleThinking()).ok) return
+    setStaleThinking(null)
+    if (from === 'generation') retry()
   }
 
   const pause = async (): Promise<void> => {
@@ -344,6 +352,7 @@ export function App() {
     setStopAtSegment(false)
     setPaused(true)
     setGenError(null)
+    setStaleThinking((s) => (s === 'generation' ? null : s))
     // The main process remembers the pause for this PDF.
     await window.tutor.pauseGeneration()
   }
@@ -371,15 +380,16 @@ export function App() {
     const target = page
     const before = branches[target] ?? []
     setAskError(null)
+    setStaleThinking((s) => (s === 'question' ? null : s))
     setBranches((b) => ({ ...b, [target]: shown }))
     setLiveQuestion({ page: target, question, questionImages, thinking: '', text: '' })
-    let result = await call(target)
-    if (!result.ok && result.code === 'stale-thinking' && (await agreeToDropThinking())) result = await call(target)
+    const result = await call(target)
     setLiveQuestion(null)
     if (!result.ok) {
       if (result.code === 'auth') setNeedKey(true)
       // Stopped by the reader: not an error to report.
-      if (result.code !== 'aborted') setAskError(result.message)
+      if (result.code === 'stale-thinking') setStaleThinking('question')
+      else if (result.code !== 'aborted') setAskError(result.message)
       setBranches((b) => ({ ...b, [target]: before }))
       return false
     }
@@ -483,6 +493,7 @@ export function App() {
     gen.current.failed = false
     setGenError(null)
     setAskError(null)
+    setStaleThinking(null)
     setRun((r) => r + 1)
   }
 
@@ -583,14 +594,24 @@ export function App() {
           </div>
         </div>
       )}
-      {genError && !needKey && (
+      {staleThinking && (
+        <div className="notice error">
+          <Icon name="alert" size={16} />
+          <div>
+            <p>{t('接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。')}</p>
+            <p>{t('继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。')}</p>
+            {staleThinking === 'question' && <p>{t('确认后，请重新发送刚才的问题。')}</p>}
+            <button className="secondary" onClick={() => void dropStaleThinking()}>
+              {t('不带之前的思考继续')}
+            </button>
+          </div>
+        </div>
+      )}
+      {genError && !needKey && staleThinking !== 'generation' && (
         <div className="notice error">
           <Icon name="alert" size={16} />
           <div>
             <p>{t('讲解生成已暂停：{error}', { error: genError })}</p>
-            <button className="link" onClick={retry}>
-              {t('重试')}
-            </button>
           </div>
         </div>
       )}
@@ -680,6 +701,7 @@ export function App() {
           summarizing={liveTrunk?.summarizing ?? null}
           onPause={() => void pause()}
           onResume={resume}
+          onRetry={retry}
           qa={branches[page] ?? []}
           liveQuestion={liveQuestion}
           askError={askError}
