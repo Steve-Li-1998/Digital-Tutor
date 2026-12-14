@@ -563,7 +563,11 @@ button:disabled { cursor: default; }
 /* A drawn Mermaid diagram. */
 .mermaid-diagram { margin: 0 0 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow-x: auto; text-align: center; }
 .mermaid-diagram svg { max-width: 100%; height: auto; }
-.mermaid-error { margin: -4px 0 10px; font-size: 12px; }
+.mermaid-error, .figure-error { margin: -4px 0 10px; font-size: 12px; }
+/* An SVG drawing written in a reply. */
+.svg-figure { margin: 0 0 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow-x: auto; text-align: center; }
+/* A drawing without a size of its own takes the full width; it is kept from growing taller than a screenful. */
+.svg-figure img { max-width: 100%; height: auto; max-height: 520px; object-fit: contain; vertical-align: middle; }
 
 /* ---- the draggable line between two columns ---- */
 .splitter { flex: none; width: 1px; position: relative; z-index: 3; background: var(--border); cursor: col-resize; }

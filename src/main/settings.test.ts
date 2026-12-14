@@ -46,7 +46,8 @@ describe('normalize', () => {
   })
   it('moves a system prompt that was never changed to the new default, and keeps one the reader wrote', () => {
     for (const old of PREVIOUS_SYSTEM_PROMPTS) expect(normalize({ systemPrompt: old }).systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT)
-    expect(PREVIOUS_SYSTEM_PROMPTS).toHaveLength(4)
+    expect(PREVIOUS_SYSTEM_PROMPTS).toHaveLength(5)
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('```svg')
     // The default no longer names a language: it has a place for the one in the settings.
     expect(DEFAULT_SYSTEM_PROMPT).toContain('用{language}讲解')
     expect(fillSystemPrompt(DEFAULT_SYSTEM_PROMPT, 'Deutsch')).toContain('用Deutsch讲解')

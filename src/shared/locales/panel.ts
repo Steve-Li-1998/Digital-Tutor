@@ -174,6 +174,7 @@ export const en: Dictionary = {
   图表: 'Diagram',
   '这段 Mermaid 图表的语法有误，无法绘制，以上是它的源码。':
     'This Mermaid diagram has a syntax error and cannot be drawn; above is its source.',
+  '这段 SVG 有错误，无法显示，以上是它的源码。': 'This SVG has an error and cannot be shown; above is its source.',
 }
 
 export const de: Dictionary = {
@@ -351,4 +352,6 @@ export const de: Dictionary = {
   图表: 'Diagramm',
   '这段 Mermaid 图表的语法有误，无法绘制，以上是它的源码。':
     'Dieses Mermaid-Diagramm enthält einen Syntaxfehler und kann nicht gezeichnet werden; oben steht sein Quelltext.',
+  '这段 SVG 有错误，无法显示，以上是它的源码。':
+    'Dieses SVG enthält einen Fehler und kann nicht angezeigt werden; oben steht sein Quelltext.',
 }

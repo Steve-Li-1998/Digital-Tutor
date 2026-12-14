@@ -1,5 +1,6 @@
 import { isValidElement, memo, useContext, useEffect, useRef, useState, type ComponentProps } from 'react'
 import { MermaidDiagram } from './Mermaid'
+import { SvgFigure, svgIn } from './Svg'
 import { Icon } from './Icon'
 import ReactMarkdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
@@ -123,11 +124,15 @@ function codeIn(children: React.ReactNode, language: string): string | null {
   return String(children.props.children ?? '').replace(/\n$/, '')
 }
 
-/** A fenced block: a Mermaid diagram is drawn, anything else is shown as code. */
+/** A fenced block: a Mermaid diagram or an SVG drawing is drawn, anything else is shown as code. */
 function Fence(props: ComponentProps<'pre'> & { node?: unknown }) {
-  const diagram = codeIn(props.children, 'mermaid')
   const code = <CodeBlock {...props} />
-  return diagram === null ? code : <MermaidDiagram code={diagram} fallback={code} />
+  const diagram = codeIn(props.children, 'mermaid')
+  if (diagram !== null) return <MermaidDiagram code={diagram} fallback={code} />
+  // Models label a drawing `svg`, or `xml` / `html` for the same text.
+  const markup = codeIn(props.children, 'svg') ?? codeIn(props.children, 'xml') ?? codeIn(props.children, 'html')
+  const svg = markup === null ? null : svgIn(markup)
+  return svg === null ? code : <SvgFigure svg={svg} fallback={code} />
 }
 
 /** A code block, with a button in its corner that copies the code. */

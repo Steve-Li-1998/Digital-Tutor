@@ -66,8 +66,18 @@ const CHINESE_SYSTEM_PROMPT = `你是一位耐心的大学课程辅导老师，�
 
 PREVIOUS_SYSTEM_PROMPTS.push(CHINESE_SYSTEM_PROMPT)
 
+// The default from before drawings could be written as SVG.
+const MERMAID_ONLY_SYSTEM_PROMPT = CHINESE_SYSTEM_PROMPT.replace('用中文讲解', () => '用{language}讲解')
+
+PREVIOUS_SYSTEM_PROMPTS.push(MERMAID_ONLY_SYSTEM_PROMPT)
+
+const MERMAID_LINE = '只在图比文字更清楚时才用。\n'
+
 /** `{language}` is replaced with the language explanations are to be written in (see `fillSystemPrompt`). */
-export const DEFAULT_SYSTEM_PROMPT = CHINESE_SYSTEM_PROMPT.replace('用中文讲解', () => '用{language}讲解')
+export const DEFAULT_SYSTEM_PROMPT = MERMAID_ONLY_SYSTEM_PROMPT.replace(
+  MERMAID_LINE,
+  () => `${MERMAID_LINE}- 几何关系、坐标系、示意图这类 Mermaid 画不了的图，可以直接写 SVG：把完整的 <svg> 写在 \`\`\`svg 代码块里，带上 viewBox，界面会把它显示成图。图里的文字要写明颜色和字号，背景是浅色。\n`,
+)
 
 /** The language explanations are written in unless the reader names another. */
 export const DEFAULT_LANGUAGE = '中文'

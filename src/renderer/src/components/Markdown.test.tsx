@@ -113,4 +113,16 @@ describe('Markdown', () => {
     expect(html).toContain('<code class="language-mermaid">graph TD')
     expect(html).not.toContain('mermaid-error')
   })
+  it('shows a whole SVG block as a picture and an unfinished one as its source', () => {
+    const html = renderToStaticMarkup(<Markdown text={'```svg\n<svg viewBox="0 0 10 10"><script>alert(1)</script><circle r="4"/></svg>\n```'} />)
+    // Loaded as a picture, so nothing in it becomes part of the page; the namespace it left out is added.
+    expect(html).toContain('<div class="svg-figure"><img src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox')
+    expect(html).not.toContain('<script')
+    expect(html).not.toContain('<circle')
+    expect(renderToStaticMarkup(<Markdown text={'```xml\n<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>\n```'} />)).toContain('class="svg-figure"')
+    const unfinished = renderToStaticMarkup(<Markdown text={'```svg\n<svg viewBox="0 0 10 10"><circle r="4"/>\n```'} />)
+    expect(unfinished).not.toContain('svg-figure')
+    expect(unfinished).toContain('class="code-block"')
+    expect(renderToStaticMarkup(<Markdown text={'```xml\n<note>hi</note>\n```'} />)).not.toContain('svg-figure')
+  })
 })
