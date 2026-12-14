@@ -80,10 +80,18 @@ const DRAWINGS_ONLY_SYSTEM_PROMPT = MERMAID_ONLY_SYSTEM_PROMPT.replace(MERMAID_L
 
 PREVIOUS_SYSTEM_PROMPTS.push(DRAWINGS_ONLY_SYSTEM_PROMPT)
 
-/** `{language}` is replaced with the language explanations are to be written in (see `fillSystemPrompt`). */
-export const DEFAULT_SYSTEM_PROMPT = DRAWINGS_ONLY_SYSTEM_PROMPT.replace(
+// The default that told the model to write a formula on its own line between single dollar signs.
+const SINGLE_DOLLAR_SYSTEM_PROMPT = DRAWINGS_ONLY_SYSTEM_PROMPT.replace(
   SVG_LINE,
   () => `${SVG_LINE}- 要让学生自己动手改参数才看得明白的内容（比如拖动滑块看曲线怎么变），可以写一个交互演示：把一份完整的 HTML 文档（从 <!DOCTYPE html> 到 </html>，样式和脚本都写在文档里）放在 \`\`\`html 代码块里，界面会直接运行它。演示不能联网，也不能引用外部的脚本、样式、字体或图片，只能用原生 JavaScript 配合 canvas 或 SVG；宽度要跟随容器，背景是浅色。只在动手操作确实有助于理解时才用。\n`,
+)
+
+PREVIOUS_SYSTEM_PROMPTS.push(SINGLE_DOLLAR_SYSTEM_PROMPT)
+
+/** `{language}` is replaced with the language explanations are to be written in (see `fillSystemPrompt`). */
+export const DEFAULT_SYSTEM_PROMPT = SINGLE_DOLLAR_SYSTEM_PROMPT.replace(
+  '独立成行的公式写成 $...$。',
+  () => '独立成行的公式写成 $$...$$。',
 )
 
 /** The language explanations are written in unless the reader names another. */
