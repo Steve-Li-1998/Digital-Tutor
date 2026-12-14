@@ -1,0 +1,140 @@
+import type { Dictionary } from '../i18n'
+
+// What the main process says to the reader: why a request failed, why settings cannot be saved. What it
+// says to the model is not here: that is not translated.
+
+export const en: Dictionary = {
+  // Requests to an API
+  '{message}：{detail}': '{message}: {detail}',
+  已取消: 'Cancelled',
+  '接口拒绝了这个密钥（401）': 'The API rejected this key (401)',
+  '密钥有效，但没有权限（403）': 'The key is valid but lacks permission (403)',
+  '接口返回 404，通常是模型名或接口地址不对': 'The API returned 404, usually because the model name or the API address is wrong',
+  '请求过于频繁或额度不足（429）': 'Too many requests, or the quota is used up (429)',
+  '网络连接失败，请检查网络和接口地址后重试。': 'Could not connect. Check the network and the API address, then try again.',
+  '接口错误 {status}': 'API error {status}',
+  '这组 API 配置没有保存密钥，系统环境变量里也没有找到。': 'No key is saved for this API profile, and none was found in the environment variables.',
+  '接口报告这次生成失败，没有说明原因。': 'The API reported that this generation failed, without giving a reason.',
+  '接口返回了错误。': 'The API returned an error.',
+  '接口的回复没有正常结束。': 'The API’s reply did not end properly.',
+  '一次最多附 10 张图片。': 'At most 10 images can be attached at a time.',
+  '有一张图片的格式不受支持。': 'One of the images is in a format that is not supported.',
+
+  // Models
+  '这组配置还没有选模型，接口也没有列出任何模型。请在提问框下方的模型选择器里填写模型名。':
+    'No model has been chosen for this profile, and the API listed none. Enter a model name in the model picker below the question box.',
+  '这组配置还没有选模型，也没能从接口获取模型列表（{detail}）。请在提问框下方的模型选择器里填写模型名。':
+    'No model has been chosen for this profile, and the list of models could not be fetched from the API ({detail}). Enter a model name in the model picker below the question box.',
+  '找不到这组配置。': 'This profile could not be found.',
+  '完整 URL 只指向对话接口，无法从它获取模型列表，请手动填写模型。':
+    'A full URL only points to the chat endpoint, so the list of models cannot be fetched from it. Enter the model by hand.',
+
+  // Windows and PDFs
+  '还没有打开课件。': 'No PDF is open yet.',
+  '没有找到这个窗口。': 'This window could not be found.',
+  '打开 PDF 课件': 'Open PDF',
+  '这份课件已经在另一个窗口打开，已切换到那个窗口。': 'This PDF is already open in another window, which has been brought to the front.',
+
+  // Explanations and questions
+  '这份讲解是只读的。': 'These explanations are read-only.',
+  '正在生成中。': 'Generation is in progress.',
+  '第 {from} 页': 'page {from}',
+  '第 {from}–{to} 页': 'pages {from}–{to}',
+  '应生成第 {expected} 页，收到的是第 {page} 页。': 'Page {expected} was due, but page {page} was received.',
+  '找不到这个回答。': 'This answer could not be found.',
+  '找不到这个问题。': 'This question could not be found.',
+  '找不到这条消息。': 'This message could not be found.',
+  '上一个问题还在回答中。': 'The previous question is still being answered.',
+  '这一页的讲解还没有生成。': 'The explanation of this page has not been generated yet.',
+  '模型拒绝了这次请求，没有保存任何内容。': 'The model refused this request. Nothing was saved.',
+  '模型连续查看页面的次数过多，已停止，没有保存任何内容。':
+    'The model used its tools too many times in a row and was stopped. Nothing was saved.',
+  '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。':
+    'The API refused this request: the thinking already in this part of the conversation was written with different tools.',
+  '没有需要处理的请求。': 'There is no request to deal with.',
+
+  // Saving the settings
+  未命名: 'Unnamed',
+  '至少需要一组 API 配置。': 'At least one API profile is needed.',
+  '配置“{label}”的标识重复或为空。': 'The ID of profile “{label}” is empty or used twice.',
+  '每组配置都需要一个名称。': 'Every profile needs a name.',
+  '配置“{label}”的接口类型暂未支持。': 'The API type of profile “{label}” is not supported yet.',
+  '配置“{label}”选择了完整 URL，但没有填写地址。': 'Profile “{label}” is set to a full URL, but no address is entered.',
+  '配置“{label}”的地址不是有效的 http(s) 网址。': 'The address of profile “{label}” is not a valid http(s) URL.',
+  '请选择一组正在使用的配置。': 'Choose the profile to use.',
+  '不支持这个搜索服务。': 'This search service is not supported.',
+  '系统提示词不能为空。': 'The system prompt must not be empty.',
+  '用户提示词不能为空。': 'The user prompt must not be empty.',
+  '设置已经在另一个窗口修改过。请重新载入设置后再修改，以免覆盖那边的改动。':
+    'The settings have been changed in another window. Reload them before making changes, so that the changes made there are not overwritten.',
+}
+
+export const de: Dictionary = {
+  // Requests to an API
+  '{message}：{detail}': '{message}: {detail}',
+  已取消: 'Abgebrochen',
+  '接口拒绝了这个密钥（401）': 'Die API hat diesen API-Schlüssel abgelehnt (401)',
+  '密钥有效，但没有权限（403）': 'Der API-Schlüssel ist gültig, hat aber keine Berechtigung (403)',
+  '接口返回 404，通常是模型名或接口地址不对': 'Die API hat 404 gemeldet; meist stimmt der Modellname oder die API-Adresse nicht',
+  '请求过于频繁或额度不足（429）': 'Zu viele Anfragen, oder das Kontingent ist aufgebraucht (429)',
+  '网络连接失败，请检查网络和接口地址后重试。':
+    'Die Verbindung ist fehlgeschlagen. Bitte prüfen Sie das Netzwerk und die API-Adresse und versuchen Sie es erneut.',
+  '接口错误 {status}': 'API-Fehler {status}',
+  '这组 API 配置没有保存密钥，系统环境变量里也没有找到。':
+    'Für dieses API-Profil ist kein API-Schlüssel gespeichert, und in den Umgebungsvariablen wurde auch keiner gefunden.',
+  '接口报告这次生成失败，没有说明原因。': 'Die API hat gemeldet, dass diese Erstellung fehlgeschlagen ist, ohne einen Grund zu nennen.',
+  '接口返回了错误。': 'Die API hat einen Fehler gemeldet.',
+  '接口的回复没有正常结束。': 'Die Antwort der API wurde nicht ordnungsgemäß abgeschlossen.',
+  '一次最多附 10 张图片。': 'Es lassen sich höchstens 10 Bilder auf einmal anhängen.',
+  '有一张图片的格式不受支持。': 'Eines der Bilder hat ein Format, das nicht unterstützt wird.',
+
+  // Models
+  '这组配置还没有选模型，接口也没有列出任何模型。请在提问框下方的模型选择器里填写模型名。':
+    'Für dieses Profil ist noch kein Modell gewählt, und die API hat keines aufgelistet. Bitte tragen Sie den Modellnamen in der Modellauswahl unter dem Fragefeld ein.',
+  '这组配置还没有选模型，也没能从接口获取模型列表（{detail}）。请在提问框下方的模型选择器里填写模型名。':
+    'Für dieses Profil ist noch kein Modell gewählt, und die Modellliste ließ sich nicht von der API abrufen ({detail}). Bitte tragen Sie den Modellnamen in der Modellauswahl unter dem Fragefeld ein.',
+  '找不到这组配置。': 'Dieses Profil wurde nicht gefunden.',
+  '完整 URL 只指向对话接口，无法从它获取模型列表，请手动填写模型。':
+    'Eine vollständige URL verweist nur auf den Chat-Endpunkt; die Modellliste lässt sich darüber nicht abrufen. Bitte tragen Sie das Modell von Hand ein.',
+
+  // Windows and PDFs
+  '还没有打开课件。': 'Es ist noch kein PDF geöffnet.',
+  '没有找到这个窗口。': 'Dieses Fenster wurde nicht gefunden.',
+  '打开 PDF 课件': 'PDF öffnen',
+  '这份课件已经在另一个窗口打开，已切换到那个窗口。':
+    'Dieses PDF ist bereits in einem anderen Fenster geöffnet; dieses Fenster wurde in den Vordergrund geholt.',
+
+  // Explanations and questions
+  '这份讲解是只读的。': 'Diese Erklärungen sind schreibgeschützt.',
+  '正在生成中。': 'Die Erstellung läuft bereits.',
+  '第 {from} 页': 'Seite {from}',
+  '第 {from}–{to} 页': 'Seiten {from}–{to}',
+  '应生成第 {expected} 页，收到的是第 {page} 页。': 'Erwartet wurde Seite {expected}, eingegangen ist Seite {page}.',
+  '找不到这个回答。': 'Diese Antwort wurde nicht gefunden.',
+  '找不到这个问题。': 'Diese Frage wurde nicht gefunden.',
+  '找不到这条消息。': 'Diese Nachricht wurde nicht gefunden.',
+  '上一个问题还在回答中。': 'Die vorherige Frage wird noch beantwortet.',
+  '这一页的讲解还没有生成。': 'Die Erklärung dieser Seite wurde noch nicht erstellt.',
+  '模型拒绝了这次请求，没有保存任何内容。': 'Das Modell hat diese Anfrage abgelehnt. Es wurde nichts gespeichert.',
+  '模型连续查看页面的次数过多，已停止，没有保存任何内容。':
+    'Das Modell hat zu oft hintereinander Werkzeuge aufgerufen und wurde angehalten. Es wurde nichts gespeichert.',
+  '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。':
+    'Die API hat diese Anfrage abgelehnt: Die Überlegungen, die in diesem Abschnitt der Unterhaltung bereits stehen, sind mit anderen Werkzeugen entstanden.',
+  '没有需要处理的请求。': 'Es gibt keine Anfrage, die zu behandeln wäre.',
+
+  // Saving the settings
+  未命名: 'Unbenannt',
+  '至少需要一组 API 配置。': 'Mindestens ein API-Profil ist erforderlich.',
+  '配置“{label}”的标识重复或为空。': 'Die Kennung des Profils „{label}“ ist leer oder doppelt vergeben.',
+  '每组配置都需要一个名称。': 'Jedes Profil braucht einen Namen.',
+  '配置“{label}”的接口类型暂未支持。': 'Der API-Typ des Profils „{label}“ wird noch nicht unterstützt.',
+  '配置“{label}”选择了完整 URL，但没有填写地址。':
+    'Für das Profil „{label}“ ist eine vollständige URL gewählt, aber keine Adresse eingetragen.',
+  '配置“{label}”的地址不是有效的 http(s) 网址。': 'Die Adresse des Profils „{label}“ ist keine gültige http(s)-URL.',
+  '请选择一组正在使用的配置。': 'Bitte wählen Sie das Profil, das verwendet werden soll.',
+  '不支持这个搜索服务。': 'Dieser Suchdienst wird nicht unterstützt.',
+  '系统提示词不能为空。': 'Der System-Prompt darf nicht leer sein.',
+  '用户提示词不能为空。': 'Der Benutzer-Prompt darf nicht leer sein.',
+  '设置已经在另一个窗口修改过。请重新载入设置后再修改，以免覆盖那边的改动。':
+    'Die Einstellungen wurden in einem anderen Fenster geändert. Bitte laden Sie sie neu, bevor Sie etwas ändern, damit die dortigen Änderungen nicht überschrieben werden.',
+}

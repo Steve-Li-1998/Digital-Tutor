@@ -1,0 +1,347 @@
+import type { Dictionary } from '../i18n'
+
+// The settings page and the usage statistics on it.
+
+export const en: Dictionary = {
+  关闭设置: 'Close settings',
+  重新载入: 'Reload',
+  '设置已在另一个窗口修改。{reload}（这里未保存的修改会丢失）':
+    'The settings were changed in another window. {reload} (unsaved changes here will be lost)',
+  '正在保存…': 'Saving…',
+
+  // API profiles
+  'API 配置': 'API profiles',
+  '可以保存多组配置，生成讲解和回答问题时使用标记为“使用中”的那一组。模型在提问框下方选择。':
+    'You can save several profiles. The one marked "In use" is used to generate explanations and answer questions. The model is chosen below the question box.',
+  '配置 {n}': 'Profile {n}',
+  未命名: 'Unnamed',
+  使用中: 'In use',
+  添加配置: 'Add profile',
+  名称: 'Name',
+  接口类型: 'API type',
+  'OpenAI 兼容（Chat Completions）': 'OpenAI-compatible (Chat Completions)',
+  'OpenAI（Responses）': 'OpenAI (Responses)',
+  '{name}（暂未支持）': '{name} (not supported yet)',
+  'Anthropic 的 Messages 接口，以及兼容它的网关。': "Anthropic's Messages API, and gateways compatible with it.",
+  'OpenAI 的 Chat Completions 接口。OpenRouter、DeepSeek 等大多数其他服务也用这种格式。模型不支持推理时，请在模型选择器里关掉思考强度。':
+    "OpenAI's Chat Completions API. Most other services, such as OpenRouter and DeepSeek, use this format too. If the model does not support reasoning, turn off the reasoning effort in the model picker.",
+  'OpenAI 较新的 Responses 接口：能显示推理摘要，并把推理内容带到后面的请求里。其他服务大多不支持，一般只用于 OpenAI 官方。':
+    "OpenAI's newer Responses API: it can show reasoning summaries and carries the reasoning over into later requests. Most other services do not support it, so it is normally used only with OpenAI itself.",
+  地址类型: 'Address type',
+  '完整 URL': 'Full URL',
+  '留空使用官方地址 {url}': 'Leave empty to use the official address {url}',
+  '程序会在后面自动加上 {path}。': 'The app appends {path} automatically.',
+  '程序会在后面自动加上 {path}。地址通常以 /v1 结尾。': 'The app appends {path} automatically. The address usually ends in /v1.',
+  '请求会原样发到这个地址，不做任何拼接。': 'Requests are sent to this address exactly as it is; nothing is appended.',
+  'API Key': 'API key',
+  保存后将清除: 'Will be cleared when saved',
+  '输入新密钥以替换；留空则保持不变': 'Enter a new key to replace it; leave empty to keep it',
+  '未保存；留空则使用环境变量': 'None saved; leave empty to use the environment variable',
+  '密钥保存在系统凭据管理器里，不会写入设置文件。':
+    "The key is kept in the system's credential manager and is not written to the settings file.",
+  '已保存。密钥保存在系统凭据管理器里，不会写入设置文件。':
+    "Saved. The key is kept in the system's credential manager and is not written to the settings file.",
+  提示词缓存: 'Prompt cache',
+  '开启，保留': 'On, keep for',
+  缓存保留时间: 'How long the cache is kept',
+  '5 分钟': '5 minutes',
+  '1 小时': '1 hour',
+  '30 分钟': '30 minutes',
+  '12 小时': '12 hours',
+  '每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。保留 1 小时：写入缓存约为正常输入价格的 2 倍，适合两次提问之间经常隔很久的情况。中转接口不支持缓存参数并因此报错时，可以关掉。':
+    'Every request carries the screenshots and explanations of all earlier pages; once cached, these repeated parts are billed at about a tenth of the price. Kept for 1 hour: writing to the cache costs about 2 times the normal input price, which suits long gaps between two questions. If a proxy endpoint does not support the cache parameters and reports an error because of them, you can turn this off.',
+  '每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。保留 5 分钟：写入缓存约为正常输入价格的 1.25 倍；停顿超过 5 分钟后，前面的内容会按原价重新计费一次。中转接口不支持缓存参数并因此报错时，可以关掉。':
+    'Every request carries the screenshots and explanations of all earlier pages; once cached, these repeated parts are billed at about a tenth of the price. Kept for 5 minutes: writing to the cache costs about 1.25 times the normal input price; after a pause of more than 5 minutes, the earlier content is billed once more at the full price. If a proxy endpoint does not support the cache parameters and reports an error because of them, you can turn this off.',
+  '每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。保留 12 小时：写入缓存约为正常输入价格的 2.5 倍。这里的设置只支持 GPT-5.6 及以后的模型。更早的模型请保持“开启、30 分钟”：选 12 小时或关闭缓存会被接口拒绝。':
+    'Every request carries the screenshots and explanations of all earlier pages; once cached, these repeated parts are billed at about a tenth of the price. Kept for 12 hours: writing to the cache costs about 2.5 times the normal input price. These settings only work with GPT-5.6 and later models. For earlier models keep "on, 30 minutes": the API rejects 12 hours and a cache that is turned off.',
+  '每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。保留 30 分钟：写入缓存约为正常输入价格的 1.25 倍；这是 OpenAI 的默认行为，程序不发送任何缓存参数。这里的设置只支持 GPT-5.6 及以后的模型。更早的模型请保持“开启、30 分钟”：选 12 小时或关闭缓存会被接口拒绝。':
+    'Every request carries the screenshots and explanations of all earlier pages; once cached, these repeated parts are billed at about a tenth of the price. Kept for 30 minutes: writing to the cache costs about 1.25 times the normal input price; this is what OpenAI does by default, and the app sends no cache parameters. These settings only work with GPT-5.6 and later models. For earlier models keep "on, 30 minutes": the API rejects 12 hours and a cache that is turned off.',
+  '这种接口由服务端自动缓存，约保留 30 分钟，没有可以设置的开关和保留时间。':
+    'With this API the server caches automatically, for about 30 minutes; there is no switch or lifetime to set.',
+  设为使用中: 'Use this profile',
+  清除已保存的密钥: 'Clear the saved key',
+  删除这组配置: 'Delete this profile',
+
+  // Generation
+  讲解生成方式: 'How explanations are generated',
+  '讲解总是从第一页开始按顺序生成。这里决定什么时候开始，以及一次生成多少。':
+    'Explanations are always generated in order, starting from the first page. These settings decide when that starts and how much is generated at a time.',
+  打开课件后自动开始生成: 'Start generating automatically when a document is opened',
+  '一打开课件就开始生成，不需要操作。': 'Generation starts as soon as a document is opened; you do not have to do anything.',
+  '打开课件后什么都不生成，等你在讲解面板点“开始”才开始。对某份课件点过开始后，下次打开它会接着生成。':
+    'Nothing is generated when a document is opened until you click "Start" in the explanation panel. Once you have clicked Start for a document, generation continues the next time you open it.',
+  打开课件后生成全部页: 'Generate all pages when a document is opened',
+  '翻到哪一页都不用等，但没看的页也会花费用。': 'No waiting on any page, but pages you never look at cost money too.',
+  '按阅读进度生成，提前生成到当前页之后{n}页': 'Generate as I read, staying {n} pages ahead of the current page',
+  提前生成的页数: 'Number of pages generated ahead',
+  '只为读到的部分花费用。直接跳到后面的页时，需要先把中间的页补上，会等一会儿。':
+    'You only pay for the part you read. When you jump straight to a later page, the pages in between have to be generated first, which takes a while.',
+
+  // Segments
+  长课件分段: 'Segments for long documents',
+  '每次请求都要带上前面所有页的截图，页数多了会超出接口的大小限制，费用也越来越高。分段后，每讲完一段就让模型给这一段的每一页写一条概述，下一段从这些概述开始，不再带前面的截图。':
+    "Every request has to carry the screenshots of all earlier pages. With many pages this exceeds the API's size limit, and the cost keeps growing. With segments, the model writes a summary of each page of a segment once the segment has been explained, and the next segment starts from these summaries instead of the earlier screenshots.",
+  '每{n}页分一段并生成概述': 'Start a new segment every {n} pages and write summaries',
+  每段的页数: 'Pages per segment',
+  '新的一段开头附上上一段最后{n}页的截图和讲解原文':
+    'Begin each new segment with the screenshots and full explanations of the last {n} pages of the previous one',
+  附上的页数: 'Number of pages carried over',
+  '概述只写本段的页；后面的段开头带上前面各段的概述。附上的几页让讲解在分段处接得上，填 0 则只带概述。模型需要其他页的细节时，会自己取回那一页的截图。':
+    "The summaries cover only the segment's own pages; each later segment begins with the summaries of all segments before it. The pages carried over let the explanations connect across the break; enter 0 to carry only the summaries. When the model needs details of another page, it fetches that page's screenshot itself.",
+  '整份课件始终是一次对话。大约 150 页以上的课件会因为请求过大而无法继续生成。':
+    'The whole document always stays one conversation. For documents of more than about 150 pages, generation cannot continue because the request becomes too large.',
+  '修改只影响之后的分段，已经生成的内容不变。': 'Changes only affect later segments; what has already been generated stays as it is.',
+
+  // Web tools
+  联网工具: 'Web tools',
+  网页搜索: 'Web search',
+  关闭: 'Off',
+  '{name} API Key': '{name} API key',
+  '已保存，留空则不修改': 'Saved; leave empty to keep it',
+  保存后将清除已保存的密钥: 'The saved key will be cleared when saved',
+  填入后才会向模型提供搜索工具: 'The model is only given the search tool once a key is entered',
+  '密钥保存在系统凭据管理器里，不会写入设置文件。搜索词会发送给这家搜索服务。':
+    "The key is kept in the system's credential manager and is not written to the settings file. Search terms are sent to this search service.",
+  '已保存。密钥保存在系统凭据管理器里，不会写入设置文件。搜索词会发送给这家搜索服务。':
+    "Saved. The key is kept in the system's credential manager and is not written to the settings file. Search terms are sent to this search service.",
+  '每次搜索最多返回{n}条结果': 'Return at most {n} results per search',
+  每次搜索最多返回的结果条数: 'Maximum number of results per search',
+  '每次要几条由模型决定，这里是上限。条数越多，占用的上下文和费用越多。':
+    'The model decides how many it asks for each time; this is the upper limit. More results take up more context and cost more.',
+  允许读取网页: 'Allow reading web pages',
+  '模型可以打开搜索结果或你给出的网址，读取其中的文字（较长的页面只取开头）。只能访问公开的 http/https 网页，不能访问本机和内网地址。':
+    'The model can open search results or addresses you give it and read their text (only the beginning of longer pages). It can only reach public http/https pages, not addresses on this computer or the local network.',
+  '网页和搜索结果是不可信的内容，其中可能夹带诱导模型的文字，让它给出错误的回答，或再去访问别的网址。请留意模型联网后说的话。':
+    'Web pages and search results are untrusted content. They may contain text that steers the model into giving wrong answers or opening further addresses. Watch what the model says after it has used the web.',
+  '开关这里的工具会改变发给模型的工具列表。对已经生成了一部分的课件，这会让已有的上下文缓存不再命中（前文按原价重新计费一次），并可能使模型丢失之前的思考内容；遇到后一种情况时会先询问你。':
+    'Turning the tools here on or off changes the list of tools sent to the model. For a document that is already partly generated, the existing context cache then no longer hits (the earlier content is billed once more at the full price), and the model may lose its earlier reasoning; in the latter case you are asked first.',
+
+  // Prompts
+  提示词: 'Prompts',
+  '修改只影响之后新生成的内容。已经开始生成的课件，继续沿用它开始时的系统提示词。':
+    'Changes only affect what is generated from now on. A document whose generation has already started keeps the system prompt it started with.',
+  系统提示词: 'System prompt',
+  恢复默认: 'Restore default',
+  '用户提示词（每页随截图一起发送）': 'User prompt (sent with the screenshot of each page)',
+  '可以使用 {page}（当前页码）、{total}（总页数）和 {language}（界面语言的名字）。':
+    'You can use {page} (the current page number), {total} (the number of pages) and {language} (the name of the interface language).',
+
+  // Usage statistics
+  '1月': 'Jan',
+  '2月': 'Feb',
+  '3月': 'Mar',
+  '4月': 'Apr',
+  '5月': 'May',
+  '6月': 'Jun',
+  '7月': 'Jul',
+  '8月': 'Aug',
+  '9月': 'Sep',
+  '10月': 'Oct',
+  '11月': 'Nov',
+  '12月': 'Dec',
+  全部模型: 'All models',
+  全部时间: 'All time',
+  全年: 'Whole year',
+  '{year} 年': '{year}',
+  '{year} 年 {month} 月': '{month}/{year}',
+  '确定清除 {model} 的全部用量统计吗？这个操作无法撤销。': 'Clear all usage statistics for {model}? This cannot be undone.',
+  '确定清除所有模型的全部用量统计吗？这个操作无法撤销。': 'Clear all usage statistics for all models? This cannot be undone.',
+  '正在读取…': 'Loading…',
+  用量统计: 'Usage',
+  '这台电脑上通过本程序发出的请求所用的 token 数，按接口返回的数字统计。':
+    'The tokens used by requests sent through this app on this computer, counted from the numbers the API returns.',
+  模型: 'Model',
+  年份: 'Year',
+  月份: 'Month',
+  总用量: 'Total usage',
+  今日: 'Today',
+  tokens: 'tokens',
+  '{model} · 共 {count} tokens': '{model} · {count} tokens in total',
+  缓存命中率: 'Cache hit rate',
+  输入: 'Input',
+  输出: 'Output',
+  其中缓存读取: 'of which read from cache',
+  其中缓存写入: 'of which written to cache',
+  请求次数: 'Requests',
+  '每日活动 · {year} 年': 'Daily activity · {year}',
+  少: 'Less',
+  多: 'More',
+  '{date}：{count} tokens': '{date}: {count} tokens',
+  '{date}：没有用量': '{date}: no usage',
+  '清除 {model} 的统计': 'Clear statistics for {model}',
+  清除所选模型的统计: 'Clear statistics for the selected model',
+  清除全部模型的统计: 'Clear statistics for all models',
+}
+
+export const de: Dictionary = {
+  关闭设置: 'Einstellungen schließen',
+  重新载入: 'Neu laden',
+  '设置已在另一个窗口修改。{reload}（这里未保存的修改会丢失）':
+    'Die Einstellungen wurden in einem anderen Fenster geändert. {reload} (nicht gespeicherte Änderungen hier gehen verloren)',
+  '正在保存…': 'Wird gespeichert …',
+
+  // API profiles
+  'API 配置': 'API-Profile',
+  '可以保存多组配置，生成讲解和回答问题时使用标记为“使用中”的那一组。模型在提问框下方选择。':
+    'Sie können mehrere Profile speichern. Für Erklärungen und Antworten auf Fragen wird das mit „Aktiv“ markierte Profil verwendet. Das Modell wählen Sie unter dem Fragefeld.',
+  '配置 {n}': 'Profil {n}',
+  未命名: 'Unbenannt',
+  使用中: 'Aktiv',
+  添加配置: 'Profil hinzufügen',
+  名称: 'Name',
+  接口类型: 'API-Typ',
+  'OpenAI 兼容（Chat Completions）': 'OpenAI-kompatibel (Chat Completions)',
+  'OpenAI（Responses）': 'OpenAI (Responses)',
+  '{name}（暂未支持）': '{name} (noch nicht unterstützt)',
+  'Anthropic 的 Messages 接口，以及兼容它的网关。': 'Die Messages-API von Anthropic und dazu kompatible Gateways.',
+  'OpenAI 的 Chat Completions 接口。OpenRouter、DeepSeek 等大多数其他服务也用这种格式。模型不支持推理时，请在模型选择器里关掉思考强度。':
+    'Die Chat-Completions-API von OpenAI. Auch die meisten anderen Dienste wie OpenRouter oder DeepSeek verwenden dieses Format. Unterstützt das Modell kein Reasoning, schalten Sie den Denkaufwand in der Modellauswahl aus.',
+  'OpenAI 较新的 Responses 接口：能显示推理摘要，并把推理内容带到后面的请求里。其他服务大多不支持，一般只用于 OpenAI 官方。':
+    'Die neuere Responses-API von OpenAI: Sie kann Zusammenfassungen des Reasonings anzeigen und gibt das Reasoning an spätere Anfragen weiter. Die meisten anderen Dienste unterstützen sie nicht, sie wird daher in der Regel nur mit OpenAI selbst verwendet.',
+  地址类型: 'Adresstyp',
+  '完整 URL': 'Vollständige URL',
+  '留空使用官方地址 {url}': 'Leer lassen für die offizielle Adresse {url}',
+  '程序会在后面自动加上 {path}。': 'Das Programm hängt {path} automatisch an.',
+  '程序会在后面自动加上 {path}。地址通常以 /v1 结尾。': 'Das Programm hängt {path} automatisch an. Die Adresse endet in der Regel auf /v1.',
+  '请求会原样发到这个地址，不做任何拼接。': 'Anfragen werden unverändert an diese Adresse gesendet; es wird nichts angehängt.',
+  'API Key': 'API-Schlüssel',
+  保存后将清除: 'Wird beim Speichern gelöscht',
+  '输入新密钥以替换；留空则保持不变': 'Neuen Schlüssel eingeben, um ihn zu ersetzen; leer lassen, um ihn zu behalten',
+  '未保存；留空则使用环境变量': 'Keiner gespeichert; leer lassen, um die Umgebungsvariable zu verwenden',
+  '密钥保存在系统凭据管理器里，不会写入设置文件。':
+    'Der Schlüssel liegt in der Anmeldeinformationsverwaltung des Systems und wird nicht in die Einstellungsdatei geschrieben.',
+  '已保存。密钥保存在系统凭据管理器里，不会写入设置文件。':
+    'Gespeichert. Der Schlüssel liegt in der Anmeldeinformationsverwaltung des Systems und wird nicht in die Einstellungsdatei geschrieben.',
+  提示词缓存: 'Prompt-Cache',
+  '开启，保留': 'Ein, Aufbewahrung',
+  缓存保留时间: 'Aufbewahrungsdauer des Caches',
+  '5 分钟': '5 Minuten',
+  '1 小时': '1 Stunde',
+  '30 分钟': '30 Minuten',
+  '12 小时': '12 Stunden',
+  '每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。保留 1 小时：写入缓存约为正常输入价格的 2 倍，适合两次提问之间经常隔很久的情况。中转接口不支持缓存参数并因此报错时，可以关掉。':
+    'Jede Anfrage enthält die Screenshots und Erklärungen aller vorherigen Seiten; aus dem Cache werden diese wiederholten Teile zu etwa einem Zehntel des Preises berechnet. Aufbewahrung 1 Stunde: Das Schreiben in den Cache kostet etwa das 2-Fache des normalen Eingabepreises; geeignet, wenn zwischen zwei Fragen oft viel Zeit vergeht. Unterstützt ein Proxy-Dienst die Cache-Parameter nicht und meldet deshalb einen Fehler, können Sie den Cache ausschalten.',
+  '每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。保留 5 分钟：写入缓存约为正常输入价格的 1.25 倍；停顿超过 5 分钟后，前面的内容会按原价重新计费一次。中转接口不支持缓存参数并因此报错时，可以关掉。':
+    'Jede Anfrage enthält die Screenshots und Erklärungen aller vorherigen Seiten; aus dem Cache werden diese wiederholten Teile zu etwa einem Zehntel des Preises berechnet. Aufbewahrung 5 Minuten: Das Schreiben in den Cache kostet etwa das 1,25-Fache des normalen Eingabepreises; nach einer Pause von mehr als 5 Minuten wird der bisherige Inhalt einmal erneut zum vollen Preis berechnet. Unterstützt ein Proxy-Dienst die Cache-Parameter nicht und meldet deshalb einen Fehler, können Sie den Cache ausschalten.',
+  '每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。保留 12 小时：写入缓存约为正常输入价格的 2.5 倍。这里的设置只支持 GPT-5.6 及以后的模型。更早的模型请保持“开启、30 分钟”：选 12 小时或关闭缓存会被接口拒绝。':
+    'Jede Anfrage enthält die Screenshots und Erklärungen aller vorherigen Seiten; aus dem Cache werden diese wiederholten Teile zu etwa einem Zehntel des Preises berechnet. Aufbewahrung 12 Stunden: Das Schreiben in den Cache kostet etwa das 2,5-Fache des normalen Eingabepreises. Diese Einstellungen funktionieren nur mit GPT-5.6 und neueren Modellen. Lassen Sie es bei älteren Modellen bei „Ein, 30 Minuten“: 12 Stunden oder ein ausgeschalteter Cache werden von der API abgelehnt.',
+  '每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。保留 30 分钟：写入缓存约为正常输入价格的 1.25 倍；这是 OpenAI 的默认行为，程序不发送任何缓存参数。这里的设置只支持 GPT-5.6 及以后的模型。更早的模型请保持“开启、30 分钟”：选 12 小时或关闭缓存会被接口拒绝。':
+    'Jede Anfrage enthält die Screenshots und Erklärungen aller vorherigen Seiten; aus dem Cache werden diese wiederholten Teile zu etwa einem Zehntel des Preises berechnet. Aufbewahrung 30 Minuten: Das Schreiben in den Cache kostet etwa das 1,25-Fache des normalen Eingabepreises; das ist das Standardverhalten von OpenAI, das Programm sendet keine Cache-Parameter. Diese Einstellungen funktionieren nur mit GPT-5.6 und neueren Modellen. Lassen Sie es bei älteren Modellen bei „Ein, 30 Minuten“: 12 Stunden oder ein ausgeschalteter Cache werden von der API abgelehnt.',
+  '这种接口由服务端自动缓存，约保留 30 分钟，没有可以设置的开关和保留时间。':
+    'Bei dieser API legt der Server den Cache automatisch an und bewahrt ihn etwa 30 Minuten auf; es gibt weder einen Schalter noch eine einstellbare Dauer.',
+  设为使用中: 'Dieses Profil verwenden',
+  清除已保存的密钥: 'Gespeicherten Schlüssel löschen',
+  删除这组配置: 'Dieses Profil löschen',
+
+  // Generation
+  讲解生成方式: 'Erzeugung der Erklärungen',
+  '讲解总是从第一页开始按顺序生成。这里决定什么时候开始，以及一次生成多少。':
+    'Erklärungen werden immer der Reihe nach ab der ersten Seite erzeugt. Hier legen Sie fest, wann das beginnt und wie viel auf einmal erzeugt wird.',
+  打开课件后自动开始生成: 'Nach dem Öffnen eines Dokuments automatisch mit dem Erzeugen beginnen',
+  '一打开课件就开始生成，不需要操作。': 'Das Erzeugen beginnt, sobald ein Dokument geöffnet wird; Sie müssen nichts tun.',
+  '打开课件后什么都不生成，等你在讲解面板点“开始”才开始。对某份课件点过开始后，下次打开它会接着生成。':
+    'Nach dem Öffnen eines Dokuments wird nichts erzeugt, bis Sie im Erklärungsbereich auf „Starten“ klicken. Haben Sie das für ein Dokument einmal getan, wird beim nächsten Öffnen weiter erzeugt.',
+  打开课件后生成全部页: 'Nach dem Öffnen eines Dokuments alle Seiten erzeugen',
+  '翻到哪一页都不用等，但没看的页也会花费用。': 'Keine Wartezeit auf irgendeiner Seite, aber auch Seiten, die Sie nie ansehen, kosten Geld.',
+  '按阅读进度生成，提前生成到当前页之后{n}页': 'Beim Lesen erzeugen, mit {n} Seiten Vorsprung vor der aktuellen Seite',
+  提前生成的页数: 'Anzahl der im Voraus erzeugten Seiten',
+  '只为读到的部分花费用。直接跳到后面的页时，需要先把中间的页补上，会等一会儿。':
+    'Sie zahlen nur für den Teil, den Sie lesen. Springen Sie direkt zu einer späteren Seite, müssen zuerst die Seiten dazwischen erzeugt werden; das dauert einen Moment.',
+
+  // Segments
+  长课件分段: 'Abschnitte für lange Dokumente',
+  '每次请求都要带上前面所有页的截图，页数多了会超出接口的大小限制，费用也越来越高。分段后，每讲完一段就让模型给这一段的每一页写一条概述，下一段从这些概述开始，不再带前面的截图。':
+    'Jede Anfrage muss die Screenshots aller vorherigen Seiten enthalten. Bei vielen Seiten überschreitet das die Größenbeschränkung der API, und die Kosten steigen immer weiter. Mit Abschnitten schreibt das Modell nach jedem erklärten Abschnitt eine Zusammenfassung zu jeder seiner Seiten; der nächste Abschnitt beginnt mit diesen Zusammenfassungen statt mit den früheren Screenshots.',
+  '每{n}页分一段并生成概述': 'Alle {n} Seiten einen neuen Abschnitt beginnen und Zusammenfassungen erstellen',
+  每段的页数: 'Seiten pro Abschnitt',
+  '新的一段开头附上上一段最后{n}页的截图和讲解原文':
+    'Jedem neuen Abschnitt die Screenshots und vollständigen Erklärungen der letzten {n} Seiten des vorherigen voranstellen',
+  附上的页数: 'Anzahl der übernommenen Seiten',
+  '概述只写本段的页；后面的段开头带上前面各段的概述。附上的几页让讲解在分段处接得上，填 0 则只带概述。模型需要其他页的细节时，会自己取回那一页的截图。':
+    'Die Zusammenfassungen behandeln nur die Seiten des jeweiligen Abschnitts; jeder spätere Abschnitt beginnt mit den Zusammenfassungen aller Abschnitte davor. Die übernommenen Seiten sorgen dafür, dass die Erklärungen am Übergang anschließen; mit 0 werden nur die Zusammenfassungen übernommen. Braucht das Modell Einzelheiten einer anderen Seite, ruft es deren Screenshot selbst ab.',
+  '整份课件始终是一次对话。大约 150 页以上的课件会因为请求过大而无法继续生成。':
+    'Das ganze Dokument bleibt immer eine einzige Unterhaltung. Bei Dokumenten mit mehr als etwa 150 Seiten kann nicht weiter erzeugt werden, weil die Anfrage zu groß wird.',
+  '修改只影响之后的分段，已经生成的内容不变。': 'Änderungen wirken sich nur auf spätere Abschnitte aus; bereits Erzeugtes bleibt unverändert.',
+
+  // Web tools
+  联网工具: 'Web-Werkzeuge',
+  网页搜索: 'Websuche',
+  关闭: 'Aus',
+  '{name} API Key': 'API-Schlüssel für {name}',
+  '已保存，留空则不修改': 'Gespeichert; leer lassen, um ihn zu behalten',
+  保存后将清除已保存的密钥: 'Der gespeicherte Schlüssel wird beim Speichern gelöscht',
+  填入后才会向模型提供搜索工具: 'Erst mit einem Schlüssel erhält das Modell das Suchwerkzeug',
+  '密钥保存在系统凭据管理器里，不会写入设置文件。搜索词会发送给这家搜索服务。':
+    'Der Schlüssel liegt in der Anmeldeinformationsverwaltung des Systems und wird nicht in die Einstellungsdatei geschrieben. Suchbegriffe werden an diesen Suchdienst gesendet.',
+  '已保存。密钥保存在系统凭据管理器里，不会写入设置文件。搜索词会发送给这家搜索服务。':
+    'Gespeichert. Der Schlüssel liegt in der Anmeldeinformationsverwaltung des Systems und wird nicht in die Einstellungsdatei geschrieben. Suchbegriffe werden an diesen Suchdienst gesendet.',
+  '每次搜索最多返回{n}条结果': 'Pro Suche höchstens {n} Ergebnisse',
+  每次搜索最多返回的结果条数: 'Höchstzahl der Ergebnisse pro Suche',
+  '每次要几条由模型决定，这里是上限。条数越多，占用的上下文和费用越多。':
+    'Wie viele es jeweils anfordert, entscheidet das Modell; dies ist die Obergrenze. Mehr Ergebnisse belegen mehr Kontext und kosten mehr.',
+  允许读取网页: 'Lesen von Webseiten erlauben',
+  '模型可以打开搜索结果或你给出的网址，读取其中的文字（较长的页面只取开头）。只能访问公开的 http/https 网页，不能访问本机和内网地址。':
+    'Das Modell kann Suchergebnisse oder von Ihnen genannte Adressen öffnen und deren Text lesen (bei längeren Seiten nur den Anfang). Erreichbar sind nur öffentliche http/https-Seiten, keine Adressen auf diesem Computer oder im lokalen Netzwerk.',
+  '网页和搜索结果是不可信的内容，其中可能夹带诱导模型的文字，让它给出错误的回答，或再去访问别的网址。请留意模型联网后说的话。':
+    'Webseiten und Suchergebnisse sind nicht vertrauenswürdige Inhalte. Sie können Text enthalten, der das Modell dazu verleitet, falsche Antworten zu geben oder weitere Adressen aufzurufen. Achten Sie darauf, was das Modell sagt, nachdem es das Web genutzt hat.',
+  '开关这里的工具会改变发给模型的工具列表。对已经生成了一部分的课件，这会让已有的上下文缓存不再命中（前文按原价重新计费一次），并可能使模型丢失之前的思考内容；遇到后一种情况时会先询问你。':
+    'Das Ein- oder Ausschalten der Werkzeuge hier ändert die Werkzeugliste, die an das Modell gesendet wird. Bei einem bereits teilweise erzeugten Dokument trifft der vorhandene Kontext-Cache dann nicht mehr (der bisherige Inhalt wird einmal erneut zum vollen Preis berechnet), und das Modell kann seine früheren Überlegungen verlieren; im letzteren Fall werden Sie vorher gefragt.',
+
+  // Prompts
+  提示词: 'Prompts',
+  '修改只影响之后新生成的内容。已经开始生成的课件，继续沿用它开始时的系统提示词。':
+    'Änderungen wirken sich nur auf künftig Erzeugtes aus. Ein Dokument, dessen Erzeugung bereits begonnen hat, behält den System-Prompt, mit dem es begonnen wurde.',
+  系统提示词: 'System-Prompt',
+  恢复默认: 'Standard wiederherstellen',
+  '用户提示词（每页随截图一起发送）': 'Benutzer-Prompt (wird mit dem Screenshot jeder Seite gesendet)',
+  '可以使用 {page}（当前页码）、{total}（总页数）和 {language}（界面语言的名字）。':
+    'Sie können {page} (die aktuelle Seitenzahl), {total} (die Gesamtzahl der Seiten) und {language} (den Namen der Oberflächensprache) verwenden.',
+
+  // Usage statistics
+  '1月': 'Jan',
+  '2月': 'Feb',
+  '3月': 'Mär',
+  '4月': 'Apr',
+  '5月': 'Mai',
+  '6月': 'Jun',
+  '7月': 'Jul',
+  '8月': 'Aug',
+  '9月': 'Sep',
+  '10月': 'Okt',
+  '11月': 'Nov',
+  '12月': 'Dez',
+  全部模型: 'Alle Modelle',
+  全部时间: 'Gesamter Zeitraum',
+  全年: 'Ganzes Jahr',
+  '{year} 年': '{year}',
+  '{year} 年 {month} 月': '{month}/{year}',
+  '确定清除 {model} 的全部用量统计吗？这个操作无法撤销。':
+    'Die gesamte Nutzungsstatistik für {model} löschen? Das kann nicht rückgängig gemacht werden.',
+  '确定清除所有模型的全部用量统计吗？这个操作无法撤销。':
+    'Die gesamte Nutzungsstatistik aller Modelle löschen? Das kann nicht rückgängig gemacht werden.',
+  '正在读取…': 'Wird geladen …',
+  用量统计: 'Nutzung',
+  '这台电脑上通过本程序发出的请求所用的 token 数，按接口返回的数字统计。':
+    'Die Token, die Anfragen dieses Programms auf diesem Computer verbraucht haben, gezählt nach den Angaben der API.',
+  模型: 'Modell',
+  年份: 'Jahr',
+  月份: 'Monat',
+  总用量: 'Gesamtnutzung',
+  今日: 'Heute',
+  tokens: 'Token',
+  '{model} · 共 {count} tokens': '{model} · insgesamt {count} Token',
+  缓存命中率: 'Cache-Trefferquote',
+  输入: 'Eingabe',
+  输出: 'Ausgabe',
+  其中缓存读取: 'davon aus dem Cache gelesen',
+  其中缓存写入: 'davon in den Cache geschrieben',
+  请求次数: 'Anfragen',
+  '每日活动 · {year} 年': 'Tägliche Aktivität · {year}',
+  少: 'Weniger',
+  多: 'Mehr',
+  '{date}：{count} tokens': '{date}: {count} Token',
+  '{date}：没有用量': '{date}: keine Nutzung',
+  '清除 {model} 的统计': 'Statistik für {model} löschen',
+  清除所选模型的统计: 'Statistik des gewählten Modells löschen',
+  清除全部模型的统计: 'Statistik aller Modelle löschen',
+}

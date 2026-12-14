@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { SettingsDraft } from '../shared/types'
-import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, fillPagePrompt, PREVIOUS_SYSTEM_PROMPTS } from './config'
+import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, fillPagePrompt, fillSystemPrompt, PREVIOUS_SYSTEM_PROMPTS } from './config'
 import { SettingsStore, defaultSettings, normalize, validateDraft, type SecretStore } from './settings'
 
 class MemorySecrets implements SecretStore {
@@ -24,6 +24,7 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     activeProfileId: 'proxy',
     systemPrompt: 'S',
     pagePrompt: 'page {page}/{total}',
+    locale: 'system',
     generation: { mode: 'ahead', ahead: 3, autoStart: true },
     summary: { enabled: true, every: 40, keep: 0 },
     web: { search: 'off', maxResults: 5, fetch: false },
@@ -45,7 +46,14 @@ describe('normalize', () => {
   })
   it('moves a system prompt that was never changed to the new default, and keeps one the reader wrote', () => {
     for (const old of PREVIOUS_SYSTEM_PROMPTS) expect(normalize({ systemPrompt: old }).systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT)
-    expect(PREVIOUS_SYSTEM_PROMPTS).toHaveLength(3)
+    expect(PREVIOUS_SYSTEM_PROMPTS).toHaveLength(4)
+    // The default no longer names a language: it has a place for the one in the settings.
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('用{language}讲解')
+    expect(fillSystemPrompt(DEFAULT_SYSTEM_PROMPT, 'Deutsch')).toContain('用Deutsch讲解')
+    expect(fillPagePrompt('{page}/{total} in {language}', 2, 9, 'English')).toBe('2/9 in English')
+    expect(normalize({}).locale).toBe('system')
+    expect(normalize({ locale: 'de' }).locale).toBe('de')
+    expect(normalize({ locale: 'klingon' }).locale).toBe('system')
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Mermaid')
     expect(DEFAULT_SYSTEM_PROMPT).not.toContain('当前时间')
     expect(normalize({ systemPrompt: PREVIOUS_SYSTEM_PROMPTS[0] + '\n我加的一句' }).systemPrompt).toContain('我加的一句')

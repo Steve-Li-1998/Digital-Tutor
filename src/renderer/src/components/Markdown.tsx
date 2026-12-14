@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import type { Source } from '../../../shared/types'
 import { PageLinkContext, pageOfLink } from '../pageLink'
+import { t } from '../i18n'
 import { normalizeMath, siteName, splitCitations, splitLooseStrong, splitUnfinishedMath } from '../markdown'
 
 // A formula KaTeX cannot parse is shown as its LaTeX source in red instead of failing the whole reply.
@@ -97,7 +98,7 @@ function Link({ href, children, node: _node, ...rest }: ComponentProps<'a'> & { 
         {...rest}
         href={href}
         className="page-link"
-        title={`跳到第 ${page} 页`}
+        title={t('跳到第 {page} 页', { page })}
         onClick={(event) => {
           event.preventDefault()
           goto(page)
@@ -138,7 +139,7 @@ function CodeBlock({ children, node: _node, ...rest }: ComponentProps<'pre'> & {
     const timer = window.setTimeout(() => setCopied(false), 1500)
     return () => window.clearTimeout(timer)
   }, [copied])
-  const label = copied ? '已复制' : '复制代码'
+  const label = copied ? t('已复制') : t('复制代码')
   return (
     <div className="code-block">
       <pre {...rest} ref={pre}>

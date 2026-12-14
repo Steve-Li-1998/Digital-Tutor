@@ -7,12 +7,14 @@ import type {
   ApiResult, DocState, SegmentState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
 import { envKey, makeBackend, type Backend } from './backend'
-import { NO_KEY, classifyError } from './claude'
+import { classifyError, noKey } from './claude'
 import { PausedStore, opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS } from './config'
 import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
 import { SettingsStore, type SecretStore, type StoredProfile } from './settings'
+import { LANGUAGE_NAMES } from '../shared/i18n'
+import { locale, setLocale, t } from './i18n'
 import { UsageLog, recordOf } from './usage'
 import { applyChoice, choiceOf, type Choice, pdfArgument, pdfKey } from './windows'
 
@@ -110,10 +112,9 @@ function hasKey(pane: Pane): boolean {
 async function ensureModel(pane: Pane): Promise<string | null> {
   const profile = profileOf(pane)
   if (profile.model) return null
-  const manual = '请在提问框下方的模型选择器里填写模型名。'
   try {
     const first = (await getClient(pane).models())[0]
-    if (!first) return `这组配置还没有选模型，接口也没有列出任何模型。${manual}`
+    if (!first) return t('这组配置还没有选模型，接口也没有列出任何模型。请在提问框下方的模型选择器里填写模型名。')
     // Another window may have been given one for this profile meanwhile.
     if (!profileOf(pane).model) {
       settings.select(profile.id, first.id)
@@ -122,7 +123,7 @@ async function ensureModel(pane: Pane): Promise<string | null> {
     }
     return null
   } catch (error) {
-    return `这组配置还没有选模型，也没能从接口获取模型列表（${classifyError(error).message}）。${manual}`
+    return t('这组配置还没有选模型，也没能从接口获取模型列表（{detail}）。请在提问框下方的模型选择器里填写模型名。', { detail: classifyError(error).message })
   }
 }
 
@@ -134,12 +135,14 @@ const noModel = async (pane: Pane): Promise<{ ok: false; code: 'error'; message:
 
 function runConfig(pane: Pane): RunConfig {
   const { systemPrompt, pagePrompt, summary, web } = settings.get()
+  // `{language}` in the prompts is the language of the interface: a reader who wants another writes it there.
+  const language = LANGUAGE_NAMES[locale()]
   // The search tool is only offered when there is a key to search with.
   const provider = web.search === 'off' ? null : web.search
   const searchKey = provider && settings.searchKey(provider)
   const { name, model, effort, effortEnabled, cache } = profileOf(pane)
   return {
-    profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, cache, summary,
+    profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, language, cache, summary,
     web: {
       search: provider && searchKey ? (query, count, signal) =>
             // The model says how many it wants; the setting caps it.
@@ -155,7 +158,8 @@ const failure = (error: unknown): { ok: false; code: 'error'; message: string } 
   message: error instanceof Error ? error.message : String(error),
 })
 
-const NO_SESSION = { ok: false, code: 'error', message: '还没有打开课件。' } as const
+/** A function, so the message is in the language of the moment it is reported. */
+const noSession = (): { ok: false; code: 'error'; message: string } => ({ ok: false, code: 'error', message: t('还没有打开课件。') })
 
 /** Sends to a window's interface, unless the window is gone. */
 function send(pane: Pane, channel: string, payload: unknown): void {
@@ -170,6 +174,7 @@ const emitTo = (pane: Pane) => (event: StreamEvent): void => send(pane, 'stream'
  */
 function settingsChanged(from: Pane | undefined): SettingsView {
   clients.clear()
+  setLocale(settings.get().locale, app.getLocale())
   if (from) from.choice = choiceOf(settings.activeProfile())
   for (const pane of panes.values()) if (pane !== from) send(pane, 'settingsChanged', viewFor(pane))
   return viewFor(from)
@@ -199,8 +204,8 @@ function registerIpc(): void {
 
   ipcMain.handle('chooseModel', async (e): Promise<ApiResult<SettingsView>> => {
     const pane = paneOf(e)
-    if (!pane) return failure('没有找到这个窗口。')
-    if (!hasKey(pane)) return NO_KEY
+    if (!pane) return failure(t('没有找到这个窗口。'))
+    if (!hasKey(pane)) return noKey()
     return (await noModel(pane)) ?? { ok: true, value: viewFor(pane) }
   })
 
@@ -212,7 +217,7 @@ function registerIpc(): void {
     const pane = paneOf(e)
     if (!pane) return null
     const result = await dialog.showOpenDialog(pane.window, {
-      title: '打开 PDF 课件',
+      title: t('打开 PDF 课件'),
       properties: ['openFile'],
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
     })
@@ -228,12 +233,12 @@ function registerIpc(): void {
 
   ipcMain.handle('openDocument', (e, pdfPath: string): ApiResult<OpenResult> => {
     const pane = paneOf(e)
-    if (!pane) return NO_SESSION
+    if (!pane) return noSession()
     // Two windows writing one context file would not know of each other: the window that has it comes forward.
     const other = paneShowing(pdfPath)
     if (other && other !== pane) {
       show(other.window)
-      return { ok: false, code: 'error', message: '这份课件已经在另一个窗口打开，已切换到那个窗口。' }
+      return { ok: false, code: 'error', message: t('这份课件已经在另一个窗口打开，已切换到那个窗口。') }
     }
     try {
       pane.session?.close()
@@ -255,7 +260,7 @@ function registerIpc(): void {
 
   ipcMain.handle('resetDocument', (e): ApiResult<DocState> => {
     const session = paneOf(e)?.session
-    if (!session) return NO_SESSION
+    if (!session) return noSession()
     try {
       return { ok: true, value: session.reset() }
     } catch (error) {
@@ -267,8 +272,8 @@ function registerIpc(): void {
     'generatePage',
     async (e, args: { page: number; total: number; imageBase64: string }): Promise<ApiResult<PageView>> => {
       const pane = paneOf(e)
-      if (!pane?.session) return NO_SESSION
-      if (!hasKey(pane)) return NO_KEY
+      if (!pane?.session) return noSession()
+      if (!hasKey(pane)) return noKey()
       try {
         return (await noModel(pane)) ?? (await pane.session.generatePage(getClient(pane), args, emitTo(pane)))
       } catch (error) {
@@ -284,8 +289,8 @@ function registerIpc(): void {
 
   ipcMain.handle('summarizeSegment', async (e): Promise<ApiResult<true>> => {
     const pane = paneOf(e)
-    if (!pane?.session) return NO_SESSION
-    if (!hasKey(pane)) return NO_KEY
+    if (!pane?.session) return noSession()
+    if (!hasKey(pane)) return noKey()
     try {
       return (await noModel(pane)) ?? (await pane.session.summarizeSegment(getClient(pane), emitTo(pane)))
     } catch (error) {
@@ -297,13 +302,13 @@ function registerIpc(): void {
 
   ipcMain.handle('saveNotes', (e, args: { text: string; base: string }): ApiResult<{ text: string; kept: boolean }> => {
     const session = paneOf(e)?.session
-    if (!session) return NO_SESSION
+    if (!session) return noSession()
     return session.saveNotes({ text: String(args?.text ?? ''), base: String(args?.base ?? '') })
   })
 
   ipcMain.handle('dropStaleThinking', (e): ApiResult<true> => {
     const session = paneOf(e)?.session
-    if (!session) return NO_SESSION
+    if (!session) return noSession()
     try {
       return session.dropStaleThinking()
     } catch (error) {
@@ -330,8 +335,8 @@ function registerIpc(): void {
   ): void => {
     ipcMain.handle(channel, async (e, args: A): Promise<ApiResult<QaView[]>> => {
       const pane = paneOf(e)
-      if (!pane?.session) return NO_SESSION
-      if (!hasKey(pane)) return NO_KEY
+      if (!pane?.session) return noSession()
+      if (!hasKey(pane)) return noKey()
       try {
         return (await noModel(pane)) ?? (await run(pane.session, getClient(pane), args, emitTo(pane)))
       } catch (error) {
@@ -345,7 +350,7 @@ function registerIpc(): void {
 
   ipcMain.handle('deleteQuestion', (e, args: { page: number; questionId: string }): ApiResult<QaView[]> => {
     const session = paneOf(e)?.session
-    if (!session) return NO_SESSION
+    if (!session) return noSession()
     try {
       return session.deleteQuestion(args)
     } catch (error) {
@@ -357,7 +362,7 @@ function registerIpc(): void {
     'switchVersion',
     (e, args: { page: number; messageId: string; direction: -1 | 1 }): ApiResult<QaView[]> => {
       const session = paneOf(e)?.session
-      if (!session) return NO_SESSION
+      if (!session) return noSession()
       try {
         return session.switchVersion(args)
       } catch (error) {
@@ -381,9 +386,9 @@ function registerIpc(): void {
 
   ipcMain.handle('listModels', async (_e, profileId: string): Promise<ApiResult<ModelInfo[]>> => {
     const profile = settings.profile(profileId)
-    if (!profile) return failure('找不到这组配置。')
+    if (!profile) return failure(t('找不到这组配置。'))
     if (profile.urlMode === 'full' && profile.url.trim()) {
-      return failure('完整 URL 只指向对话接口，无法从它获取模型列表，请手动填写模型。')
+      return failure(t('完整 URL 只指向对话接口，无法从它获取模型列表，请手动填写模型。'))
     }
     try {
       return { ok: true, value: await makeBackend(profile, settings.keyOf(profileId)).models() }
@@ -471,6 +476,7 @@ else {
 void app.whenReady().then(() => {
   if (!first) return
   settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), keyring)
+  setLocale(settings.get().locale, app.getLocale())
   usageLog = new UsageLog(join(app.getPath('userData'), 'usage.jsonl'))
   pausedPdfs = new PausedStore(join(app.getPath('userData'), 'paused.json'))
   registerIpc()

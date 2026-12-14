@@ -2,6 +2,7 @@ import OpenAI, { type ClientOptions } from 'openai'
 import type { CacheSettings, Effort, StoreLine } from '../shared/types'
 import { apiOf, readReply, replyOf, type Reply } from './replies'
 import type { Delta, ToolDefinition } from './claude'
+import { t } from './i18n'
 
 // Adapter between the stored conversation and OpenAI's two APIs: Chat Completions, which most other
 // providers speak too, and Responses. Messages the app writes itself (pages, questions, tool results) are
@@ -263,10 +264,10 @@ export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<
     // The reasoning itself, where a provider sends that and no summary of it (DeepSeek).
     else if (event.type === 'response.reasoning_text.delta') args.onDelta({ kind: 'thinking', delta: event.delta })
     else if (event.type === 'response.completed' || event.type === 'response.incomplete') response = event.response
-    else if (event.type === 'response.failed') throw new Error(event.response.error?.message || '接口报告这次生成失败，没有说明原因。')
-    else if (event.type === 'error') throw new Error(event.message || '接口返回了错误。')
+    else if (event.type === 'response.failed') throw new Error(event.response.error?.message || t('接口报告这次生成失败，没有说明原因。'))
+    else if (event.type === 'error') throw new Error(event.message || t('接口返回了错误。'))
   }
-  if (!response) throw new Error('接口的回复没有正常结束。')
+  if (!response) throw new Error(t('接口的回复没有正常结束。'))
   // `role` is how the store tells a reply from the other lines.
   const raw = { role: 'assistant', ...(response as object) }
   return { raw, reply: readReply('openai-responses', raw) }

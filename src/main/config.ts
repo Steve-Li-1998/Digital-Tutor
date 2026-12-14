@@ -51,7 +51,8 @@ export const PREVIOUS_SYSTEM_PROMPTS = [
 - 学生只能看到你的回答和课件本身，看不到这段说明。`,
 ]
 
-export const DEFAULT_SYSTEM_PROMPT = `你是一位耐心的大学课程辅导老师，正在陪一名学生逐页学习一份 PDF 课件。
+// The default from when explanations were always in Chinese. It is an earlier default like the ones above.
+const CHINESE_SYSTEM_PROMPT = `你是一位耐心的大学课程辅导老师，正在陪一名学生逐页学习一份 PDF 课件。
 
 对话的形式：
 - 带有课件页面截图的消息，表示学生翻到了这一页。请讲解这一页：它在讲什么、为什么重要、和前面内容的联系；遇到公式就解释每个符号的含义和公式背后的直觉；遇到图表就说明怎么读。像老师讲课那样讲清楚，而不是复述页面上的文字。如果这一页只是标题页、目录或过渡页，简短说明即可。
@@ -63,11 +64,23 @@ export const DEFAULT_SYSTEM_PROMPT = `你是一位耐心的大学课程辅导老
 - 流程、结构、层次关系适合画图时，可以用 Mermaid：写在 \`\`\`mermaid 代码块里，界面会把它画成图。只在图比文字更清楚时才用。
 - 学生只能看到你的回答和课件本身，看不到这段说明。`
 
-/** `{page}` and `{total}` are replaced with the page number and page count. */
+PREVIOUS_SYSTEM_PROMPTS.push(CHINESE_SYSTEM_PROMPT)
+
+/** `{language}` is replaced with the language explanations are to be written in (see `fillSystemPrompt`). */
+export const DEFAULT_SYSTEM_PROMPT = CHINESE_SYSTEM_PROMPT.replace('用中文讲解', () => '用{language}讲解')
+
+/** The language explanations are written in unless the reader names another. */
+export const DEFAULT_LANGUAGE = '中文'
+
+export function fillSystemPrompt(template: string, language: string): string {
+  return template.replaceAll('{language}', () => language)
+}
+
+/** `{page}` and `{total}` are replaced with the page number and page count, `{language}` as in the system prompt. */
 export const DEFAULT_PAGE_PROMPT = '第 {page} 页，共 {total} 页。'
 
-export function fillPagePrompt(template: string, page: number, total: number): string {
-  return template.replaceAll('{page}', String(page)).replaceAll('{total}', String(total))
+export function fillPagePrompt(template: string, page: number, total: number, language: string = DEFAULT_LANGUAGE): string {
+  return template.replaceAll('{page}', String(page)).replaceAll('{total}', String(total)).replaceAll('{language}', () => language)
 }
 
 /** Names of the tools: a page of the PDF, the reader's notes, a web search, the text of a web page. */

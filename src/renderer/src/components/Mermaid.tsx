@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react'
+import { t } from '../i18n'
 
 type Mermaid = (typeof import('mermaid'))['default']
 let loading: Promise<Mermaid> | null = null
@@ -48,12 +49,12 @@ export function MermaidDiagram({ code, fallback }: { code: string; fallback: Rea
   }, [code, id])
 
   if (drawn?.code === code) {
-    return <div className="mermaid-diagram" role="img" aria-label="图表" dangerouslySetInnerHTML={{ __html: drawn.svg }} />
+    return <div className="mermaid-diagram" role="img" aria-label={t('图表')} dangerouslySetInnerHTML={{ __html: drawn.svg }} />
   }
   return (
     <>
       {fallback}
-      {failed && <p className="mermaid-error muted">这段 Mermaid 图表的语法有误，无法绘制，以上是它的源码。</p>}
+      {failed && <p className="mermaid-error muted">{t('这段 Mermaid 图表的语法有误，无法绘制，以上是它的源码。')}</p>}
     </>
   )
 }

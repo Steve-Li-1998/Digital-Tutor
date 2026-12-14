@@ -2,6 +2,7 @@ import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import type { CacheSettings, Effort, ImageAttachment, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
 import { FETCH_TOOL, NOTES_TOOL, REQUEST, SEARCH_TOOL, TIME_TOOL, VIEW_PAGE_TOOL, isTimeTag } from './config'
+import { t } from './i18n'
 import { apiOf, replyOf } from './replies'
 import { roleOf } from './store'
 
@@ -172,10 +173,10 @@ const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
  */
 export function questionContent(text: string, images: ImageAttachment[] = []): Anthropic.MessageParam['content'] {
   if (images.length === 0) return text
-  if (images.length > 10) throw new Error('一次最多附 10 张图片。')
+  if (images.length > 10) throw new Error(t('一次最多附 10 张图片。'))
   const blocks: Anthropic.ContentBlockParam[] = images.map((image) => {
     if (!IMAGE_TYPES.includes(image.mediaType) || typeof image.data !== 'string' || !image.data) {
-      throw new Error('有一张图片的格式不受支持。')
+      throw new Error(t('有一张图片的格式不受支持。'))
     }
     return { type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } }
   })
@@ -258,9 +259,11 @@ export type FailureCode = 'auth' | 'aborted' | 'error'
 /** What the API itself said went wrong, when it said anything. */
 function apiDetail(error: { error?: unknown; message: string }): string {
   const body = error.error as { error?: { message?: unknown } } | undefined
-  const detail = typeof body?.error?.message === 'string' ? body.error.message : error.message
-  return detail ? `：${detail}` : ''
+  return typeof body?.error?.message === 'string' ? body.error.message : error.message
 }
+
+/** A message for the reader, followed by the API's own words where there are any. */
+const withDetail = (message: string, detail: string): string => (detail ? t('{message}：{detail}', { message, detail }) : message)
 
 /**
  * Turns a failure into a code and a message for the reader. `auth` means the
@@ -269,20 +272,20 @@ function apiDetail(error: { error?: unknown; message: string }): string {
  */
 export function classifyError(error: unknown): { code: FailureCode; message: string } {
   if (error instanceof OpenAI.APIError) return classifyOpenAi(error)
-  if (error instanceof Anthropic.APIUserAbortError) return { code: 'aborted', message: '已取消' }
+  if (error instanceof Anthropic.APIUserAbortError) return { code: 'aborted', message: t('已取消') }
   if (error instanceof Anthropic.AuthenticationError) {
-    return { code: 'auth', message: `接口拒绝了这个密钥（401）${apiDetail(error)}` }
+    return { code: 'auth', message: withDetail(t('接口拒绝了这个密钥（401）'), apiDetail(error)) }
   }
   // The key was accepted but may not do this: usually the model or the endpoint is not available to it.
   if (error instanceof Anthropic.PermissionDeniedError) {
-    return { code: 'error', message: `密钥有效，但没有权限（403）${apiDetail(error)}` }
+    return { code: 'error', message: withDetail(t('密钥有效，但没有权限（403）'), apiDetail(error)) }
   }
   if (error instanceof Anthropic.NotFoundError) {
-    return { code: 'error', message: `接口返回 404，通常是模型名或接口地址不对${apiDetail(error)}` }
+    return { code: 'error', message: withDetail(t('接口返回 404，通常是模型名或接口地址不对'), apiDetail(error)) }
   }
-  if (error instanceof Anthropic.RateLimitError) return { code: 'error', message: `请求过于频繁或额度不足（429）${apiDetail(error)}` }
-  if (error instanceof Anthropic.APIConnectionError) return { code: 'error', message: '网络连接失败，请检查网络和接口地址后重试。' }
-  if (error instanceof Anthropic.APIError) return { code: 'error', message: `接口错误 ${error.status ?? ''}${apiDetail(error)}` }
+  if (error instanceof Anthropic.RateLimitError) return { code: 'error', message: withDetail(t('请求过于频繁或额度不足（429）'), apiDetail(error)) }
+  if (error instanceof Anthropic.APIConnectionError) return { code: 'error', message: t('网络连接失败，请检查网络和接口地址后重试。') }
+  if (error instanceof Anthropic.APIError) return { code: 'error', message: withDetail(t('接口错误 {status}', { status: error.status ?? '' }), apiDetail(error)) }
   return { code: 'error', message: error instanceof Error ? error.message : String(error) }
 }
 
@@ -290,19 +293,22 @@ export function classifyError(error: unknown): { code: FailureCode; message: str
 function classifyOpenAi(error: InstanceType<typeof OpenAI.APIError>): { code: FailureCode; message: string } {
   // Its body is the error object itself, where Anthropic's wraps it once more.
   const own = (error.error as { message?: unknown } | undefined)?.message
-  const detail = typeof own === 'string' && own ? `：${own}` : error.message ? `：${error.message}` : ''
-  if (error instanceof OpenAI.APIUserAbortError) return { code: 'aborted', message: '已取消' }
-  if (error instanceof OpenAI.AuthenticationError) return { code: 'auth', message: `接口拒绝了这个密钥（401）${detail}` }
-  if (error instanceof OpenAI.PermissionDeniedError) return { code: 'error', message: `密钥有效，但没有权限（403）${detail}` }
-  if (error instanceof OpenAI.NotFoundError) return { code: 'error', message: `接口返回 404，通常是模型名或接口地址不对${detail}` }
-  if (error instanceof OpenAI.RateLimitError) return { code: 'error', message: `请求过于频繁或额度不足（429）${detail}` }
-  if (error instanceof OpenAI.APIConnectionError) return { code: 'error', message: '网络连接失败，请检查网络和接口地址后重试。' }
-  return { code: 'error', message: `接口错误 ${error.status ?? ''}${detail}` }
+  const detail = typeof own === 'string' && own ? own : error.message || ''
+  if (error instanceof OpenAI.APIUserAbortError) return { code: 'aborted', message: t('已取消') }
+  if (error instanceof OpenAI.AuthenticationError) return { code: 'auth', message: withDetail(t('接口拒绝了这个密钥（401）'), detail) }
+  if (error instanceof OpenAI.PermissionDeniedError) return { code: 'error', message: withDetail(t('密钥有效，但没有权限（403）'), detail) }
+  if (error instanceof OpenAI.NotFoundError) return { code: 'error', message: withDetail(t('接口返回 404，通常是模型名或接口地址不对'), detail) }
+  if (error instanceof OpenAI.RateLimitError) return { code: 'error', message: withDetail(t('请求过于频繁或额度不足（429）'), detail) }
+  if (error instanceof OpenAI.APIConnectionError) return { code: 'error', message: t('网络连接失败，请检查网络和接口地址后重试。') }
+  return { code: 'error', message: withDetail(t('接口错误 {status}', { status: error.status ?? '' }), detail) }
 }
 
-/** The failure to report when a request cannot even be sent because no key is available. */
-export const NO_KEY = {
+/**
+ * The failure to report when a request cannot even be sent because no key is available. A function, so the
+ * message is in the language of the moment it is reported.
+ */
+export const noKey = (): { ok: false; code: 'auth'; message: string } => ({
   ok: false,
   code: 'auth',
-  message: '这组 API 配置没有保存密钥，系统环境变量里也没有找到。',
-} as const
+  message: t('这组 API 配置没有保存密钥，系统环境变量里也没有找到。'),
+})

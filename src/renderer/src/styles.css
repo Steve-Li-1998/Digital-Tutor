@@ -16,6 +16,10 @@
   --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
 }
 
+/* In a language written in Latin letters those come from a Latin font: a Chinese font draws quotation marks
+   and dashes a full character wide. Chinese inside the text still falls back to the Chinese fonts. */
+:root:lang(en), :root:lang(de) { --font: 'Inter', 'Segoe UI', system-ui, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {
@@ -174,8 +178,9 @@ button:disabled { cursor: default; }
 .thinking { margin-bottom: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-app); font-size: 13px; color: var(--ink-2); }
 .thinking summary { cursor: pointer; padding: 7px 12px; font-size: 12px; font-weight: 500; color: var(--ink-3); display: flex; align-items: center; gap: 6px; list-style: none; }
 .thinking summary::-webkit-details-marker { display: none; }
-.thinking summary::after { content: '展开'; margin-left: auto; font-weight: 400; }
-.thinking[open] summary::after { content: '收起'; }
+/* The two labels come from the element, in the interface's language. */
+.thinking summary::after { content: attr(data-show); margin-left: auto; font-weight: 400; }
+.thinking[open] summary::after { content: attr(data-hide); }
 .thinking .markdown { padding: 0 12px 10px; }
 
 /* ---- rendered Markdown ---- */
@@ -266,6 +271,8 @@ button:disabled { cursor: default; }
 }
 .picker-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .picker-row > span:first-child { flex: none; width: 64px; color: var(--ink-2); }
+/* The labels are longer in these languages ("Denkaufwand", "Reasoning effort"). */
+:root:lang(en) .picker-row > span:first-child, :root:lang(de) .picker-row > span:first-child { width: 112px; }
 .picker-row input[type='checkbox'] { flex: none; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .effort-slider:disabled { opacity: 0.45; cursor: default; }
 .effort-slider { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; }

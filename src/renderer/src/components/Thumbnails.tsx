@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react'
+import { t } from '../i18n'
 import type { Pdf } from '../pdf'
 import { usePageCanvas } from '../usePageCanvas'
 
@@ -27,7 +28,7 @@ export function Thumbnails({ pdf, numPages, current, generated, generating, aspe
     return () => window.clearTimeout(timer)
   }, [width])
   return (
-    <nav className="rail" aria-label="页面缩略图" style={{ width }}>
+    <nav className="rail" aria-label={t('页面缩略图')} style={{ width }}>
       {Array.from({ length: numPages }, (_, i) => i + 1).map((page) => (
         <Thumb
           key={page}
@@ -77,13 +78,13 @@ const Thumb = memo(function Thumb({ pdf, page, active, state, aspect, width, onS
     if (active) buttonRef.current?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
-  const label = state === 'done' ? '已讲解' : state === 'busy' ? '讲解生成中' : '等待生成'
+  const label = state === 'done' ? t('已讲解') : state === 'busy' ? t('讲解生成中') : t('等待生成')
   return (
     <button
       ref={buttonRef}
       className={active ? 'thumb active' : 'thumb'}
       onClick={() => onSelect(page)}
-      aria-label={`第 ${page} 页，${label}`}
+      aria-label={t('第 {page} 页，{label}', { page, label })}
       aria-current={active ? 'page' : undefined}
     >
       <span className="thumb-page" style={{ width: width, height: Math.round(width * aspect) }}>

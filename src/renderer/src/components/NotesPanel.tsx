@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { insertLink } from '../pageLink'
 import { Icon } from './Icon'
 import { Markdown } from './Markdown'
+import { t } from '../i18n'
 
 interface Props {
   /** The notes as Markdown. */
@@ -40,25 +41,25 @@ export function NotesPanel({ text, onChange, page, fileName, locked, notice }: P
         <span className="muted notes-file" title={fileName}>
           {fileName}
         </span>
-        <div className="tabs" role="tablist" aria-label="笔记的显示方式">
+        <div className="tabs" role="tablist" aria-label={t('笔记的显示方式')}>
           <button role="tab" aria-selected={!editing} className={editing ? 'tab' : 'tab on'} onClick={() => setEditing(false)}>
-            预览
+            {t('预览')}
           </button>
           <button role="tab" aria-selected={editing} className={editing ? 'tab on' : 'tab'} onClick={() => setEditing(true)}>
             <Icon name="pencil" size={13} />
-            编辑
+            {t('编辑')}
           </button>
         </div>
       </div>
       {editing && (
         <div className="notes-tools">
-          <button className="secondary" disabled={locked} onClick={() => insert({ page })} title="插入一个跳到当前页的链接">
+          <button className="secondary" disabled={locked} onClick={() => insert({ page })} title={t('插入一个跳到当前页的链接')}>
             <Icon name="book" size={13} />
-            链接到第 {page} 页
+            {t('链接到第 {page} 页', { page })}
           </button>
-          <button className="secondary" disabled={locked} onClick={() => insert('web')} title="插入一个网页链接；选中文字后点击会把它变成链接">
+          <button className="secondary" disabled={locked} onClick={() => insert('web')} title={t('插入一个网页链接；选中文字后点击会把它变成链接')}>
             <Icon name="globe" size={13} />
-            网页链接
+            {t('网页链接')}
           </button>
         </div>
       )}
@@ -70,21 +71,21 @@ export function NotesPanel({ text, onChange, page, fileName, locked, notice }: P
           value={text}
           readOnly={locked}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="用 Markdown 写笔记，公式用 $...$ 和 $$...$$，[第 3 页](#page=3) 是跳到课件第 3 页的链接。也可以在提问框里让 AI 把内容记到笔记里。"
+          placeholder={t('用 Markdown 写笔记，公式用 $...$ 和 $$...$$，[第 3 页](#page=3) 是跳到课件第 3 页的链接。也可以在提问框里让 AI 把内容记到笔记里。')}
           spellCheck={false}
-          aria-label="笔记内容"
+          aria-label={t('笔记内容')}
         />
       ) : empty ? (
         <div className="notes-empty muted">
-          <p>还没有笔记。</p>
-          <p>点“编辑”自己写，或者在下面的提问框里让 AI 帮你记，例如“把这一页的要点记到笔记里”。</p>
+          <p>{t('还没有笔记。')}</p>
+          <p>{t('点“编辑”自己写，或者在下面的提问框里让 AI 帮你记，例如“把这一页的要点记到笔记里”。')}</p>
         </div>
       ) : (
         <div className="notes-view">
           <Markdown text={text} />
         </div>
       )}
-      {editing && locked && <p className="notes-notice">AI 正在回答，可能会修改笔记，回答结束后才能继续编辑。</p>}
+      {editing && locked && <p className="notes-notice">{t('AI 正在回答，可能会修改笔记，回答结束后才能继续编辑。')}</p>}
     </div>
   )
 }

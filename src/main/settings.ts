@@ -5,7 +5,9 @@ import type {
 import { EFFORTS } from '../shared/types'
 import { fitCache } from '../shared/cache'
 import { PREVIOUS_SYSTEM_PROMPTS } from './config'
+import { LOCALES, type Locale, type LocaleSetting } from '../shared/i18n'
 import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
+import { t } from './i18n'
 
 /** Where API keys live. In the app this is the operating system's credential store. */
 export interface SecretStore {
@@ -21,6 +23,7 @@ export interface StoredSettings {
   profiles: StoredProfile[]
   activeProfileId: string
   systemPrompt: string
+  locale: LocaleSetting
   pagePrompt: string
   generation: GenerationSettings
   summary: SummarySettings
@@ -46,6 +49,7 @@ export function defaultSettings(): StoredSettings {
     profiles: [{ id: 'default', name: 'Anthropic', apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: '', effort: DEFAULT_EFFORT, effortEnabled: true }],
     activeProfileId: 'default',
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
+    locale: 'system',
     pagePrompt: DEFAULT_PAGE_PROMPT,
     // Nothing is generated (and nothing is spent) until the reader presses start, unless they opt in.
     generation: { mode: 'all', ahead: 3, autoStart: false },
@@ -106,6 +110,7 @@ export function normalize(raw: unknown): StoredSettings {
     systemPrompt:
       text(input.systemPrompt).trim() && !PREVIOUS_SYSTEM_PROMPTS.includes(text(input.systemPrompt)) ? text(input.systemPrompt) : base.systemPrompt,
     pagePrompt: text(input.pagePrompt).trim() ? text(input.pagePrompt) : base.pagePrompt,
+    locale: LOCALES.includes(input.locale as Locale) ? (input.locale as Locale) : 'system',
     generation: {
       mode: generation.mode === 'ahead' ? 'ahead' : 'all',
       ahead: Number.isFinite(ahead) ? Math.min(50, Math.max(0, ahead)) : base.generation.ahead,
@@ -126,16 +131,16 @@ export function normalize(raw: unknown): StoredSettings {
 
 /** Returns a message for the first problem in a draft, or null when it can be saved. */
 export function validateDraft(draft: SettingsDraft): string | null {
-  if (!Array.isArray(draft.profiles) || draft.profiles.length === 0) return '至少需要一组 API 配置。'
+  if (!Array.isArray(draft.profiles) || draft.profiles.length === 0) return t('至少需要一组 API 配置。')
   const ids = new Set<string>()
   for (const p of draft.profiles) {
-    const label = p.name?.trim() || '未命名'
-    if (!p.id?.trim() || ids.has(p.id)) return `配置“${label}”的标识重复或为空。`
+    const label = p.name?.trim() || t('未命名')
+    if (!p.id?.trim() || ids.has(p.id)) return t('配置“{label}”的标识重复或为空。', { label })
     ids.add(p.id)
-    if (!p.name?.trim()) return '每组配置都需要一个名称。'
-    if (!SUPPORTED_API_TYPES.includes(p.apiType)) return `配置“${label}”的接口类型暂未支持。`
+    if (!p.name?.trim()) return t('每组配置都需要一个名称。')
+    if (!SUPPORTED_API_TYPES.includes(p.apiType)) return t('配置“{label}”的接口类型暂未支持。', { label })
     const url = p.url?.trim() ?? ''
-    if (p.urlMode === 'full' && !url) return `配置“${label}”选择了完整 URL，但没有填写地址。`
+    if (p.urlMode === 'full' && !url) return t('配置“{label}”选择了完整 URL，但没有填写地址。', { label })
     if (url) {
       let parsed: URL | null = null
       try {
@@ -144,15 +149,15 @@ export function validateDraft(draft: SettingsDraft): string | null {
         parsed = null
       }
       if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) {
-        return `配置“${label}”的地址不是有效的 http(s) 网址。`
+        return t('配置“{label}”的地址不是有效的 http(s) 网址。', { label })
       }
     }
   }
-  if (!ids.has(draft.activeProfileId)) return '请选择一组正在使用的配置。'
+  if (!ids.has(draft.activeProfileId)) return t('请选择一组正在使用的配置。')
   const search = draft.web?.search
-  if (search && search !== 'off' && !SEARCH_PROVIDERS.includes(search)) return '不支持这个搜索服务。'
-  if (!draft.systemPrompt?.trim()) return '系统提示词不能为空。'
-  if (!draft.pagePrompt?.trim()) return '用户提示词不能为空。'
+  if (search && search !== 'off' && !SEARCH_PROVIDERS.includes(search)) return t('不支持这个搜索服务。')
+  if (!draft.systemPrompt?.trim()) return t('系统提示词不能为空。')
+  if (!draft.pagePrompt?.trim()) return t('用户提示词不能为空。')
   return null
 }
 
@@ -223,7 +228,7 @@ export class SettingsStore {
   /** Validates and saves a draft. Throws an Error with a user-facing message if it is invalid. */
   save(draft: SettingsDraft): SettingsView {
     if (draft.revision !== undefined && draft.revision !== this.revision) {
-      throw new Error('设置已经在另一个窗口修改过。请重新载入设置后再修改，以免覆盖那边的改动。')
+      throw new Error(t('设置已经在另一个窗口修改过。请重新载入设置后再修改，以免覆盖那边的改动。'))
     }
     const problem = validateDraft(draft)
     if (problem) throw new Error(problem)

@@ -1,0 +1,127 @@
+import type { Dictionary } from '../i18n'
+
+// The app's frame: the welcome page, the top bar, the PDF column with its thumbnails, and the notices.
+
+export const en: Dictionary = {
+  // Welcome page and top bar
+  '打开一份 PDF 课件，AI 会逐页为你讲解。': 'Open a PDF and the AI explains it to you page by page.',
+  '正在打开…': 'Opening…',
+  '打开 PDF 课件': 'Open PDF',
+  打开课件: 'Open PDF',
+  设置: 'Settings',
+  新窗口: 'New window',
+  '再开一个窗口（Ctrl+N）': 'Open another window (Ctrl+N)',
+  '新窗口（Ctrl+N）：再开一个窗口，打开另一份课件': 'New window (Ctrl+N): open another window for another PDF',
+  缩略图栏的宽度: 'Width of the thumbnail column',
+  讲解栏的宽度: 'Width of the explanation column',
+  '{label}（拖动调整，双击恢复默认）': '{label} (drag to resize, double-click to reset)',
+
+  // Notices
+  '课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。':
+    'The PDF was changed after its explanations were written, so they may no longer match it. It is read-only for now.',
+  重新生成: 'Regenerate',
+  '当前这组 API 配置没有可用的密钥，或密钥无效。': 'The current API profile has no usable key, or its key is invalid.',
+  打开设置: 'Open settings',
+  '讲解生成已暂停：{error}': 'Generation has stopped: {error}',
+  重试: 'Retry',
+  '只读模式，无法提问': 'Read-only: questions cannot be asked',
+  '正在回答…': 'Answering…',
+  '这一页的讲解生成后才能提问': 'Questions can be asked once this page has been explained',
+  '第 {p} 页渲染失败：{msg}': 'Page {p} could not be rendered: {msg}',
+  '笔记没有保存：{message}': 'The notes were not saved: {message}',
+  'AI 刚刚修改了笔记，已载入它修改后的内容；你最后输入的几个字没有保存。':
+    'The AI has just changed the notes, and its version has been loaded. The last few characters you typed were not saved.',
+
+  // Questions before something is done
+  '接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。':
+    'The API refused this request: the thinking already in this part of the conversation was written with different tools (the app’s tools have been updated, or this PDF was explained before there were tools).',
+  '继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。':
+    'If you continue, the model can no longer read the earlier thinking of this part. The text of the explanations and answers is not affected, and the thinking can still be viewed in the interface. The choice is recorded in the PDF’s context file, and every later request of this part is handled the same way.',
+  '要继续吗？': 'Continue?',
+  '删除这个问题、它的回答，以及后面的所有问答吗？它们会从文件中永久删除，无法恢复。':
+    'Delete this question, its answer and every question and answer after it? They are removed from the file for good and cannot be restored.',
+  '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
+    'Explanations will be generated anew for the whole PDF. The existing explanations and answers are kept as a renamed backup file. Continue?',
+
+  // PDF column
+  隐藏页面缩略图: 'Hide page thumbnails',
+  显示页面缩略图: 'Show page thumbnails',
+  页面缩略图: 'Page thumbnails',
+  上一页: 'Previous page',
+  下一页: 'Next page',
+  页码: 'Page number',
+  缩小: 'Zoom out',
+  放大: 'Zoom in',
+  '第 {page} 页，共 {numPages} 页': 'Page {page} of {numPages}',
+  '第 {page} 页，{label}': 'Page {page}, {label}',
+  已讲解: 'explained',
+  讲解生成中: 'explanation in progress',
+  等待生成: 'waiting',
+
+  // A failure to start
+  '程序启动失败：': 'The app failed to start:',
+  '预加载脚本没有加载（window.tutor 不存在），界面无法与主进程通信。':
+    'The preload script was not loaded (window.tutor does not exist), so the interface cannot talk to the main process.',
+}
+
+export const de: Dictionary = {
+  // Welcome page and top bar
+  '打开一份 PDF 课件，AI 会逐页为你讲解。': 'Öffnen Sie ein PDF, und die KI erklärt es Ihnen Seite für Seite.',
+  '正在打开…': 'Wird geöffnet…',
+  '打开 PDF 课件': 'PDF öffnen',
+  打开课件: 'PDF öffnen',
+  设置: 'Einstellungen',
+  新窗口: 'Neues Fenster',
+  '再开一个窗口（Ctrl+N）': 'Weiteres Fenster öffnen (Strg+N)',
+  '新窗口（Ctrl+N）：再开一个窗口，打开另一份课件': 'Neues Fenster (Strg+N): weiteres Fenster für ein anderes PDF öffnen',
+  缩略图栏的宽度: 'Breite der Miniaturansichten',
+  讲解栏的宽度: 'Breite der Erklärungsspalte',
+  '{label}（拖动调整，双击恢复默认）': '{label} (ziehen zum Anpassen, Doppelklick setzt zurück)',
+
+  // Notices
+  '课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。':
+    'Das PDF wurde geändert, nachdem die Erklärungen erstellt wurden; sie passen möglicherweise nicht mehr dazu. Es ist vorerst schreibgeschützt.',
+  重新生成: 'Neu erstellen',
+  '当前这组 API 配置没有可用的密钥，或密钥无效。': 'Das aktuelle API-Profil hat keinen verwendbaren API-Schlüssel, oder der Schlüssel ist ungültig.',
+  打开设置: 'Einstellungen öffnen',
+  '讲解生成已暂停：{error}': 'Die Erstellung wurde angehalten: {error}',
+  重试: 'Erneut versuchen',
+  '只读模式，无法提问': 'Schreibgeschützt: keine Fragen möglich',
+  '正在回答…': 'Antwort wird geschrieben…',
+  '这一页的讲解生成后才能提问': 'Fragen sind möglich, sobald diese Seite erklärt ist',
+  '第 {p} 页渲染失败：{msg}': 'Seite {p} konnte nicht dargestellt werden: {msg}',
+  '笔记没有保存：{message}': 'Die Notizen wurden nicht gespeichert: {message}',
+  'AI 刚刚修改了笔记，已载入它修改后的内容；你最后输入的几个字没有保存。':
+    'Die KI hat die Notizen soeben geändert; ihre Fassung wurde geladen. Die letzten von Ihnen eingegebenen Zeichen wurden nicht gespeichert.',
+
+  // Questions before something is done
+  '接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。':
+    'Die API hat diese Anfrage abgelehnt: Die Überlegungen, die in diesem Abschnitt der Unterhaltung bereits stehen, sind mit anderen Werkzeugen entstanden (die Werkzeuge des Programms wurden aktualisiert, oder dieses PDF wurde erklärt, bevor es Werkzeuge gab).',
+  '继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。':
+    'Wenn Sie fortfahren, kann das Modell die bisherigen Überlegungen dieses Abschnitts nicht mehr lesen. Der Text der Erklärungen und Antworten bleibt unberührt, und die Überlegungen lassen sich in der Oberfläche weiterhin ansehen. Die Entscheidung wird in der Kontextdatei des PDFs vermerkt; alle späteren Anfragen dieses Abschnitts werden ebenso behandelt.',
+  '要继续吗？': 'Möchten Sie fortfahren?',
+  '删除这个问题、它的回答，以及后面的所有问答吗？它们会从文件中永久删除，无法恢复。':
+    'Diese Frage, ihre Antwort und alle folgenden Fragen und Antworten löschen? Sie werden endgültig aus der Datei entfernt und lassen sich nicht wiederherstellen.',
+  '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
+    'Die Erklärungen werden für das gesamte PDF neu erstellt. Die bisherigen Erklärungen und Antworten bleiben als umbenannte Sicherungsdatei erhalten. Möchten Sie fortfahren?',
+
+  // PDF column
+  隐藏页面缩略图: 'Miniaturansichten ausblenden',
+  显示页面缩略图: 'Miniaturansichten einblenden',
+  页面缩略图: 'Miniaturansichten der Seiten',
+  上一页: 'Vorherige Seite',
+  下一页: 'Nächste Seite',
+  页码: 'Seitenzahl',
+  缩小: 'Verkleinern',
+  放大: 'Vergrößern',
+  '第 {page} 页，共 {numPages} 页': 'Seite {page} von {numPages}',
+  '第 {page} 页，{label}': 'Seite {page}, {label}',
+  已讲解: 'erklärt',
+  讲解生成中: 'Erklärung wird erstellt',
+  等待生成: 'wartet auf Erstellung',
+
+  // A failure to start
+  '程序启动失败：': 'Das Programm konnte nicht gestartet werden:',
+  '预加载脚本没有加载（window.tutor 不存在），界面无法与主进程通信。':
+    'Das Preload-Skript wurde nicht geladen (window.tutor existiert nicht); die Oberfläche kann nicht mit dem Hauptprozess kommunizieren.',
+}

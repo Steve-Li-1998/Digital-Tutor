@@ -1,5 +1,6 @@
 import { TTL_MS } from '../../shared/cache'
 import type { CacheActivity, CacheTtl, PageView, QaView } from '../../shared/types'
+import { t } from './i18n'
 
 /** The most recent reply that read from or wrote to the prompt cache. */
 export function lastCacheActivity(trunk: PageView[], branches: Record<number, QaView[]>): CacheActivity | null {
@@ -30,5 +31,5 @@ export function cacheStatus(activity: CacheActivity | null, ttl: CacheTtl, now: 
 export function formatRemaining(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000))
   const minutes = Math.floor(seconds / 60)
-  return minutes > 0 ? `${minutes} 分 ${seconds % 60} 秒` : `${seconds} 秒`
+  return minutes > 0 ? t('{minutes} 分 {seconds} 秒', { minutes, seconds: seconds % 60 }) : t('{seconds} 秒', { seconds })
 }

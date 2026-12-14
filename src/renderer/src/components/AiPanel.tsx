@@ -6,6 +6,7 @@ import { ImageStrip } from './ImageStrip'
 import { Icon } from './Icon'
 import { composeQuestion, inlineQuote, parseQuestion, selectionToText, type QuoteItem } from '../quote'
 import { Markdown } from './Markdown'
+import { t } from '../i18n'
 import { SelectionToolbar } from './SelectionToolbar'
 
 export interface LiveReply extends ReplyView {
@@ -128,12 +129,12 @@ export function AiPanel(props: Props) {
   return (
     <aside className="ai" style={{ width: props.width }}>
       <header className="ai-head">
-        <div className="tabs" role="tablist" aria-label="右侧显示的内容">
+        <div className="tabs" role="tablist" aria-label={t('右侧显示的内容')}>
           <button role="tab" aria-selected={tab === 'explain'} className={tab === 'explain' ? 'tab on' : 'tab'} onClick={() => setTab('explain')}>
-            第 {page} 页
+            {t('第 {page} 页', { page })}
           </button>
           <button role="tab" aria-selected={tab === 'notes'} className={tab === 'notes' ? 'tab on' : 'tab'} onClick={() => setTab('notes')}>
-            笔记
+            {t('笔记')}
           </button>
         </div>
         {!generationDone && numPages > 0 && (
@@ -141,24 +142,24 @@ export function AiPanel(props: Props) {
             {generationRunning && <Icon name="loader" size={14} spin />}
             {/* What is going on, then how far it got. The count is of finished pages, and says so; it sits by
                 the bar and is never cut short: in a narrow panel the words before it give way. */}
-            <span className="gen-text" title={generationRunning ? `正在讲第 ${generated + 1} 页` : undefined}>
+            <span className="gen-text" title={generationRunning ? t('正在讲第 {page} 页', { page: generated + 1 }) : undefined}>
               <span className="gen-state">
                 {props.summarizing
-                  ? '生成概述中 · '
+                  ? t('生成概述中 · ')
                   : props.pausing
-                    ? '本页后暂停 · '
+                    ? t('本页后暂停 · ')
                     : props.stopAtSegment
-                      ? '本段后暂停 · '
+                      ? t('本段后暂停 · ')
                     : props.paused
-                      ? generated === 0 ? '未开始 · ' : '已暂停 · '
+                      ? generated === 0 ? t('未开始 · ') : t('已暂停 · ')
                       : props.generationStopped
-                        ? '已中断 · '
+                        ? t('已中断 · ')
                         : props.generationIdle
                           ? ''
-                          : '讲解生成中 · '}
+                          : t('讲解生成中 · ')}
               </span>
               <span className="gen-count">
-                已完成 {generated} / {numPages}
+                {t('已完成 {n} / {total}', { n: generated, total: numPages })}
               </span>
             </span>
             <span className="bar">
@@ -168,11 +169,11 @@ export function AiPanel(props: Props) {
               <button
                 className="gen-toggle"
                 onClick={props.onResume}
-                aria-label={generated === 0 ? '开始生成讲解' : '继续生成讲解'}
-                title={props.paused ? (generated === 0 ? '开始生成讲解' : '继续生成讲解') : '不在本段结束时暂停，继续生成'}
+                aria-label={generated === 0 ? t('开始生成讲解') : t('继续生成讲解')}
+                title={props.paused ? (generated === 0 ? t('开始生成讲解') : t('继续生成讲解')) : t('不在本段结束时暂停，继续生成')}
               >
                 <Icon name="play" size={13} />
-                {generated === 0 ? '开始' : '继续'}
+                {generated === 0 ? t('开始') : t('继续')}
               </button>
             ) : (
               !props.generationStopped && (
@@ -250,19 +251,19 @@ function PauseButton({ generated, numPages, segments, onPause, onPauseAfterSegme
   }
   return (
     <span className="gen-pause" ref={box}>
-      <button className="gen-toggle" onClick={onPause} aria-label="暂停生成讲解" title="讲完当前这一页后暂停">
+      <button className="gen-toggle" onClick={onPause} aria-label={t('暂停生成讲解')} title={t('讲完当前这一页后暂停')}>
         <Icon name="pause" size={13} />
-        暂停
+        {t('暂停')}
       </button>
       {segments && (
-        <button className="gen-toggle gen-more" onClick={toggle} aria-label="更多暂停方式" aria-expanded={end !== null} title="更多暂停方式">
+        <button className="gen-toggle gen-more" onClick={toggle} aria-label={t('更多暂停方式')} aria-expanded={end !== null} title={t('更多暂停方式')}>
           <Icon name="chevron-down" size={13} />
         </button>
       )}
       {end !== null && end > 0 && (
         <div className="gen-menu" role="menu">
           {end > numPages ? (
-            <p className="muted">剩下的页不满一段，讲完就结束，不需要概述。</p>
+            <p className="muted">{t('剩下的页不满一段，讲完就结束，不需要概述。')}</p>
           ) : (
             <button
               role="menuitem"
@@ -271,8 +272,8 @@ function PauseButton({ generated, numPages, segments, onPause, onPauseAfterSegme
                 onPauseAfterSegment()
               }}
             >
-              <strong>{end > generated ? `讲到第 ${end} 页并生成概述后暂停` : '生成本段概述后暂停'}</strong>
-              <span className="muted">本段结束时暂停。之后再继续不需要重新发送这一段，隔多久都不多花钱。</span>
+              <strong>{end > generated ? t('讲到第 {page} 页并生成概述后暂停', { page: end }) : t('生成本段概述后暂停')}</strong>
+              <span className="muted">{t('本段结束时暂停。之后再继续不需要重新发送这一段，隔多久都不多花钱。')}</span>
             </button>
           )}
         </div>
@@ -284,14 +285,14 @@ function PauseButton({ generated, numPages, segments, onPause, onPauseAfterSegme
 function Explain({ page, explanation, liveTrunk, generated, paused, pausing, onResume }: Props) {
   // Keyed by page so one page's folded/unfolded thinking does not carry over to the next.
   if (explanation) return <Reply key={page} reply={explanation} actions={<CopyButton text={explanation.text} />} />
-  if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming waiting={liveTrunk.summarizing && `正在为${liveTrunk.summarizing}生成概述，这一页的讲解排在它之后…`} />
+  if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming waiting={liveTrunk.summarizing && t('正在为{pages}生成概述，这一页的讲解排在它之后…', { pages: liveTrunk.summarizing })} />
   if (paused) {
     return (
       <div className="placeholder">
-        <p>{pausing ? '正在讲完当前那一页，之后暂停。这一页还没有讲解。' : generated === 0 ? '讲解还没有开始生成。' : '讲解生成已暂停，这一页还没有讲解。'}</p>
+        <p>{pausing ? t('正在讲完当前那一页，之后暂停。这一页还没有讲解。') : generated === 0 ? t('讲解还没有开始生成。') : t('讲解生成已暂停，这一页还没有讲解。')}</p>
         <button className="secondary" onClick={onResume}>
           <Icon name="play" size={13} />
-          {generated === 0 ? '开始生成' : '继续生成'}
+          {generated === 0 ? t('开始生成') : t('继续生成')}
         </button>
       </div>
     )
@@ -301,8 +302,8 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, onR
   return (
     <div className="placeholder">
       <Icon name="loader" size={18} spin />
-      <p>这一页的讲解还没有生成。</p>
-      <p className="muted">{ahead > 0 ? `前面还有 ${ahead} 页在排队，会按顺序自动生成。` : '马上开始。'}</p>
+      <p>{t('这一页的讲解还没有生成。')}</p>
+      <p className="muted">{ahead > 1 ? t('前面还有 {n} 页在排队，会按顺序自动生成。', { n: ahead }) : ahead === 1 ? t('前面还有 1 页在排队，会按顺序自动生成。') : t('马上开始。')}</p>
     </div>
   )
 }
@@ -322,8 +323,8 @@ interface QaProps {
 function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDeleteQuestion, onSwitchVersion }: QaProps) {
   if (qa.length === 0 && !live) return error ? <p className="error-text">{error}</p> : null
   return (
-    <section className="qa" aria-label="这一页的问答">
-      <h3 className="qa-title">这一页的问答</h3>
+    <section className="qa" aria-label={t('这一页的问答')}>
+      <h3 className="qa-title">{t('这一页的问答')}</h3>
       {qa.map((message) =>
         message.role === 'user' ? (
           <Question
@@ -341,7 +342,7 @@ function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDe
             actions={
               <>
                 <VersionSwitch message={message} disabled={!canEdit} onSwitch={(direction) => onSwitchVersion(message.id, direction)} />
-                <IconButton icon="redo" label="重新生成这个回答" disabled={!canEdit} onClick={() => onRegenerate(message.id)} />
+                <IconButton icon="redo" label={t('重新生成这个回答')} disabled={!canEdit} onClick={() => onRegenerate(message.id)} />
                 <CopyButton text={message.text} />
               </>
             }
@@ -436,14 +437,14 @@ function Question({
               submit()
             }
           }}
-          aria-label="修改问题"
+          aria-label={t('修改问题')}
         />
         <div className="question-edit-actions">
           <button className="secondary" onClick={() => setEditing(false)}>
-            取消
+            {t('取消')}
           </button>
           <button className="primary small" onClick={submit} disabled={empty}>
-            重新提问
+            {t('重新提问')}
           </button>
         </div>
       </div>
@@ -459,7 +460,7 @@ function Question({
         <VersionSwitch message={message} disabled={!canEdit} onSwitch={onSwitch} />
         <IconButton
           icon="pencil"
-          label="修改问题"
+          label={t('修改问题')}
           disabled={!canEdit}
           onClick={() => {
             setDraft(parts.body)
@@ -469,7 +470,7 @@ function Question({
           }}
         />
         <CopyButton text={message.text} />
-        <IconButton icon="x" label="删除这个问题" disabled={!canEdit} onClick={onDelete} />
+        <IconButton icon="x" label={t('删除这个问题')} disabled={!canEdit} onClick={onDelete} />
       </div>
     </div>
   )
@@ -501,10 +502,10 @@ function QuoteChips({ items, onRemove }: { items: QuoteItem[]; onRemove: (index:
   return (
     <div className="ask-chips">
       {items.map((item, i) => (
-        <span className="ask-chip" key={i} title={item.note ? `${item.note}\n\n“${inlineQuote(item.quote)}”` : item.quote}>
+        <span className="ask-chip" key={i} title={item.note ? `${item.note}\n\n${t('“{text}”', { text: inlineQuote(item.quote) })}` : item.quote}>
           <Icon name="message" size={13} />
-          <span className="ask-chip-text">{item.note || `“${inlineQuote(item.quote)}”`}</span>
-          <button onClick={() => onRemove(i)} aria-label="移除这段引用" title="移除这段引用">
+          <span className="ask-chip-text">{item.note || t('“{text}”', { text: inlineQuote(item.quote) })}</span>
+          <button onClick={() => onRemove(i)} aria-label={t('移除这段引用')} title={t('移除这段引用')}>
             <Icon name="x" size={12} />
           </button>
         </span>
@@ -531,13 +532,13 @@ function VersionSwitch({ message, disabled, onSwitch }: { message: QaView; disab
   if (!versions) return null
   return (
     <span className="version-switch">
-      <button className="msg-btn" onClick={() => onSwitch(-1)} disabled={disabled || versions.index <= 1} aria-label="上一个版本" title="上一个版本">
+      <button className="msg-btn" onClick={() => onSwitch(-1)} disabled={disabled || versions.index <= 1} aria-label={t('上一个版本')} title={t('上一个版本')}>
         <Icon name="chevron-left" size={15} />
       </button>
-      <span aria-label={`第 ${versions.index} 个版本，共 ${versions.count} 个`}>
+      <span aria-label={t('第 {index} 个版本，共 {count} 个', { index: versions.index, count: versions.count })}>
         {versions.index} / {versions.count}
       </span>
-      <button className="msg-btn" onClick={() => onSwitch(1)} disabled={disabled || versions.index >= versions.count} aria-label="下一个版本" title="下一个版本">
+      <button className="msg-btn" onClick={() => onSwitch(1)} disabled={disabled || versions.index >= versions.count} aria-label={t('下一个版本')} title={t('下一个版本')}>
         <Icon name="chevron-right" size={15} />
       </button>
     </span>
@@ -560,7 +561,7 @@ function CopyButton({ text }: { text: string }) {
     const timer = window.setTimeout(() => setCopied(false), 1500)
     return () => window.clearTimeout(timer)
   }, [copied])
-  const label = copied ? '已复制' : '复制'
+  const label = copied ? t('已复制') : t('复制')
   return (
     <button
       className="msg-btn"
@@ -583,25 +584,25 @@ function UsageInfo({ usage, model }: { usage: ReplyUsage; model?: string }) {
   const n = (value: number): string => value.toLocaleString('en-US')
   return (
     <span className="usage-info">
-      <button className="icon-btn small" aria-label="这条回复的用量" aria-describedby={undefined}>
+      <button className="icon-btn small" aria-label={t('这条回复的用量')} aria-describedby={undefined}>
         <Icon name="info" size={15} />
       </button>
       <span className="usage-pop" role="tooltip">
-        <span className="usage-row"><span>输入</span><b>{n(input)}</b></span>
-        <span className="usage-row sub"><span>其中缓存读取</span><b>{n(usage.cacheRead)}</b></span>
-        <span className="usage-row sub"><span>其中缓存写入</span><b>{n(write)}</b></span>
-        <span className="usage-row"><span>输出</span><b>{n(usage.output)}</b></span>
-        {usage.requests > 1 && <span className="usage-row"><span>请求次数</span><b>{usage.requests}</b></span>}
+        <span className="usage-row"><span>{t('输入')}</span><b>{n(input)}</b></span>
+        <span className="usage-row sub"><span>{t('其中缓存读取')}</span><b>{n(usage.cacheRead)}</b></span>
+        <span className="usage-row sub"><span>{t('其中缓存写入')}</span><b>{n(write)}</b></span>
+        <span className="usage-row"><span>{t('输出')}</span><b>{n(usage.output)}</b></span>
+        {usage.requests > 1 && <span className="usage-row"><span>{t('请求次数')}</span><b>{usage.requests}</b></span>}
         <span className="usage-row total">
-          <span>{reported === undefined ? '费用（估算）' : '费用'}</span>
-          <b>{reported !== undefined ? String(Number(reported.toFixed(6))) : cost === null ? '未知' : formatCost(cost)}</b>
+          <span>{reported === undefined ? t('费用（估算）') : t('费用')}</span>
+          <b>{reported !== undefined ? String(Number(reported.toFixed(6))) : cost === null ? t('未知') : formatCost(cost)}</b>
         </span>
         <span className="usage-note">
           {reported !== undefined
-            ? '接口返回的实际费用，单位以接口为准（OpenRouter 用的是它的 credits）。'
+            ? t('接口返回的实际费用，单位以接口为准（OpenRouter 用的是它的 credits）。')
             : cost === null
-              ? '不认识这个模型的价格，无法估算。'
-              : '接口没有返回费用，这是按 Anthropic 官方标价估算的，单位为 token 和美元；中转接口的实际扣费可能不同。'}
+              ? t('不认识这个模型的价格，无法估算。')
+              : t('接口没有返回费用，这是按 Anthropic 官方标价估算的，单位为 token 和美元；中转接口的实际扣费可能不同。')}
         </span>
       </span>
     </span>
@@ -612,12 +613,13 @@ function UsageInfo({ usage, model }: { usage: ReplyUsage; model?: string }) {
 function actionNotes(actions: ToolAction[]): Array<{ icon: string; text: string; title?: string }> {
   const notes: Array<{ icon: string; text: string; title?: string }> = []
   const pages = actions.filter((a) => a.kind === 'page').map((a) => a.detail)
-  if (pages.length) notes.push({ icon: 'book', text: `查看了第 ${pages.join('、')} 页` })
+  if (pages.length === 1) notes.push({ icon: 'book', text: t('查看了第 {page} 页', { page: pages[0] }) })
+  else if (pages.length) notes.push({ icon: 'book', text: t('查看了第 {pages} 页', { pages: pages.join(t('、')) }) })
   for (const action of actions) {
-    if (action.kind === 'time') notes.push({ icon: 'clock', text: '查询了当前时间' })
-    if (action.kind === 'notes-read') notes.push({ icon: 'pencil', text: '读取了笔记' })
-    if (action.kind === 'notes-write') notes.push({ icon: 'pencil', text: '修改了笔记' })
-    if (action.kind === 'search') notes.push({ icon: 'search', text: `搜索了“${action.detail}”` })
+    if (action.kind === 'time') notes.push({ icon: 'clock', text: t('查询了当前时间') })
+    if (action.kind === 'notes-read') notes.push({ icon: 'pencil', text: t('读取了笔记') })
+    if (action.kind === 'notes-write') notes.push({ icon: 'pencil', text: t('修改了笔记') })
+    if (action.kind === 'search') notes.push({ icon: 'search', text: t('搜索了“{query}”', { query: action.detail }) })
     if (action.kind === 'fetch') {
       let host = action.detail
       try {
@@ -625,7 +627,7 @@ function actionNotes(actions: ToolAction[]): Array<{ icon: string; text: string;
       } catch {
         // Shown as the model wrote it.
       }
-      notes.push({ icon: 'globe', text: `读取了 ${host}`, title: action.detail })
+      notes.push({ icon: 'globe', text: t('读取了 {host}', { host }), title: action.detail })
     }
   }
   return notes
@@ -661,9 +663,9 @@ function Reply({ reply, streaming = false, actions, waiting }: { reply: ReplyVie
     <article className="reply">
       {reply.thinking && (
         <details className="thinking" open={showThinking} onToggle={(e) => setShowThinking(e.currentTarget.open)}>
-          <summary>
+          <summary data-show={t('展开')} data-hide={t('收起')}>
             {thinkingOnly && <Icon name="loader" size={13} spin />}
-            {thinkingOnly ? '正在思考…' : '思考过程'}
+            {thinkingOnly ? t('正在思考…') : t('思考过程')}
           </summary>
           {reply.process ? (
             // Each tool use sits where it happened: after the thinking that led to it.
@@ -677,7 +679,7 @@ function Reply({ reply, streaming = false, actions, waiting }: { reply: ReplyVie
       )}
       {!reply.thinking && thinkingOnly && (
         <p className="muted with-icon">
-          <Icon name="loader" size={13} spin /> {waiting || '正在思考…'}
+          <Icon name="loader" size={13} spin /> {waiting || t('正在思考…')}
         </p>
       )}
       {/* With the thinking folded away (or none recorded), the tool uses are still listed here. */}
@@ -695,7 +697,7 @@ function Reply({ reply, streaming = false, actions, waiting }: { reply: ReplyVie
             <span className="reply-model">
               {[
                 reply.model &&
-                  `由 ${[reply.profile, reply.model, reply.effort].filter(Boolean).join(' · ')} 生成`,
+                  t('由 {model} 生成', { model: [reply.profile, reply.model, reply.effort].filter(Boolean).join(' · ') }),
                 reply.at && formatTime(reply.at),
               ]
                 .filter(Boolean)
@@ -771,7 +773,7 @@ function Composer({
             ref={boxRef}
             rows={1}
             value={text}
-            placeholder={canAsk ? `就第 ${page} 页提问，可以粘贴图片…` : hint}
+            placeholder={canAsk ? t('就第 {page} 页提问，可以粘贴图片…', { page }) : hint}
             disabled={!canAsk}
             onChange={(e) => setText(e.target.value)}
             onPaste={attachments.onPaste}
@@ -781,17 +783,17 @@ function Composer({
                 void send()
               }
             }}
-            aria-label="提问"
+            aria-label={t('提问')}
           />
         </div>
         {cacheIndicator}
         {answering ? (
           // While an answer is being written the same button stops it.
-          <button className="send stop" onClick={onStop} aria-label="停止回答" title="停止回答（已输出的内容不会保存）">
+          <button className="send stop" onClick={onStop} aria-label={t('停止回答')} title={t('停止回答（已输出的内容不会保存）')}>
             <Icon name="stop" size={14} />
           </button>
         ) : (
-          <button className="send" onClick={() => void send()} disabled={!canAsk || empty} aria-label="发送">
+          <button className="send" onClick={() => void send()} disabled={!canAsk || empty} aria-label={t('发送')}>
             <Icon name="arrow-up" size={16} />
           </button>
         )}

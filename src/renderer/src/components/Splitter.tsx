@@ -1,3 +1,5 @@
+import { t } from '../i18n'
+
 interface Props {
   /** What is being resized, for screen readers and the tooltip. */
   label: string
@@ -35,7 +37,7 @@ export function Splitter({ label, onDrag, onReset }: Props) {
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
-      title={`${label}（拖动调整，双击恢复默认）`}
+      title={t('{label}（拖动调整，双击恢复默认）', { label })}
       onPointerDown={start}
       onMouseDown={(event) => event.preventDefault()}
       onDoubleClick={onReset}

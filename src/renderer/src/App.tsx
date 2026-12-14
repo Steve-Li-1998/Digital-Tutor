@@ -17,6 +17,7 @@ import { Splitter } from './components/Splitter'
 import { AI_RANGE, DEFAULT_LAYOUT, THUMBS_RANGE, fitLayout, type Layout } from './layout'
 import { PageLinkContext } from './pageLink'
 import type { QuoteItem } from './quote'
+import { setLocale, t } from './i18n'
 import { loadPdf, pageToJpegBase64, type Pdf } from './pdf'
 
 export function App() {
@@ -80,11 +81,11 @@ export function App() {
     state.timer = window.setTimeout(() => {
       state.timer = undefined
       void window.tutor.saveNotes({ text, base: state.base }).then((result) => {
-        if (!result.ok) return setNotesNotice(`笔记没有保存：${result.message}`)
+        if (!result.ok) return setNotesNotice(t('笔记没有保存：{message}', { message: result.message }))
         state.base = result.value.text
         // Typed more since: the next save carries it. Otherwise show what is on disk now.
         if (state.text !== text) return
-        if (!result.value.kept) setNotesNotice('AI 刚刚修改了笔记，已载入它修改后的内容；你最后输入的几个字没有保存。')
+        if (!result.value.kept) setNotesNotice(t('AI 刚刚修改了笔记，已载入它修改后的内容；你最后输入的几个字没有保存。'))
         if (result.value.text !== text) {
           state.text = result.value.text
           setNotes(result.value.text)
@@ -261,7 +262,7 @@ export function App() {
           try {
             imageBase64 = await pageToJpegBase64(doc, p)
           } catch (error) {
-            if (token === g.token) fail(`第 ${p} 页渲染失败：${error instanceof Error ? error.message : String(error)}`)
+            if (token === g.token) fail(t('第 {p} 页渲染失败：{msg}', { p, msg: error instanceof Error ? error.message : String(error) }))
             return
           }
           if (token !== g.token || !wanted()) return
@@ -275,7 +276,7 @@ export function App() {
             return
           }
           trunkCount.current = p
-          setTrunk((t) => [...t, result.value])
+          setTrunk((pages) => [...pages, result.value])
           // That page filled its segment: the summary is written at once, while the segment is still in the
           // cache, also when generation is to pause here. (After the last page there is nothing to open with it.)
           if (p < doc.numPages) {
@@ -308,9 +309,11 @@ export function App() {
    */
   const agreeToDropThinking = async (): Promise<boolean> => {
     const yes = window.confirm(
-      '接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。\n\n' +
-        '继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。' +
-        '这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。\n\n要继续吗？',
+      [
+        t('接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。'),
+        t('继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。'),
+        t('要继续吗？'),
+      ].join('\n\n'),
     )
     return yes && (await window.tutor.dropStaleThinking()).ok
   }
@@ -384,7 +387,7 @@ export function App() {
   }
 
   const deleteQuestion = async (questionId: string): Promise<void> => {
-    if (!window.confirm('删除这个问题、它的回答，以及后面的所有问答吗？它们会从文件中永久删除，无法恢复。')) return
+    if (!window.confirm(t('删除这个问题、它的回答，以及后面的所有问答吗？它们会从文件中永久删除，无法恢复。'))) return
     const target = page
     const result = await window.tutor.deleteQuestion({ page: target, questionId })
     if (result.ok) setBranches((b) => ({ ...b, [target]: result.value }))
@@ -445,7 +448,7 @@ export function App() {
   }, [numPages, showSettings])
 
   const regenerateAll = async (): Promise<void> => {
-    if (!window.confirm('将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？')) return
+    if (!window.confirm(t('将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？'))) return
     const result = await window.tutor.resetDocument()
     if (!result.ok) {
       setGenError(result.message)
@@ -504,22 +507,26 @@ export function App() {
     else setAskError(result.message)
   }
 
+  // The language is set before anything below is drawn. The `key` makes everything draw itself anew
+  // when it changes, so no text of the language before is left standing.
+  const language = setLocale(settings?.locale)
+
   if (!doc || !pdf) {
     return (
-      <div className="welcome">
+      <div className="welcome" key={language}>
         <div className="logo-mark big">
           <Icon name="sparkles" size={26} />
         </div>
         <h1>Digital Tutor</h1>
-        <p>打开一份 PDF 课件，AI 会逐页为你讲解。</p>
+        <p>{t('打开一份 PDF 课件，AI 会逐页为你讲解。')}</p>
         <button className="primary" onClick={() => void open()} disabled={opening}>
-          {opening ? '正在打开…' : '打开 PDF 课件'}
+          {opening ? t('正在打开…') : t('打开 PDF 课件')}
         </button>
         <button className="link" onClick={() => setShowSettings(true)}>
-          设置
+          {t('设置')}
         </button>
-        <button className="link" onClick={() => void window.tutor.newWindow()} title="再开一个窗口（Ctrl+N）">
-          新窗口
+        <button className="link" onClick={() => void window.tutor.newWindow()} title={t('再开一个窗口（Ctrl+N）')}>
+          {t('新窗口')}
         </button>
         {openError && <p className="error-text">{openError}</p>}
         {settingsLayer}
@@ -530,7 +537,7 @@ export function App() {
   const generationDone = readonly || trunk.length >= numPages
   // Caught up with the reader in "ahead" mode: more pages follow when they read on.
   const generationIdle = !generationDone && !paused && !behind && !genError && !liveTrunk && !stopAtSegment
-  const askHint = readonly ? '只读模式，无法提问' : liveQuestion ? '正在回答…' : '这一页的讲解生成后才能提问'
+  const askHint = readonly ? t('只读模式，无法提问') : liveQuestion ? t('正在回答…') : t('这一页的讲解生成后才能提问')
 
   const notice = (
     <>
@@ -538,9 +545,9 @@ export function App() {
         <div className="notice">
           <Icon name="alert" size={16} />
           <div>
-            <p>课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。</p>
+            <p>{t('课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。')}</p>
             <button className="link" onClick={() => void regenerateAll()}>
-              重新生成
+              {t('重新生成')}
             </button>
           </div>
         </div>
@@ -549,9 +556,9 @@ export function App() {
         <div className="notice error">
           <Icon name="alert" size={16} />
           <div>
-            <p>{genError ?? askError ?? '当前这组 API 配置没有可用的密钥，或密钥无效。'}</p>
+            <p>{genError ?? askError ?? t('当前这组 API 配置没有可用的密钥，或密钥无效。')}</p>
             <button className="link" onClick={() => setShowSettings(true)}>
-              打开设置
+              {t('打开设置')}
             </button>
           </div>
         </div>
@@ -560,9 +567,9 @@ export function App() {
         <div className="notice error">
           <Icon name="alert" size={16} />
           <div>
-            <p>讲解生成已暂停：{genError}</p>
+            <p>{t('讲解生成已暂停：{error}', { error: genError })}</p>
             <button className="link" onClick={retry}>
-              重试
+              {t('重试')}
             </button>
           </div>
         </div>
@@ -572,7 +579,7 @@ export function App() {
 
   return (
     <PageLinkContext.Provider value={goto}>
-    <div className="app">
+    <div className="app" key={language}>
       <header className="topbar">
         <div className="top-left">
           <div className="logo">
@@ -589,12 +596,12 @@ export function App() {
         <div className="top-right">
           <button className="secondary" onClick={() => void open()} disabled={opening}>
             <Icon name="book" size={15} />
-            打开课件
+            {t('打开课件')}
           </button>
-          <button className="icon-btn" onClick={() => void window.tutor.newWindow()} aria-label="新窗口" title="新窗口（Ctrl+N）：再开一个窗口，打开另一份课件">
+          <button className="icon-btn" onClick={() => void window.tutor.newWindow()} aria-label={t('新窗口')} title={t('新窗口（Ctrl+N）：再开一个窗口，打开另一份课件')}>
             <Icon name="window" />
           </button>
-          <button className="icon-btn" onClick={() => setShowSettings(true)} aria-label="设置" title="设置">
+          <button className="icon-btn" onClick={() => setShowSettings(true)} aria-label={t('设置')} title={t('设置')}>
             <Icon name="settings" />
           </button>
         </div>
@@ -613,7 +620,7 @@ export function App() {
           onSelect={goto}
         />
             <Splitter
-              label="缩略图栏的宽度"
+              label={t('缩略图栏的宽度')}
               onDrag={(x) => changeLayout({ thumbsWidth: clampTo(x, THUMBS_RANGE) })}
               onReset={() => changeLayout({ thumbsWidth: DEFAULT_LAYOUT.thumbsWidth })}
             />
@@ -630,7 +637,7 @@ export function App() {
           onQuote={quoteSelection}
         />
         <Splitter
-          label="讲解栏的宽度"
+          label={t('讲解栏的宽度')}
           onDrag={(x) => changeLayout({ aiWidth: clampTo(window.innerWidth - x, AI_RANGE) })}
           onReset={() => changeLayout({ aiWidth: DEFAULT_LAYOUT.aiWidth })}
         />

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { isCancelled, renderTextLayer, type Pdf } from '../pdf'
 import type { QuoteItem } from '../quote'
 import { usePageCanvas } from '../usePageCanvas'
+import { t } from '../i18n'
 import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
 
@@ -129,12 +130,12 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
             className={thumbsShown ? 'icon-btn on' : 'icon-btn'}
             onClick={onToggleThumbs}
             aria-pressed={thumbsShown}
-            aria-label={thumbsShown ? '隐藏页面缩略图' : '显示页面缩略图'}
-            title={thumbsShown ? '隐藏页面缩略图' : '显示页面缩略图'}
+            aria-label={thumbsShown ? t('隐藏页面缩略图') : t('显示页面缩略图')}
+            title={thumbsShown ? t('隐藏页面缩略图') : t('显示页面缩略图')}
           >
             <Icon name="sidebar" />
           </button>
-          <button className="icon-btn" onClick={() => onPage(page - 1)} disabled={page <= 1} aria-label="上一页">
+          <button className="icon-btn" onClick={() => onPage(page - 1)} disabled={page <= 1} aria-label={t('上一页')}>
             <Icon name="chevron-left" />
           </button>
           <input
@@ -144,19 +145,19 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
             onBlur={commitDraft}
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
             inputMode="numeric"
-            aria-label="页码"
+            aria-label={t('页码')}
           />
           <span className="muted">/ {numPages}</span>
-          <button className="icon-btn" onClick={() => onPage(page + 1)} disabled={page >= numPages} aria-label="下一页">
+          <button className="icon-btn" onClick={() => onPage(page + 1)} disabled={page >= numPages} aria-label={t('下一页')}>
             <Icon name="chevron-right" />
           </button>
         </div>
         <div className="tool-group">
-          <button className="icon-btn" onClick={() => step(-1)} disabled={zoom <= MIN_ZOOM + 0.001} aria-label="缩小">
+          <button className="icon-btn" onClick={() => step(-1)} disabled={zoom <= MIN_ZOOM + 0.001} aria-label={t('缩小')}>
             <Icon name="minus" />
           </button>
           <span className="zoom-label">{Math.round(zoom * 100)}%</span>
-          <button className="icon-btn" onClick={() => step(1)} disabled={zoom >= ZOOMS[ZOOMS.length - 1] - 0.001} aria-label="放大">
+          <button className="icon-btn" onClick={() => step(1)} disabled={zoom >= ZOOMS[ZOOMS.length - 1] - 0.001} aria-label={t('放大')}>
             <Icon name="plus" />
           </button>
         </div>
@@ -167,7 +168,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           <div className="textLayer" ref={textRef} />
         </div>
         <div className="page-caption">
-          第 {page} 页，共 {numPages} 页
+          {t('第 {page} 页，共 {numPages} 页', { page, numPages })}
         </div>
       </div>
       <SelectionToolbar containerRef={areaRef} scope=".textLayer" canAsk={canAsk} onAsk={onQuote} />

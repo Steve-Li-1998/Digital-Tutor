@@ -9,10 +9,11 @@ import type {
 } from '../shared/types'
 import type { Backend } from './backend'
 import { classifyError, isAssistant, isStaleThinking, questionContent, toDisplay } from './claude'
+import { t } from './i18n'
 import { replyOf } from './replies'
 import {
   NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
-  FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, carriedNote, fillPagePrompt, fillSummaryPrompt, toolsFor,
+  FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { formatHits, formatPage, nextSourceId, sourcesIn, type SearchHit } from './sources'
 import { MAX_NOTES_READ, appendTo, mergeSave, notesPathFor, readNotes, replaceIn, writeNotes } from './notes'
@@ -45,6 +46,8 @@ export interface RunConfig {
   effort: Effort | null
   systemPrompt: string
   pagePrompt: string
+  /** What `{language}` in the two prompts stands for. Left out: the default language. */
+  language?: string
   cache: CacheSettings
   summary: SummarySettings
   web: WebTools
@@ -255,7 +258,9 @@ export class Session {
 
   /** The line that starts a segment. */
   private systemLine(segment: number): StoreLine {
-    const line = newLine(null, 'system', null, { role: 'system', content: this.config().systemPrompt })
+    const { systemPrompt, language } = this.config()
+    // Filled in here, so the file holds the prompt as it is sent, and a segment keeps the language it began in.
+    const line = newLine(null, 'system', null, { role: 'system', content: fillSystemPrompt(systemPrompt, language ?? DEFAULT_LANGUAGE) })
     if (segment > 1) line.meta.segment = segment
     return line
   }
@@ -418,8 +423,8 @@ export class Session {
    * same; this is for stopping at the end of a segment with nothing left to do for it.
    */
   async summarizeSegment(client: Backend, emit: Emit): Promise<ApiResult<true>> {
-    if (this.readonly) return { ok: false, code: 'error', message: '这份讲解是只读的。' }
-    if (this.generating) return { ok: false, code: 'busy', message: '正在生成中。' }
+    if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
+    if (this.generating) return { ok: false, code: 'busy', message: t('正在生成中。') }
     const { summary } = this.config()
     const current = segmentsOf(this.lines).at(-1)
     if (!summary.enabled || !current || current.summary || current.replies.length < summary.every) return { ok: true, value: true }
@@ -436,7 +441,7 @@ export class Session {
   private async summarizeNoting(client: Backend, segment: Segment, page: number, emit: Emit): Promise<ApiResult<StoreLine>> {
     const from = segment.replies[0].meta.page ?? 1
     const to = segment.replies.at(-1)?.meta.page ?? from
-    emit({ lane: 'trunk', page, kind: 'summary', delta: from === to ? `第 ${from} 页` : `第 ${from}–${to} 页` })
+    emit({ lane: 'trunk', page, kind: 'summary', delta: from === to ? t('第 {from} 页', { from }) : t('第 {from}–{to} 页', { from, to }) })
     const summarized = await this.summarize(client, segment)
     emit({ lane: 'trunk', page, kind: 'summary', delta: '' })
     return summarized
@@ -448,21 +453,21 @@ export class Session {
     args: { page: number; total: number; imageBase64: string },
     emit: Emit,
   ): Promise<ApiResult<PageView>> {
-    if (this.readonly) return { ok: false, code: 'error', message: '这份讲解是只读的。' }
-    if (this.generating) return { ok: false, code: 'busy', message: '正在生成中。' }
+    if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
+    if (this.generating) return { ok: false, code: 'busy', message: t('正在生成中。') }
     const expected = trunkReplies(this.lines).length + 1
     if (args.page !== expected) {
-      return { ok: false, code: 'error', message: `应生成第 ${expected} 页，收到的是第 ${args.page} 页。` }
+      return { ok: false, code: 'error', message: t('应生成第 {expected} 页，收到的是第 {page} 页。', { expected, page: args.page }) }
     }
     this.generating = true
     try {
       if (!this.totalPages) this.totalPages = args.total
-      const { summary, pagePrompt } = this.config()
+      const { summary, pagePrompt, language } = this.config()
       const current = segmentsOf(this.lines).at(-1)
       const content: Anthropic.ContentBlockParam[] = [
         { type: 'text', text: timeTag(this.now()) },
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: args.imageBase64 } },
-        { type: 'text', text: fillPagePrompt(pagePrompt, args.page, args.total) },
+        { type: 'text', text: fillPagePrompt(pagePrompt, args.page, args.total, language) },
       ]
       let start: Start | null = null
       let trunk: StoreLine[]
@@ -521,7 +526,7 @@ export class Session {
     return this.inThread(args.page, async () => {
       const answer = this.find(args.page, args.answerId, 'assistant')
       const question = answer && this.lines.find((l) => l.id === this.replyStart(answer).parent)
-      if (!question) return { ok: false, code: 'error', message: '找不到这个回答。' }
+      if (!question) return { ok: false, code: 'error', message: t('找不到这个回答。') }
       const reply = await this.complete(client, chainTo(this.lines, question.id), 'branch', args.page, emit, null, false)
       return reply.ok ? { ok: true, value: this.thread(args.page) } : reply
     })
@@ -535,7 +540,7 @@ export class Session {
   ): Promise<ApiResult<QaView[]>> {
     return this.inThread(args.page, async () => {
       const question = this.find(args.page, args.questionId, 'user')
-      if (!question?.parent) return { ok: false, code: 'error', message: '找不到这个问题。' }
+      if (!question?.parent) return { ok: false, code: 'error', message: t('找不到这个问题。') }
       return this.question(client, question.parent, args.page, args.text, args.images, emit)
     })
   }
@@ -546,10 +551,10 @@ export class Session {
    * are kept, and the thread falls back to the nearest one. Nothing is sent to the model.
    */
   deleteQuestion(args: { page: number; questionId: string }): ApiResult<QaView[]> {
-    if (this.readonly) return { ok: false, code: 'error', message: '这份讲解是只读的。' }
-    if (this.asking) return { ok: false, code: 'busy', message: '上一个问题还在回答中。' }
+    if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
+    if (this.asking) return { ok: false, code: 'busy', message: t('上一个问题还在回答中。') }
     const question = this.find(args.page, args.questionId, 'user')
-    if (!question?.parent || !this.header) return { ok: false, code: 'error', message: '找不到这个问题。' }
+    if (!question?.parent || !this.header) return { ok: false, code: 'error', message: t('找不到这个问题。') }
 
     const versions = this.versionsOf(question)
     const index = versions.indexOf(question)
@@ -570,9 +575,9 @@ export class Session {
 
   /** Shows the previous or next version of a regenerated answer or an edited question. */
   switchVersion(args: { page: number; messageId: string; direction: -1 | 1 }): ApiResult<QaView[]> {
-    if (this.asking) return { ok: false, code: 'busy', message: '上一个问题还在回答中。' }
+    if (this.asking) return { ok: false, code: 'busy', message: t('上一个问题还在回答中。') }
     const current = threadOf(this.lines, this.heads.get(args.page)).find((l) => l.id === args.messageId)
-    if (!current) return { ok: false, code: 'error', message: '找不到这条消息。' }
+    if (!current) return { ok: false, code: 'error', message: t('找不到这条消息。') }
     const versions = this.versionsOf(current)
     const target = versions[versions.indexOf(current) + args.direction]
     if (!target) return { ok: true, value: this.thread(args.page) }
@@ -616,10 +621,10 @@ export class Session {
     page: number,
     run: (explanation: StoreLine) => Promise<ApiResult<QaView[]>>,
   ): Promise<ApiResult<QaView[]>> {
-    if (this.readonly) return { ok: false, code: 'error', message: '这份讲解是只读的。' }
-    if (this.asking) return { ok: false, code: 'busy', message: '上一个问题还在回答中。' }
+    if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
+    if (this.asking) return { ok: false, code: 'busy', message: t('上一个问题还在回答中。') }
     const explanation = trunkReplies(this.lines)[page - 1]
-    if (!explanation) return { ok: false, code: 'error', message: '这一页的讲解还没有生成。' }
+    if (!explanation) return { ok: false, code: 'error', message: t('这一页的讲解还没有生成。') }
     this.asking = true
     this.askAborter = new AbortController()
     try {
@@ -668,7 +673,7 @@ export class Session {
         // A refused request was still billed, so it counts too.
         if (turn.usage) this.onUsage(model, turn.usage)
         if (turn.refused) {
-          return { ok: false, code: 'refusal', message: '模型拒绝了这次请求，没有保存任何内容。' }
+          return { ok: false, code: 'refusal', message: t('模型拒绝了这次请求，没有保存任何内容。') }
         }
         const line = newLine((added.at(-1) ?? user).id, lane, page, turn.raw)
         // The reply has the shape of the API that wrote it, and says which.
@@ -678,7 +683,7 @@ export class Session {
         const calls = turn.calls
         if (calls.length === 0) break
         if (round >= MAX_TOOL_ROUNDS) {
-          return { ok: false, code: 'error', message: '模型连续查看页面的次数过多，已停止，没有保存任何内容。' }
+          return { ok: false, code: 'error', message: t('模型连续查看页面的次数过多，已停止，没有保存任何内容。') }
         }
         line.meta.step = true
         // The model can ask for several things in one reply; they run side by side and go back together, in its order.
@@ -717,7 +722,7 @@ export class Session {
         return {
           ok: false,
           code: 'stale-thinking',
-          message: '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。',
+          message: t('接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。'),
         }
       }
       return { ok: false, ...classifyError(error) }
@@ -730,7 +735,7 @@ export class Session {
    */
   dropStaleThinking(): ApiResult<true> {
     const system = this.lines.find((l) => l.id === this.refusedSegment)
-    if (this.readonly || !this.header || !system) return { ok: false, code: 'error', message: '没有需要处理的请求。' }
+    if (this.readonly || !this.header || !system) return { ok: false, code: 'error', message: t('没有需要处理的请求。') }
     system.meta.dropStaleThinking = true
     rewriteStore(this.storePath, this.header, this.lines, this.heads)
     this.refusedSegment = null

@@ -1,3 +1,4 @@
+import type { LocaleSetting } from './i18n'
 // Types shared by the main process, the preload bridge and the renderer.
 
 /**
@@ -298,8 +299,10 @@ export interface Settings {
   profiles: ApiProfile[]
   activeProfileId: string
   systemPrompt: string
-  /** Sent with each page screenshot; `{page}` and `{total}` are filled in. */
+  /** Sent with each page screenshot; `{page}`, `{total}` and `{language}` are filled in. */
   pagePrompt: string
+  /** The interface's language. Its name is also what `{language}` in the prompts stands for. */
+  locale: LocaleSetting
   generation: GenerationSettings
   summary: SummarySettings
   web: WebSettings

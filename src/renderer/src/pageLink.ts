@@ -1,4 +1,5 @@
 import { createContext } from 'react'
+import { t } from './i18n'
 
 // A link to a page of the open PDF is written `[第 3 页](#page=3)`: an ordinary
 // Markdown link whose address is the same `#page=N` that PDF viewers understand.
@@ -14,7 +15,7 @@ export function pageOfLink(href: string | undefined): number | null {
 
 /** A Markdown link to a page. */
 export function pageLink(page: number): string {
-  return `[第 ${page} 页](#page=${page})`
+  return `[${t('第 {page} 页', { page })}](#page=${page})`
 }
 
 /**
@@ -30,7 +31,7 @@ export function insertLink(
 ): { text: string; select: [number, number] } {
   const selected = text.slice(start, end)
   if (link === 'web') {
-    const label = selected || '链接文字'
+    const label = selected || t('链接文字')
     const inserted = `[${label}](https://)`
     const before = text.slice(0, start)
     const urlAt = before.length + label.length + 3

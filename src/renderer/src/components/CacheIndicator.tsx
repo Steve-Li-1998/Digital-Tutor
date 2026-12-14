@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { CacheActivity, CacheSettings } from '../../../shared/types'
 import { cacheStatus, formatRemaining } from '../cacheStatus'
 import { formatTokens } from '../usageStats'
+import { t } from '../i18n'
 
 const R = 8
 // The pie is a circle of half the radius drawn with a stroke as wide as the
@@ -30,13 +31,13 @@ export function CacheIndicator({ settings, last }: { settings: CacheSettings; la
   if (!settings.enabled) return null
 
   const tokens = (a: CacheActivity): string =>
-    `上次请求从缓存读取 ${formatTokens(a.read)} tokens，写入 ${formatTokens(a.write)}。`
+    t('上次请求从缓存读取 {read} tokens，写入 {write}。', { read: formatTokens(a.read), write: formatTokens(a.write) })
   const tip =
     status.state === 'none'
-      ? '提示词缓存已开启，这份课件还没有缓存记录。'
+      ? t('提示词缓存已开启，这份课件还没有缓存记录。')
       : status.state === 'warm'
-        ? `缓存有效，约 ${formatRemaining(status.remainingMs)}后过期。${tokens(status.activity)}`
-        : `缓存已过期，下次请求会把前面的内容按原价重新计费一次。${tokens(status.activity)}`
+        ? t('缓存有效，约 {time}后过期。{tokens}', { time: formatRemaining(status.remainingMs), tokens: tokens(status.activity) })
+        : t('缓存已过期，下次请求会把前面的内容按原价重新计费一次。{tokens}', { tokens: tokens(status.activity) })
 
   return (
     <span className={`cache-indicator ${status.state}`} tabIndex={0} role="img" aria-label={tip} data-tip={tip}>

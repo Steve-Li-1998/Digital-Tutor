@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { inlineQuote, selectionToText, type QuoteItem } from '../quote'
 import { Icon } from './Icon'
+import { t } from '../i18n'
 
 interface Props {
   /** Selections inside this element get the toolbar. */
@@ -115,7 +116,7 @@ export function SelectionToolbar({ containerRef, scope, canAsk, onAsk }: Props) 
         ref={boxRef}
         style={{ left: noting.x, top: noting.y }}
         role="dialog"
-        aria-label="对选中的文字提问"
+        aria-label={t('对选中的文字提问')}
       >
         <p className="quote-note-text" title={noting.text}>
           {inlineQuote(noting.text)}
@@ -132,13 +133,13 @@ export function SelectionToolbar({ containerRef, scope, canAsk, onAsk }: Props) 
               // Enter gathers it; with Ctrl (or Cmd) it is asked at once.
               hand(e.ctrlKey || e.metaKey)
             }}
-            placeholder="针对这段说点什么（可留空）"
-            aria-label="对这段文字的备注"
+            placeholder={t('针对这段说点什么（可留空）')}
+            aria-label={t('对这段文字的备注')}
           />
-          <button onClick={() => hand(false)} aria-label="加入消息" title="加入消息（Enter）：可以再选别的段落，一起提问">
+          <button onClick={() => hand(false)} aria-label={t('加入消息')} title={t('加入消息（Enter）：可以再选别的段落，一起提问')}>
             <Icon name="plus" size={15} />
           </button>
-          <button onClick={() => hand(true)} aria-label="直接发送" title="直接发送（Ctrl+Enter）">
+          <button onClick={() => hand(true)} aria-label={t('直接发送')} title={t('直接发送（Ctrl+Enter）')}>
             <Icon name="reply" size={15} />
           </button>
         </div>
@@ -152,7 +153,7 @@ export function SelectionToolbar({ containerRef, scope, canAsk, onAsk }: Props) 
       className="selection-bar"
       style={{ left: at.x, top: at.y }}
       role="toolbar"
-      aria-label="对选中的文字"
+      aria-label={t('对选中的文字')}
       // Keep the selection when a button is pressed.
       onMouseDown={(event) => event.preventDefault()}
     >
@@ -170,11 +171,11 @@ export function SelectionToolbar({ containerRef, scope, canAsk, onAsk }: Props) 
         }}
       >
         <Icon name="message" size={15} />
-        提问
+        {t('提问')}
       </button>
       <button onClick={() => void window.tutor.copyText(at.text).then(() => setCopied(true))}>
         <Icon name={copied ? 'check' : 'copy'} size={15} />
-        {copied ? '已复制' : '复制'}
+        {copied ? t('已复制') : t('复制')}
       </button>
     </div>
   )
