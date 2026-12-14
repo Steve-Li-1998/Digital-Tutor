@@ -1,7 +1,7 @@
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
-import type { CacheSettings, Effort, ImageAttachment, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
-import { FETCH_TOOL, NOTES_TOOL, REQUEST, SEARCH_TOOL, TIME_TOOL, VIEW_PAGE_TOOL, isTimeTag } from './config'
+import type { CacheSettings, Effort, ImageAttachment, ReplyPart, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
+import { NOTES_TOOL, REQUEST, TIME_TOOL, VIEW_PAGE_TOOL, isFetchTool, isSearchTool, isTimeTag } from './config'
 import { t } from './i18n'
 import { apiOf, replyOf } from './replies'
 import { roleOf } from './store'
@@ -75,42 +75,47 @@ export function toRequest(chain: StoreLine[]): ClaudeRequest {
  */
 export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
   const view = lineDisplay(line)
-  if (steps.length === 0) return view
+  if (!isAssistant(line)) return view
   const parts = steps.filter(isAssistant).map(lineDisplay)
   view.thinking = [...parts.map((p) => p.thinking), view.thinking].filter(Boolean).join('\n\n')
   view.text = [...parts.map((p) => p.text), view.text].filter(Boolean).join('\n\n')
   // Every request of the reply was billed.
   const usages = [...parts.map((p) => p.usage), view.usage].filter((u): u is ReplyUsage => u !== undefined)
   if (usages.length) view.usage = usages.reduce(addUsage)
-  // What happened, in order: each request's thinking, then the tools it called, and the last request's thinking.
-  const process: NonNullable<ReplyView['process']> = []
+  // What happened, in order. Within one request the model can think, say something, search on the API's
+  // side, think again and go on; the tools the app answers come at the end of a request.
+  const shown: ReplyPart[] = []
   const actions: ToolAction[] = []
-  const lastThinking = lineDisplay(line).thinking
-  for (const step of steps) {
+  for (const step of [...steps, line]) {
     if (!isAssistant(step)) continue
-    const thinking = lineDisplay(step).thinking
-    if (thinking) process.push({ thinking })
-    const used: ToolAction[] = []
+    const reply = replyOf(step)
     const add = (kind: ToolAction['kind'], detail: string): void => {
       if (!detail) return
-      used.push({ kind, detail })
+      const last = shown.at(-1)
+      if (last && 'actions' in last) last.actions.push({ kind, detail })
+      else shown.push({ actions: [{ kind, detail }] })
       if (!actions.some((x) => x.kind === kind && x.detail === detail)) actions.push({ kind, detail })
     }
-    for (const call of replyOf(step).calls) {
+    for (const entry of reply.trail) {
+      const last = shown.at(-1)
+      if ('thinking' in entry) shown.push({ thinking: entry.thinking })
+      // Text from two requests of one reply is two paragraphs.
+      else if ('text' in entry) last && 'text' in last ? (last.text += `\n\n${entry.text}`) : shown.push({ text: entry.text })
+      else add(entry.kind, entry.detail.trim())
+    }
+    // The tools the app answers come after everything else in the request. The last request has none.
+    for (const call of step === line ? [] : reply.calls) {
       const block = { name: call.name, input: (call.input ?? {}) as { page?: unknown; query?: unknown; url?: unknown; action?: unknown } }
       if (block.name === VIEW_PAGE_TOOL && Number.isInteger(Number(block.input?.page))) add('page', String(block.input?.page))
-      else if (block.name === SEARCH_TOOL) add('search', String(block.input?.query ?? '').trim())
-      else if (block.name === FETCH_TOOL) add('fetch', String(block.input?.url ?? '').trim())
+      else if (isSearchTool(block.name)) add('search', String(block.input?.query ?? '').trim())
+      else if (isFetchTool(block.name)) add('fetch', String(block.input?.url ?? '').trim())
       else if (block.name === TIME_TOOL) add('time', ' ')
       else if (block.name === NOTES_TOOL) add(block.input?.action === 'read' ? 'notes-read' : 'notes-write', ' ')
     }
-    if (used.length) process.push({ actions: used })
   }
-  if (lastThinking) process.push({ thinking: lastThinking })
-  if (actions.length) {
-    view.actions = actions
-    view.process = process
-  }
+  if (actions.length) view.actions = actions
+  // A reply that is one stretch of thinking and one piece of text needs no more than those two.
+  if (shown.length > 2 || actions.length) view.parts = shown
   return view
 }
 

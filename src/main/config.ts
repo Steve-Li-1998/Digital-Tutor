@@ -105,8 +105,13 @@ export const VIEW_PAGE_TOOL = 'view_page'
 
 export const NOTES_TOOL = 'notes'
 export const TIME_TOOL = 'current_time'
-export const SEARCH_TOOL = 'search_web'
-export const FETCH_TOOL = 'fetch_url'
+// The web tools carry the names the APIs' own search and fetch tools have, so the model sees one name
+// whichever of the two it is given. Conversations from before still hold calls under the earlier names.
+export const SEARCH_TOOL = 'web_search'
+export const FETCH_TOOL = 'web_fetch'
+
+export const isSearchTool = (name: string): boolean => name === SEARCH_TOOL || name === 'search_web'
+export const isFetchTool = (name: string): boolean => name === FETCH_TOOL || name === 'fetch_url'
 
 const VIEW_PAGE = {
   name: VIEW_PAGE_TOOL,

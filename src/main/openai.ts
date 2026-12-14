@@ -129,6 +129,8 @@ export interface OpenAiArgs {
   cache: CacheSettings
   chain: StoreLine[]
   tools: ToolDefinition[]
+  /** The API's own web search, which only the Responses API has. */
+  native?: { search: boolean }
   signal: AbortSignal
   onDelta: (delta: Delta) => void
 }
@@ -242,7 +244,11 @@ export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<
       model: args.model,
       instructions,
       input,
-      tools: args.tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown>, strict: false })),
+      tools: [
+        ...args.tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown>, strict: false })),
+        // OpenAI's own search runs on its side and comes back as part of the reply.
+        ...(args.native?.search ? [{ type: 'web_search' as const }] : []),
+      ],
       stream: true,
       // Nothing is kept on OpenAI's side: the conversation lives in the context file and is sent each time.
       store: false,

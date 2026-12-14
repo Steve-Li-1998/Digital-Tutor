@@ -653,38 +653,69 @@ function formatTime(iso: string): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
 }
 
+type Working = Array<{ thinking: string } | { actions: ToolAction[] }>
+
+/**
+ * A reply as the stretches it is shown in, in the order they happened: what the model did before it
+ * spoke (thinking and tool uses together), then what it said, and so on.
+ */
+function stretches(reply: ReplyView): Array<{ working: Working } | { text: string }> {
+  const parts = reply.parts ?? [...(reply.thinking ? [{ thinking: reply.thinking }] : []), ...(reply.text ? [{ text: reply.text }] : [])]
+  const out: Array<{ working: Working } | { text: string }> = []
+  for (const part of parts) {
+    const last = out.at(-1)
+    if ('text' in part) out.push({ text: part.text })
+    // Tools used before the thinking that follows them stand before it, on their own.
+    else if (last && 'working' in last && !('thinking' in part && last.working.every((p) => 'actions' in p))) last.working.push(part)
+    else out.push({ working: [part] })
+  }
+  return out
+}
+
+/**
+ * One stretch of thinking, with the tool uses that came with it where they happened. It is open while the
+ * model is still in it and folds away by itself once the model goes on. After that the reader decides.
+ */
+function Thinking({ working, live }: { working: Working; live: boolean }) {
+  const [open, setOpen] = useState(live)
+  useEffect(() => setOpen(live), [live])
+  const used = working.flatMap((part) => ('actions' in part ? part.actions : []))
+  // Tools used without any thinking recorded: just the note of what was done.
+  if (!working.some((part) => 'thinking' in part)) return <ActionNotes actions={used} />
+  return (
+    <>
+      <details className="thinking" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary data-show={t('展开')} data-hide={t('收起')}>
+          {live && <Icon name="loader" size={13} spin />}
+          {live ? t('正在思考…') : t('思考过程')}
+        </summary>
+        {working.map((part, i) =>
+          'thinking' in part ? <Markdown key={i} text={part.thinking} streaming={live && i === working.length - 1} /> : <ActionNotes key={i} actions={part.actions} />,
+        )}
+      </details>
+      {/* With the thinking folded away, the tool uses are still listed. */}
+      {!open && <ActionNotes actions={used} />}
+    </>
+  )
+}
+
 function Reply({ reply, streaming = false, actions, waiting }: { reply: ReplyView; streaming?: boolean; actions?: ReactNode; waiting?: string }) {
-  const thinkingOnly = streaming && !reply.text
-  // The thinking summary is shown while the model is still thinking and folds
-  // away by itself once the answer starts. After that the reader decides.
-  const [showThinking, setShowThinking] = useState(thinkingOnly)
-  useEffect(() => setShowThinking(thinkingOnly), [thinkingOnly])
+  const shown = stretches(reply)
   return (
     <article className="reply">
-      {reply.thinking && (
-        <details className="thinking" open={showThinking} onToggle={(e) => setShowThinking(e.currentTarget.open)}>
-          <summary data-show={t('展开')} data-hide={t('收起')}>
-            {thinkingOnly && <Icon name="loader" size={13} spin />}
-            {thinkingOnly ? t('正在思考…') : t('思考过程')}
-          </summary>
-          {reply.process ? (
-            // Each tool use sits where it happened: after the thinking that led to it.
-            reply.process.map((part, i) =>
-              'thinking' in part ? <Markdown key={i} text={part.thinking} /> : <ActionNotes key={i} actions={part.actions} />,
-            )
-          ) : (
-            <Markdown text={reply.thinking} streaming={streaming} />
-          )}
-        </details>
-      )}
-      {!reply.thinking && thinkingOnly && (
+      {shown.map((stretch, i) => {
+        const last = streaming && i === shown.length - 1
+        return 'text' in stretch ? (
+          <Markdown key={i} text={stretch.text} streaming={last} sources={reply.sources} />
+        ) : (
+          <Thinking key={i} working={stretch.working} live={last} />
+        )
+      })}
+      {streaming && shown.length === 0 && (
         <p className="muted with-icon">
           <Icon name="loader" size={13} spin /> {waiting || t('正在思考…')}
         </p>
       )}
-      {/* With the thinking folded away (or none recorded), the tool uses are still listed here. */}
-      {!(reply.thinking && showThinking) && <ActionNotes actions={reply.actions ?? []} />}
-      {reply.text && <Markdown text={reply.text} streaming={streaming} sources={reply.sources} />}
       {!streaming && (reply.model || reply.at || actions || reply.usage) && (
         <div className="reply-foot">
           {(actions || reply.usage) && (

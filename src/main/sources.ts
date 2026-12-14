@@ -1,5 +1,5 @@
 import type { Source, StoreLine } from '../shared/types'
-import { FETCH_TOOL, SEARCH_TOOL } from './config'
+import { isFetchTool, isSearchTool } from './config'
 import { replyOf } from './replies'
 import { roleOf } from './store'
 
@@ -52,9 +52,9 @@ export function sourcesIn(chain: StoreLine[]): Source[] {
     for (const block of content as Array<{ type?: string; tool_use_id?: string; is_error?: boolean; content?: unknown }>) {
       if (block.type !== 'tool_result' || block.is_error || typeof block.content !== 'string') continue
       const tool = tools.get(block.tool_use_id ?? '')
-      if (tool === SEARCH_TOOL) {
+      if (tool !== undefined && isSearchTool(tool)) {
         for (const match of block.content.matchAll(ENTRY)) sources.push({ id: Number(match[1]), title: match[2], url: match[3] })
-      } else if (tool === FETCH_TOOL) {
+      } else if (tool !== undefined && isFetchTool(tool)) {
         const match = PAGE_HEAD.exec(block.content)
         if (match) sources.push({ id: Number(match[1]), title: match[2], url: match[3] })
       }

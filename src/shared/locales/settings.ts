@@ -3,6 +3,10 @@ import type { Dictionary } from '../i18n'
 // The settings page and the usage statistics on it.
 
 export const en: Dictionary = {
+  '模型内建（Chat Completions 接口没有）': 'Model built-in (not available with Chat Completions)',
+  '模型内建': 'Model built-in',
+  '搜索由模型接口自己完成，不需要搜索服务的密钥，按次另外计费，费用不计入这里的用量统计。只有 Anthropic 和 OpenAI Responses 两种接口有内建的搜索；Chat Completions 接口下没有搜索。第三方接口不一定支持，不支持时请求会报错，这时请换一种搜索方式。勾选“允许读取网页”后，Anthropic 接口用它内建的网页读取，其余接口用本程序的。':
+    'The model API runs the search itself. No search service key is needed; each search is billed separately and is not counted in the usage shown here. Only the Anthropic and OpenAI Responses APIs have a search of their own; with Chat Completions there is no search. Third-party endpoints may not support it: the request then fails, and another search has to be chosen. With “Allow reading web pages” ticked, the Anthropic API reads pages itself; for the other APIs this app reads them.',
   关闭设置: 'Close settings',
   重新载入: 'Reload',
   '设置已在另一个窗口修改。{reload}（这里未保存的修改会丢失）':
@@ -174,6 +178,10 @@ export const en: Dictionary = {
 }
 
 export const de: Dictionary = {
+  '模型内建（Chat Completions 接口没有）': 'Im Modell eingebaut (bei Chat Completions nicht verfügbar)',
+  '模型内建': 'Im Modell eingebaut',
+  '搜索由模型接口自己完成，不需要搜索服务的密钥，按次另外计费，费用不计入这里的用量统计。只有 Anthropic 和 OpenAI Responses 两种接口有内建的搜索；Chat Completions 接口下没有搜索。第三方接口不一定支持，不支持时请求会报错，这时请换一种搜索方式。勾选“允许读取网页”后，Anthropic 接口用它内建的网页读取，其余接口用本程序的。':
+    'Die Suche führt die Modell-API selbst aus. Dafür ist kein Schlüssel eines Suchdienstes nötig; sie wird pro Aufruf zusätzlich berechnet und erscheint nicht in der Nutzungsstatistik hier. Nur die Anthropic-API und die OpenAI-Responses-API haben eine eigene Suche; mit Chat Completions gibt es keine Suche. Fremdanbieter unterstützen sie nicht unbedingt: Dann schlägt die Anfrage fehl, und es ist eine andere Suche zu wählen. Ist „Lesen von Webseiten erlauben“ angekreuzt, liest die Anthropic-API Seiten selbst, bei den anderen APIs liest sie dieses Programm.',
   关闭设置: 'Einstellungen schließen',
   重新载入: 'Neu laden',
   '设置已在另一个窗口修改。{reload}（这里未保存的修改会丢失）':

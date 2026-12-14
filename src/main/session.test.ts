@@ -49,7 +49,7 @@ type Use = { use: string; input: Record<string, unknown> }
 type Many = { many: Array<{ name: string; input: Record<string, unknown> }> }
 
 /** A stand-in client: each call takes the next scripted outcome and records the request. */
-function fakeClient(script: Array<'fail' | 'refuse' | 'bound' | string | Look | Use | Many>, seen: SeenRequest[]): Backend {
+function fakeClient(script: Array<'fail' | 'refuse' | 'bound' | 'pause' | string | Look | Use | Many>, seen: SeenRequest[]): Backend {
   const messages = {
       stream(params: SeenRequest) {
         seen.push(unstamp(structuredClone(params)))
@@ -76,7 +76,7 @@ function fakeClient(script: Array<'fail' | 'refuse' | 'bound' | string | Look | 
               ...(look === null ? [] : [{ type: 'tool_use', id: `call-${look}`, name: call?.name, input: call?.input }]),
               ...(many ?? []).map((c, i) => ({ type: 'tool_use', id: `call-${i}`, name: c.name, input: c.input })),
             ],
-            stop_reason: look !== null || many ? 'tool_use' : next === 'refuse' ? 'refusal' : 'end_turn',
+            stop_reason: look !== null || many ? 'tool_use' : next === 'refuse' ? 'refusal' : next === 'pause' ? 'pause_turn' : 'end_turn',
             usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 40, cache_creation_input_tokens: 9 },
           }),
         }
@@ -908,8 +908,26 @@ describe('Session', () => {
       const search = async (): Promise<never[]> => []
       const fetch = async (): Promise<{ url: string; text: string }> => ({ url: '', text: '' })
       expect(await names({ search: null, fetch: null })).toEqual(['view_page', 'notes'])
-      expect(await names({ search, fetch: null })).toEqual(['view_page', 'notes', 'search_web'])
-      expect(await names({ search, fetch })).toEqual(['view_page', 'notes', 'search_web', 'fetch_url'])
+      expect(await names({ search, fetch: null })).toEqual(['view_page', 'notes', 'web_search'])
+      expect(await names({ search, fetch })).toEqual(['view_page', 'notes', 'web_search', 'web_fetch'])
+    })
+
+    it("offers the API's own web tools in place of the app's, and goes on with a turn the API broke off", async () => {
+      const seen: SeenRequest[] = []
+      const fetch = async (): Promise<{ url: string; text: string }> => ({ url: '', text: '' })
+      const types = (request: SeenRequest): string[] => (request.tools ?? []).map((t) => (t as { type?: string }).type ?? t.name)
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config({ web: { search: null, fetch, native: true } }))
+      const done = await session.generatePage(fakeClient(['pause', 'E1'], seen), page(1), noEmit)
+      expect(done.ok).toBe(true)
+      expect(types(seen[0])).toEqual(['view_page', 'notes', 'web_search_20250305', 'web_fetch_20250910'])
+      // The broken-off reply went back as it was, with nothing said after it; both parts are shown as one reply.
+      expect(seen).toHaveLength(2)
+      expect(seen[1].messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+      expect(done.ok && done.value.text).toBe('pause\n\nE1')
+      // Reading pages was not allowed: only the search.
+      await Session.open(tmpPdf(), config({ web: { search: null, fetch: null, native: true } })).session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
+      expect(types(seen[2])).toEqual(['view_page', 'notes', 'web_search_20250305'])
     })
 
     it('numbers what comes from the web across a conversation, and resolves the numbers an answer cites', async () => {
@@ -924,8 +942,8 @@ describe('Session', () => {
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
       const seen: SeenRequest[] = []
       const script = [
-        { use: 'search_web', input: { query: 'adam optimizer', count: 8 } },
-        { use: 'fetch_url', input: { url: 'https://example.com/adam' } },
+        { use: 'web_search', input: { query: 'adam optimizer', count: 8 } },
+        { use: 'web_fetch', input: { url: 'https://example.com/adam' } },
         'Adam is popular [1]. See also [3][2] and a[7] made-up one.',
       ]
       const answered = await session.ask(fakeClient(script, seen), { page: 1, text: 'Q1' }, noEmit)
@@ -949,7 +967,7 @@ describe('Session', () => {
       ])
 
       // A later search in the same thread goes on counting, and later answers can cite earlier sources.
-      const more = await session.ask(fakeClient([{ use: 'search_web', input: { query: 'again' } }, 'Both [2] and [4].'], seen), { page: 1, text: 'Q2' }, noEmit)
+      const more = await session.ask(fakeClient([{ use: 'web_search', input: { query: 'again' } }, 'Both [2] and [4].'], seen), { page: 1, text: 'Q2' }, noEmit)
       expect(String(lastResults(seen[4])[0].content)).toContain('[4] Title 1')
       if (!more.ok) throw new Error(more.message)
       expect(more.value[3].sources?.map((source) => source.id)).toEqual([2, 4])
@@ -975,8 +993,8 @@ describe('Session', () => {
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
       const seen: SeenRequest[] = []
       const many = [
-        { name: 'search_web', input: { query: 'a' } },
-        { name: 'fetch_url', input: { url: 'https://example.com' } },
+        { name: 'web_search', input: { query: 'a' } },
+        { name: 'web_fetch', input: { url: 'https://example.com' } },
         { name: 'view_page', input: { page: 2 } },
       ]
       const answered = await session.ask(fakeClient([{ many }, 'A1'], seen), { page: 1, text: 'Q1' }, noEmit)
@@ -997,7 +1015,7 @@ describe('Session', () => {
       const { session } = Session.open(pdf, config({ web }))
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
       const seen: SeenRequest[] = []
-      const script = [{ use: 'search_web', input: { query: 'x' } }, { use: 'fetch_url', input: { url: 'https://example.com' } }, 'A1']
+      const script = [{ use: 'web_search', input: { query: 'x' } }, { use: 'web_fetch', input: { url: 'https://example.com' } }, 'A1']
       const answered = await session.ask(fakeClient(script, seen), { page: 1, text: 'Q1' }, noEmit)
       expect(answered.ok).toBe(true)
       expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true, content: '搜索服务返回了错误（HTTP 401）。' })
@@ -1041,13 +1059,11 @@ describe('Session', () => {
       if (!answered.ok) throw new Error(answered.message)
       expect(answered.value[1].actions?.map((a) => a.kind)).toEqual(['notes-read', 'notes-write'])
       // In order: every request thought first ('summary' in the fake), then used its tool; the last only thought.
-      expect(answered.value[1].process).toEqual([
-        { thinking: 'summary' }, { actions: [{ kind: 'notes-read', detail: ' ' }] },
-        { thinking: 'summary' }, { actions: [{ kind: 'notes-write', detail: ' ' }] },
-        { thinking: 'summary' }, { actions: [{ kind: 'notes-write', detail: ' ' }] },
-        { thinking: 'summary' }, { actions: [{ kind: 'notes-read', detail: ' ' }] },
-        { thinking: 'summary' },
+      const parts = answered.value[1].parts ?? []
+      expect(parts.map((part) => Object.keys(part)[0])).toEqual([
+        'thinking', 'text', 'actions', 'thinking', 'text', 'actions', 'thinking', 'text', 'actions', 'thinking', 'text', 'actions', 'thinking', 'text',
       ])
+      expect(parts.flatMap((part) => ('actions' in part ? part.actions.map((a) => a.kind) : []))).toEqual(['notes-read', 'notes-write', 'notes-write', 'notes-read'])
     })
 
     it('tells the model when an edit does not match, and leaves the notes alone', async () => {

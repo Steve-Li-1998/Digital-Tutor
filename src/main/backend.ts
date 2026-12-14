@@ -14,10 +14,37 @@ export interface SendArgs {
   chain: StoreLine[]
   /** Not stored with the conversation: every request offers the tools as the app has them now. */
   tools: ToolDefinition[]
+  /** The API's own web tools to offer, where this API has them. They run on the provider's side. */
+  native: NativeWeb
   /** Anthropic only: ask the API to leave out thinking that no longer matches its conversation. */
   dropStaleThinking: boolean
   signal: AbortSignal
   onDelta: (delta: Delta) => void
+}
+
+export interface NativeWeb {
+  search: boolean
+  fetch: boolean
+}
+
+/** Whether an API has a search of its own that any of its models can be given. Chat Completions does not. */
+export const hasNativeSearch = (api: ApiType): boolean => api === 'anthropic' || api === 'openai-responses'
+
+/** Whether an API has its own tool that reads a web page. With OpenAI, opening pages is part of the search. */
+export const hasNativeFetch = (api: ApiType): boolean => api === 'anthropic'
+
+/** The most times the API's own search or reader may run within one reply. */
+const NATIVE_MAX_USES = 5
+
+/**
+ * Anthropic's own web tools, in the versions every model takes. The page reader is kept from returning
+ * more of a long page than the app's own reader would.
+ */
+function anthropicWebTools(native: NativeWeb): unknown[] {
+  return [
+    ...(native.search ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: NATIVE_MAX_USES }] : []),
+    ...(native.fetch ? [{ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: NATIVE_MAX_USES, max_content_tokens: 20000 }] : []),
+  ]
 }
 
 /** A reply as it came back, and what the session needs to know of it. */
@@ -26,6 +53,8 @@ export interface Turn {
   raw: unknown
   /** The tools to answer before the model goes on. Empty: the reply is finished. */
   calls: Call[]
+  /** The API broke off a turn of its own tools: the reply is stored and the request repeated, which resumes it. */
+  paused: boolean
   refused: boolean
   usage?: ReplyUsage
 }
@@ -39,14 +68,14 @@ export interface Backend {
 
 const turn = (api: ApiType, raw: unknown): Turn => {
   const reply = readReply(api, raw)
-  return { raw, calls: reply.wantsTools ? reply.calls : [], refused: reply.refused, usage: reply.usage }
+  return { raw, calls: reply.wantsTools ? reply.calls : [], paused: reply.paused, refused: reply.refused, usage: reply.usage }
 }
 
 export function anthropicBackend(client: Anthropic): Backend {
   return {
     api: 'anthropic',
     async send(args) {
-      const message = await streamReply(client, args.model, args.effort, args.cache, toRequest(args.chain), args.tools, args.dropStaleThinking, args.signal, args.onDelta)
+      const message = await streamReply(client, args.model, args.effort, args.cache, toRequest(args.chain), [...args.tools, ...anthropicWebTools(args.native)], args.dropStaleThinking, args.signal, args.onDelta)
       return turn('anthropic', message)
     },
     async models() {

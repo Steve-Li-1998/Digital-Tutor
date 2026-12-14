@@ -4,6 +4,21 @@ import type {
   ApiResult, DocState, ImageAttachment, PageView, QaView, SettingsView,
 } from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply } from './components/AiPanel'
+
+/**
+ * A reply being written, with more of its thinking or its text. The parts keep the order things arrive in:
+ * thinking that comes after text is a new stretch of thinking, shown after that text.
+ */
+function grown<T extends LiveReply>(reply: T, kind: 'thinking' | 'text', delta: string): T {
+  const parts = [...(reply.parts ?? [])]
+  const last = parts.at(-1)
+  if (kind === 'thinking') {
+    if (last && 'thinking' in last) parts[parts.length - 1] = { thinking: last.thinking + delta }
+    else parts.push({ thinking: delta })
+  } else if (last && 'text' in last) parts[parts.length - 1] = { text: last.text + delta }
+  else parts.push({ text: delta })
+  return { ...reply, [kind]: reply[kind] + delta, parts }
+}
 import { lastCacheActivity } from './cacheStatus'
 import { CacheIndicator } from './components/CacheIndicator'
 import { generationTarget } from './generation'
@@ -172,11 +187,11 @@ export function App() {
           setLiveTrunk((prev) => {
             const base: LiveReply = prev && prev.page === event.page ? prev : { page: event.page, thinking: '', text: '' }
             if (event.kind === 'summary') return { ...base, summarizing: event.delta || undefined }
-            return { ...base, summarizing: undefined, [event.kind]: base[event.kind] + event.delta }
+            return { ...grown(base, event.kind, event.delta), summarizing: undefined }
           })
         } else {
           setLiveQuestion((prev) =>
-            prev && prev.page === event.page && event.kind !== 'summary' ? { ...prev, [event.kind]: prev[event.kind] + event.delta } : prev,
+            prev && prev.page === event.page && event.kind !== 'summary' ? grown(prev, event.kind, event.delta) : prev,
           )
         }
       }),

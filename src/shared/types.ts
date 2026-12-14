@@ -123,6 +123,8 @@ export interface ReplyUsage {
   reportedCost?: number
 }
 
+export type ReplyPart = { thinking: string } | { actions: ToolAction[] } | { text: string }
+
 /** What the UI shows for one model reply. */
 export interface ReplyView {
   thinking: string
@@ -138,10 +140,10 @@ export interface ReplyView {
   /** What the model did with its tools while writing this reply, in order: pages looked at, searches, web pages read. */
   actions?: ToolAction[]
   /**
-   * For a reply that used tools: its thinking and its tool uses in the order they happened, so each tool
-   * use can be shown between the thinking before it and the thinking after it.
+   * The reply in the order it happened: every stretch of thinking, every use of tools and every piece of
+   * text, so that each is shown where it came. `thinking` and `text` above hold the same, each in one piece.
    */
-  process?: Array<{ thinking: string } | { actions: ToolAction[] }>
+  parts?: ReplyPart[]
   /** Token counts of the request (or requests) that produced this reply. */
   usage?: ReplyUsage
   /** The web sources this reply cites, by the `[number]` written in its text. */
@@ -287,8 +289,11 @@ export type SearchProvider = 'tavily' | 'brave'
 
 /** Tools that reach the internet. Both are off unless the reader turns them on. */
 export interface WebSettings {
-  /** Which search service the search tool uses; `off` leaves the tool out. Its key is kept in the credential store. */
-  search: 'off' | SearchProvider
+  /**
+   * Which search service the search tool uses; `off` leaves the tool out. Its key is kept in the credential store.
+   * `native`: the search (and, where there is one, the page reader) of the API itself, run on the provider's side.
+   */
+  search: 'off' | 'native' | SearchProvider
   /** The most results one search may return; the model asks for a number and gets at most this many. */
   maxResults: number
   /** Offer the tool that reads a web page. */

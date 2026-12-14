@@ -7,13 +7,13 @@ import type {
   ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, StoreHeader, StoreLine, StreamEvent,
   SegmentState, SummarySettings,
 } from '../shared/types'
-import type { Backend } from './backend'
+import { hasNativeFetch, hasNativeSearch, type Backend } from './backend'
 import { classifyError, isAssistant, isStaleThinking, questionContent, toDisplay } from './claude'
 import { t } from './i18n'
 import { replyOf } from './replies'
 import {
   NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
-  FETCH_TOOL, MAX_TOOL_ROUNDS, REQUEST, SEARCH_TOOL, SUMMARY_INTRO, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
+  MAX_TOOL_ROUNDS, REQUEST, SUMMARY_INTRO, isFetchTool, isSearchTool, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { formatHits, formatPage, nextSourceId, sourcesIn, type SearchHit } from './sources'
 import { MAX_NOTES_READ, appendTo, mergeSave, notesPathFor, readNotes, replaceIn, writeNotes } from './notes'
@@ -63,6 +63,8 @@ export interface WebTools {
   /** `count`: how many results the model asked for, if it said. */
   search: ((query: string, count: number | null, signal: AbortSignal) => Promise<SearchHit[]>) | null
   fetch: ((url: string, signal: AbortSignal) => Promise<{ url: string; text: string }>) | null
+  /** Use the API's own search (and page reader) where the API has one, in place of the app's. */
+  native?: boolean
 }
 
 /** Whether the model already called `tool` somewhere in a conversation. */
@@ -337,8 +339,8 @@ export class Session {
     const input = (call.input ?? {}) as { query?: unknown; count?: unknown; url?: unknown }
     const count = Number.isFinite(Number(input.count)) && input.count != null ? Math.round(Number(input.count)) : null
     try {
-      if (call.name === SEARCH_TOOL && web.search) return { hits: await web.search(String(input.query ?? ''), count, signal) }
-      if (call.name === FETCH_TOOL && web.fetch) return await web.fetch(String(input.url ?? ''), signal)
+      if (isSearchTool(call.name) && web.search) return { hits: await web.search(String(input.query ?? ''), count, signal) }
+      if (isFetchTool(call.name) && web.fetch) return await web.fetch(String(input.url ?? ''), signal)
       throw new Error('这个工具现在不可用。')
     } catch (error) {
       // Stopping the request is not a tool failure.
@@ -663,9 +665,12 @@ export class Session {
       for (let round = 0; ; round++) {
         // Worked out for every request: a tool the model has just called must be defined in the next one.
         const sent = [...chain, ...added]
-        const tools = toolsFor({ search: web.search !== null, fetch: web.fetch !== null, clock: usesTool(sent, TIME_TOOL) })
+        // The API's own web tools take the place of the app's, which have the same names. An API without a
+        // reader of its own keeps the app's; one without a search of its own has none.
+        const native = { search: web.native === true && hasNativeSearch(client.api), fetch: web.native === true && web.fetch !== null && hasNativeFetch(client.api) }
+        const tools = toolsFor({ search: web.search !== null && !web.native, fetch: web.fetch !== null && !native.fetch, clock: usesTool(sent, TIME_TOOL) })
         const turn = await client.send({
-          model, effort, cache, chain: sent, tools, dropStaleThinking: dropStale, signal,
+          model, effort, cache, chain: sent, tools, native, dropStaleThinking: dropStale, signal,
           onDelta: (d) => {
             if (lane !== 'summary') emit({ lane, page, ...d })
           },
@@ -681,11 +686,13 @@ export class Session {
         line.meta.by = effort ? { profile, model, effort } : { profile, model }
         added.push(line)
         const calls = turn.calls
-        if (calls.length === 0) break
+        if (calls.length === 0 && !turn.paused) break
         if (round >= MAX_TOOL_ROUNDS) {
           return { ok: false, code: 'error', message: t('模型连续查看页面的次数过多，已停止，没有保存任何内容。') }
         }
         line.meta.step = true
+        // Broken off by the API in the middle of its own tools: sent back as it is, the turn goes on.
+        if (calls.length === 0) continue
         // The model can ask for several things in one reply; they run side by side and go back together, in its order.
         const outcomes = await Promise.all(calls.map((call) => this.runTool(call, chain, web, signal)))
         // What came from the web is numbered here, after everything is back, so the numbers follow the model's order.

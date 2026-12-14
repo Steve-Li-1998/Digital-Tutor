@@ -23,6 +23,49 @@ export interface Reply {
   refused: boolean
   /** The model stopped in order to have its tool calls answered. */
   wantsTools: boolean
+  /** What the API's own web tools did during the reply, in order. */
+  web: WebAction[]
+  /** The thinking, the API's own web tools and the text in the order they came within the reply. */
+  trail: Array<{ thinking: string } | WebAction | { text: string }>
+  /** The API stopped in the middle of a long turn of its own tools: sent back as it is, it goes on. */
+  paused: boolean
+}
+
+export interface WebAction {
+  kind: 'search' | 'fetch'
+  detail: string
+}
+
+/** Adds thinking to a reply's trail: thinking that follows thinking is one stretch of it. */
+function think(reply: Reply, thinking: string, between: string): void {
+  if (!thinking) return
+  const last = reply.trail.at(-1)
+  if (last && 'thinking' in last) last.thinking += between + thinking
+  else reply.trail.push({ thinking })
+}
+
+/** Adds text to a reply's trail: text that follows text continues it. */
+function say(reply: Reply, text: string, between: string): void {
+  if (!text) return
+  const last = reply.trail.at(-1)
+  if (last && 'text' in last) last.text += between + text
+  else reply.trail.push({ text })
+}
+
+function did(reply: Reply, action: WebAction): void {
+  reply.web.push(action)
+  reply.trail.push(action)
+}
+
+/** A source as a link after the passage it backs, the way the OpenAI API writes its own. */
+const citation = (url: string): string => {
+  let host = url
+  try {
+    host = new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    // Not an address: shown as it is.
+  }
+  return ` ([${host}](${url}))`
 }
 
 /** The API a stored line was written by. Lines from before other APIs existed say nothing: Anthropic. */
@@ -71,15 +114,31 @@ function readMessage(raw: unknown): Reply {
       cache_creation?: { ephemeral_5m_input_tokens?: number | null; ephemeral_1h_input_tokens?: number | null } | null
     } | null
   }
-  const reply: Reply = { thinking: '', text: '', calls: [], refused: message.stop_reason === 'refusal', wantsTools: false }
+  const reply: Reply = { thinking: '', text: '', calls: [], refused: message.stop_reason === 'refusal', wantsTools: false, web: [], trail: [], paused: message.stop_reason === 'pause_turn' }
   if (typeof message.model === 'string') reply.model = message.model
   if (typeof message.content === 'string') reply.text = message.content
   else if (Array.isArray(message.content)) {
-    type Block = { type?: string; thinking?: string; text?: string; id?: string; name?: string; input?: unknown }
+    type Block = { type?: string; thinking?: string; text?: string; id?: string; name?: string; input?: unknown; citations?: Array<{ type?: string; url?: unknown }> | null }
+    // Set once something other than text came after text: what the model writes next is a new paragraph.
+    let apart = false
     for (const block of message.content as Block[]) {
-      if (block.type === 'thinking') reply.thinking += block.thinking ?? ''
-      else if (block.type === 'text') reply.text += block.text ?? ''
-      else if (block.type === 'tool_use' && block.id && block.name) reply.calls.push({ id: block.id, name: block.name, input: block.input })
+      if (block.type !== 'text' && reply.text) apart = true
+      if (block.type === 'thinking') {
+        reply.thinking += block.thinking ?? ''
+        think(reply, block.thinking ?? '', '')
+      } else if (block.type === 'text') {
+        if (apart && block.text) reply.text += '\n\n'
+        if (block.text) apart = false
+        // What the API's own search found is named on the passage that uses it: each source once, as a link.
+        const urls = (block.citations ?? []).flatMap((c) => (c.type === 'web_search_result_location' && typeof c.url === 'string' ? [c.url] : []))
+        const piece = (block.text ?? '') + [...new Set(urls)].map(citation).join('')
+        reply.text += piece
+        say(reply, piece, '')
+      } else if (block.type === 'server_tool_use') {
+        const input = (block.input ?? {}) as { query?: unknown; url?: unknown }
+        if (block.name === 'web_search' && typeof input.query === 'string') did(reply, { kind: 'search', detail: input.query })
+        else if (block.name === 'web_fetch' && typeof input.url === 'string') did(reply, { kind: 'fetch', detail: input.url })
+      } else if (block.type === 'tool_use' && block.id && block.name) reply.calls.push({ id: block.id, name: block.name, input: block.input })
     }
   }
   reply.wantsTools = message.stop_reason === 'tool_use' && reply.calls.length > 0
@@ -148,12 +207,33 @@ function readChat(raw: unknown): Reply {
     calls,
     refused: Boolean(text(message?.refusal)) || choice?.finish_reason === 'content_filter',
     wantsTools: calls.length > 0,
+    web: [],
+    trail: [],
+    paused: false,
   }
+  think(reply, reply.thinking, '')
+  say(reply, reply.text, '')
   if (typeof completion.model === 'string') reply.model = completion.model
   if (completion.usage) {
     reply.usage = openAiUsage(completion.usage.prompt_tokens, completion.usage.completion_tokens, completion.usage.prompt_tokens_details, completion.usage)
   }
   return reply
+}
+
+/**
+ * The text of a reply with its sources as links. The API marks the passage a source backs, and usually has
+ * already written the link there; where it has not, the link is put at the end of the passage.
+ */
+function cited(text: string, annotations: Array<{ type?: unknown; url?: unknown; start_index?: unknown; end_index?: unknown }> | undefined): string {
+  const marks = (annotations ?? [])
+    .flatMap((a) => (a.type === 'url_citation' && typeof a.url === 'string' && typeof a.end_index === 'number' ? [{ url: a.url, start: typeof a.start_index === 'number' ? a.start_index : a.end_index, end: a.end_index }] : []))
+    .sort((a, b) => b.end - a.end)
+  let out = text
+  for (const mark of marks) {
+    if (mark.end > out.length || text.slice(mark.start, mark.end).includes(mark.url)) continue
+    out = out.slice(0, mark.end) + citation(mark.url) + out.slice(mark.end)
+  }
+  return out
 }
 
 /** A response of the Responses API: a list of items, some of them reasoning, text or tool calls. */
@@ -162,15 +242,17 @@ function readResponse(raw: unknown): Reply {
     model?: unknown
     output?: Array<{
       type?: unknown
+      id?: unknown
       summary?: Array<{ text?: unknown }>
-      content?: Array<{ type?: unknown; text?: unknown; refusal?: unknown }>
+      content?: Array<{ type?: unknown; text?: unknown; refusal?: unknown; annotations?: Array<{ type?: unknown; url?: unknown; start_index?: unknown; end_index?: unknown }> }>
+      action?: { type?: unknown; query?: unknown; queries?: unknown; url?: unknown } | null
       call_id?: unknown
       name?: unknown
       arguments?: unknown
     }>
     usage?: { input_tokens?: unknown; output_tokens?: unknown; cost?: unknown; input_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown } | null } | null
   }
-  const reply: Reply = { thinking: '', text: '', calls: [], refused: false, wantsTools: false }
+  const reply: Reply = { thinking: '', text: '', calls: [], refused: false, wantsTools: false, web: [], trail: [], paused: false }
   if (typeof response.model === 'string') reply.model = response.model
   const summaries: string[] = []
   for (const item of Array.isArray(response.output) ? response.output : []) {
@@ -179,10 +261,27 @@ function readResponse(raw: unknown): Reply {
       const summary = (item.summary ?? []).flatMap((part) => (typeof part.text === 'string' && part.text ? [part.text] : []))
       const own = (item.content ?? []).flatMap((part) => (part.type === 'reasoning_text' && typeof part.text === 'string' && part.text ? [part.text] : []))
       summaries.push(...(summary.length ? summary : own))
+      think(reply, (summary.length ? summary : own).join('\n\n'), '\n\n')
     } else if (item.type === 'message') {
+      // What the model says before and after a search are messages of their own: paragraphs of the one reply.
+      if (reply.text && !reply.text.endsWith('\n')) reply.text += '\n\n'
+      let said = ''
       for (const part of item.content ?? []) {
-        if (part.type === 'output_text' && typeof part.text === 'string') reply.text += part.text
+        if (part.type === 'output_text' && typeof part.text === 'string') said += cited(part.text, part.annotations)
         else if (part.type === 'refusal') reply.refused = true
+      }
+      reply.text += said
+      say(reply, said, '\n\n')
+    } else if (item.type === 'web_search_call') {
+      // The API's own search: what it looked for, or the page it opened.
+      const action = item.action
+      const queries = Array.isArray(action?.queries) ? action.queries : [action?.query]
+      if (action?.type === 'open_page' && typeof action.url === 'string') did(reply, { kind: 'fetch', detail: action.url })
+      else {
+        for (const query of queries) {
+          // DeepSeek lists the call's own id among the things it searched for.
+          if (typeof query === 'string' && query && query !== `ws_call_id=${String(item.id)}`) did(reply, { kind: 'search', detail: query })
+        }
       }
     } else if (item.type === 'function_call' && typeof item.call_id === 'string' && typeof item.name === 'string') {
       reply.calls.push({ id: item.call_id, name: item.name, input: parseArguments(item.arguments) })

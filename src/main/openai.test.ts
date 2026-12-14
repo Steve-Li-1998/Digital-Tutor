@@ -234,7 +234,7 @@ describe('a session that changes API on the way', () => {
       seen.push(args)
       const raw = script.shift()
       const reply = readReply(api, raw)
-      return { raw, calls: reply.wantsTools ? reply.calls : [], refused: reply.refused, usage: reply.usage }
+      return { raw, calls: reply.wantsTools ? reply.calls : [], paused: reply.paused, refused: reply.refused, usage: reply.usage }
     },
     models: async () => [],
   })

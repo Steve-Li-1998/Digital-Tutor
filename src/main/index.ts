@@ -138,7 +138,7 @@ function runConfig(pane: Pane): RunConfig {
   // `{language}` in the prompts is the language of the interface: a reader who wants another writes it there.
   const language = LANGUAGE_NAMES[locale()]
   // The search tool is only offered when there is a key to search with.
-  const provider = web.search === 'off' ? null : web.search
+  const provider = web.search === 'off' || web.search === 'native' ? null : web.search
   const searchKey = provider && settings.searchKey(provider)
   const { name, model, effort, effortEnabled, cache } = profileOf(pane)
   return {
@@ -148,6 +148,7 @@ function runConfig(pane: Pane): RunConfig {
             // The model says how many it wants; the setting caps it.
             searchWeb(provider, searchKey, query, Math.min(web.maxResults, Math.max(1, count ?? DEFAULT_SEARCH_RESULTS)), signal) : null,
       fetch: web.fetch ? (url, signal) => fetchPage(url, signal) : null,
+      native: web.search === 'native',
     },
   }
 }

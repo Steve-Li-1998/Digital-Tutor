@@ -109,6 +109,12 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  // Chat Completions has no search of its own, so with such a profile in use that choice cannot be made.
+  const noNativeSearch = profiles.find((p) => p.id === activeId)?.apiType === 'openai'
+  useEffect(() => {
+    if (noNativeSearch) setWeb((w) => (w.search === 'native' ? { ...w, search: 'off' } : w))
+  }, [noNativeSearch])
+
   if (!view) return <div className="settings" role="dialog" aria-label={t('设置')} />
 
   const selected = profiles.find((p) => p.id === selectedId) ?? profiles[0]
@@ -463,14 +469,20 @@ export function SettingsPage({ onClose, onSaved }: Props) {
             <span>{t('网页搜索')}</span>
             <select
               value={web.search}
-              onChange={(e) => setWeb({ ...web, search: e.target.value === 'tavily' || e.target.value === 'brave' ? e.target.value : 'off' })}
+              onChange={(e) => setWeb({ ...web, search: e.target.value === 'tavily' || e.target.value === 'brave' || e.target.value === 'native' ? e.target.value : 'off' })}
             >
               <option value="off">{t('关闭')}</option>
               <option value="tavily">Tavily</option>
               <option value="brave">Brave Search</option>
+              <option value="native" disabled={noNativeSearch}>{noNativeSearch ? t('模型内建（Chat Completions 接口没有）') : t('模型内建')}</option>
             </select>
           </label>
-          {web.search !== 'off' && (() => {
+          {web.search === 'native' && (
+            <small className="muted option-note">
+              {t('搜索由模型接口自己完成，不需要搜索服务的密钥，按次另外计费，费用不计入这里的用量统计。只有 Anthropic 和 OpenAI Responses 两种接口有内建的搜索；Chat Completions 接口下没有搜索。第三方接口不一定支持，不支持时请求会报错，这时请换一种搜索方式。勾选“允许读取网页”后，Anthropic 接口用它内建的网页读取，其余接口用本程序的。')}
+            </small>
+          )}
+          {web.search !== 'off' && web.search !== 'native' && (() => {
             const provider = web.search
             const typed = searchKeys[provider]
             // Same as a profile's key: a saved key shows as dots until the field is entered or a new one typed.
@@ -512,7 +524,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               </>
             )
           })()}
-          {web.search !== 'off' && (
+          {web.search !== 'off' && web.search !== 'native' && (
             <label className="field inline">
               <span>
                 {withParts(t('每次搜索最多返回{n}条结果'), {

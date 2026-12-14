@@ -122,7 +122,7 @@ export function normalize(raw: unknown): StoredSettings {
       keep: Math.min(segment, Number.isFinite(keep) ? Math.max(0, keep) : base.summary.keep),
     },
     web: {
-      search: SEARCH_PROVIDERS.includes(web.search as SearchProvider) ? (web.search as SearchProvider) : 'off',
+      search: web.search === 'native' ? 'native' : SEARCH_PROVIDERS.includes(web.search as SearchProvider) ? (web.search as SearchProvider) : 'off',
       maxResults: Number.isFinite(maxResults) ? Math.min(MAX_SEARCH_RESULTS, Math.max(1, maxResults)) : base.web.maxResults,
       fetch: web.fetch === true,
     },
@@ -155,7 +155,7 @@ export function validateDraft(draft: SettingsDraft): string | null {
   }
   if (!ids.has(draft.activeProfileId)) return t('请选择一组正在使用的配置。')
   const search = draft.web?.search
-  if (search && search !== 'off' && !SEARCH_PROVIDERS.includes(search)) return t('不支持这个搜索服务。')
+  if (search && search !== 'off' && search !== 'native' && !SEARCH_PROVIDERS.includes(search)) return t('不支持这个搜索服务。')
   if (!draft.systemPrompt?.trim()) return t('系统提示词不能为空。')
   if (!draft.pagePrompt?.trim()) return t('用户提示词不能为空。')
   return null
