@@ -179,6 +179,11 @@ export function App() {
     })
   }, [])
 
+  // The window is named after the open file, so several windows can be told apart in the taskbar.
+  useEffect(() => {
+    document.title = doc?.name ? `${doc.name} - Digital Tutor` : 'Digital Tutor'
+  }, [doc?.name])
+
   // Streamed text from the main process.
   useEffect(
     () =>
