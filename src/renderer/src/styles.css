@@ -338,7 +338,10 @@ button:disabled { cursor: default; }
 .heat-legend { flex: none; display: flex; align-items: center; gap: 3px; color: var(--ink-3); }
 .heat-legend i { display: inline-block; }
 
-.usage-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+/* The filters keep their place at the top right in every language: a longer description wraps beside them. */
+.usage-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.usage-head > :first-child { flex: 1; min-width: 0; }
+.usage-head > .usage-filters { flex: none; }
 .usage-head h2 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
 .usage-head p { margin: 0; font-size: 13px; }
 .usage-detail { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-app); }
