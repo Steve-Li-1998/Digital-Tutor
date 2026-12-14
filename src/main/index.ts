@@ -443,6 +443,10 @@ function createWindow(pdf: string | null): void {
     return { action: 'deny' }
   })
   window.webContents.on('will-navigate', (event) => event.preventDefault())
+  // A demonstration runs in a frame holding the page written for it; that frame never goes anywhere else.
+  window.webContents.on('will-frame-navigate', (event) => {
+    if (!event.isMainFrame && !/^about:(srcdoc|blank)$/.test(event.url)) event.preventDefault()
+  })
   // Surface renderer problems in the terminal that started the app.
   window.webContents.on('preload-error', (_e, path, error) => console.error('[preload-error]', path, error))
   window.webContents.on('render-process-gone', (_e, details) => console.error('[renderer-gone]', details.reason))

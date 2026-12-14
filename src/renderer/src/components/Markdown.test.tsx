@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { Markdown } from './Markdown'
+import { demoDocument } from './HtmlDemo'
 
 describe('Markdown', () => {
   it('renders inline and display formulas with KaTeX', () => {
@@ -124,5 +125,21 @@ describe('Markdown', () => {
     expect(unfinished).not.toContain('svg-figure')
     expect(unfinished).toContain('class="code-block"')
     expect(renderToStaticMarkup(<Markdown text={'```xml\n<note>hi</note>\n```'} />)).not.toContain('svg-figure')
+  })
+  it('runs a whole HTML page in a closed frame and shows anything less as its source', () => {
+    const page = '<!DOCTYPE html>\n<html><head><meta http-equiv="Content-Security-Policy" content="default-src *"></head><body><script>draw()</script></body></html>'
+    const html = renderToStaticMarkup(<Markdown text={'```html\n' + page + '\n```'} />)
+    // Scripts only: no access to the app's own origin, no forms, no pop-ups, no leaving the frame.
+    expect(html).toContain('<iframe sandbox="allow-scripts"')
+    // The app's rule on what may be loaded comes before anything the page says.
+    const shown = demoDocument(page)
+    expect(shown.indexOf("default-src 'none'")).toBeGreaterThan(0)
+    expect(shown.indexOf("default-src 'none'")).toBeLessThan(shown.indexOf('default-src *'))
+    expect(shown.match(/<!DOCTYPE/gi)).toHaveLength(1)
+    for (const less of ['<html><body><p>没写完', '<div><script>x()</script></div>', '<p>一段示例</p>']) {
+      const out = renderToStaticMarkup(<Markdown text={'```html\n' + less + '\n```'} />)
+      expect(out).not.toContain('<iframe')
+      expect(out).toContain('class="code-block"')
+    }
   })
 })

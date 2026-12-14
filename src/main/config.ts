@@ -73,10 +73,17 @@ PREVIOUS_SYSTEM_PROMPTS.push(MERMAID_ONLY_SYSTEM_PROMPT)
 
 const MERMAID_LINE = '只在图比文字更清楚时才用。\n'
 
+const SVG_LINE = `- 几何关系、坐标系、示意图这类 Mermaid 画不了的图，可以直接写 SVG：把完整的 <svg> 写在 \`\`\`svg 代码块里，带上 viewBox，界面会把它显示成图。图里的文字要写明颜色和字号，背景是浅色。\n`
+
+// The default from before a reply could hold a page to play with.
+const DRAWINGS_ONLY_SYSTEM_PROMPT = MERMAID_ONLY_SYSTEM_PROMPT.replace(MERMAID_LINE, () => MERMAID_LINE + SVG_LINE)
+
+PREVIOUS_SYSTEM_PROMPTS.push(DRAWINGS_ONLY_SYSTEM_PROMPT)
+
 /** `{language}` is replaced with the language explanations are to be written in (see `fillSystemPrompt`). */
-export const DEFAULT_SYSTEM_PROMPT = MERMAID_ONLY_SYSTEM_PROMPT.replace(
-  MERMAID_LINE,
-  () => `${MERMAID_LINE}- 几何关系、坐标系、示意图这类 Mermaid 画不了的图，可以直接写 SVG：把完整的 <svg> 写在 \`\`\`svg 代码块里，带上 viewBox，界面会把它显示成图。图里的文字要写明颜色和字号，背景是浅色。\n`,
+export const DEFAULT_SYSTEM_PROMPT = DRAWINGS_ONLY_SYSTEM_PROMPT.replace(
+  SVG_LINE,
+  () => `${SVG_LINE}- 要让学生自己动手改参数才看得明白的内容（比如拖动滑块看曲线怎么变），可以写一个交互演示：把一份完整的 HTML 文档（从 <!DOCTYPE html> 到 </html>，样式和脚本都写在文档里）放在 \`\`\`html 代码块里，界面会直接运行它。演示不能联网，也不能引用外部的脚本、样式、字体或图片，只能用原生 JavaScript 配合 canvas 或 SVG；宽度要跟随容器，背景是浅色。只在动手操作确实有助于理解时才用。\n`,
 )
 
 /** The language explanations are written in unless the reader names another. */

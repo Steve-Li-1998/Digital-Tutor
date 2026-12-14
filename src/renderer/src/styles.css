@@ -564,6 +564,16 @@ button:disabled { cursor: default; }
 .mermaid-diagram { margin: 0 0 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow-x: auto; text-align: center; }
 .mermaid-diagram svg { max-width: 100%; height: auto; }
 .mermaid-error, .figure-error { margin: -4px 0 10px; font-size: 12px; }
+/* A page written in a reply, run in a frame of its own. */
+.html-demo { margin: 0 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.html-demo-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.html-demo-actions { display: flex; gap: 4px; }
+.html-demo-actions button { padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.html-demo-actions button:hover { color: var(--accent-ink); border-color: var(--accent); }
+/* The app is light, so the page is told the reader prefers light, whatever the system says. */
+.html-demo iframe { display: block; width: 100%; border: 0; background: #fff; color-scheme: light; }
+.html-demo .code-block { margin: 0; }
+.html-demo .code-block pre { max-height: 480px; overflow: auto; border-radius: 0; }
 /* An SVG drawing written in a reply. */
 .svg-figure { margin: 0 0 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow-x: auto; text-align: center; }
 /* A drawing without a size of its own takes the full width; it is kept from growing taller than a screenful. */
