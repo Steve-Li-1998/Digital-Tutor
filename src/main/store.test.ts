@@ -68,7 +68,7 @@ describe('jsonl round trip', () => {
   })
 
   it('returns an empty store for a missing file', () => {
-    expect(loadStore(join(tmpdir(), 'does-not-exist.tutor.jsonl'))).toEqual({ header: null, lines: [], heads: new Map() })
+    expect(loadStore(join(tmpdir(), 'does-not-exist.tutor.jsonl'))).toEqual({ header: null, lines: [], heads: new Map(), skipped: new Set() })
   })
 
   it('archives instead of deleting', () => {

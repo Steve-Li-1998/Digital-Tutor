@@ -30,6 +30,12 @@ interface Props {
   /** The last explained page. Pages the reader removed before it have no explanation. */
   generated: number
   explainedCount: number
+  /** The page generation goes on with. */
+  nextPage: number
+  /** The pages generation leaves out. */
+  skipped: ReadonlySet<number>
+  /** Leaves the page out of generation, or takes that back. */
+  onSkip: (skip: boolean) => void
   /** Whether pages can be removed and explained again now: nothing is being written. */
   canChangePages: boolean
   /** Removes the explanation of the page, or of it and all after it. */
@@ -154,7 +160,7 @@ export function AiPanel(props: Props) {
             {generationRunning && <Icon name="loader" size={14} spin />}
             {/* What is going on, then how far it got. The count is of finished pages, and says so; it sits by
                 the bar and is never cut short: in a narrow panel the words before it give way. */}
-            <span className="gen-text" title={generationRunning ? t('正在讲第 {page} 页', { page: generated + 1 }) : undefined}>
+            <span className="gen-text" title={generationRunning ? t('正在讲第 {page} 页', { page: props.nextPage }) : undefined}>
               <span className="gen-state">
                 {props.summarizing
                   ? t('生成概述中 · ')
@@ -171,11 +177,11 @@ export function AiPanel(props: Props) {
                           : t('讲解生成中 · ')}
               </span>
               <span className="gen-count">
-                {t('已完成 {n} / {total}', { n: props.explainedCount, total: numPages })}
+                {t('已完成 {n} / {total}', { n: props.explainedCount, total: numPages - props.skipped.size })}
               </span>
             </span>
             <span className="bar">
-              <span style={{ width: `${(generated / numPages) * 100}%` }} />
+              <span style={{ width: `${(props.explainedCount / Math.max(1, numPages - props.skipped.size)) * 100}%` }} />
             </span>
             {props.paused || props.stopAtSegment ? (
               <button
@@ -298,7 +304,7 @@ function PauseButton({ generated, numPages, segments, onPause, onPauseAfterSegme
   )
 }
 
-function Explain({ page, explanation, liveTrunk, generated, paused, pausing, generationStopped, onResume, canChangePages, onRemove, onExplainAgain }: Props) {
+function Explain({ page, explanation, liveTrunk, generated, paused, pausing, generationStopped, onResume, canChangePages, onRemove, onExplainAgain, nextPage, skipped, onSkip }: Props) {
   // Keyed by page so one page's folded/unfolded thinking does not carry over to the next.
   if (explanation) return <Reply key={page} reply={explanation} actions={<><CopyButton text={explanation.text} /><RemoveButton last={page === generated} disabled={!canChangePages} onRemove={onRemove} /></>} />
   if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming waiting={liveTrunk.summarizing && t('正在为{pages}生成概述，这一页的讲解排在它之后…', { pages: liveTrunk.summarizing })} />
@@ -306,14 +312,29 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, gen
   if (page < generated) {
     return (
       <div className="placeholder">
-        <p>{t('这一页的讲解已移除。')}</p>
+        <p>{skipped.has(page) ? t('这一页已跳过，没有讲解。') : t('这一页的讲解已移除。')}</p>
         <button className="secondary" onClick={onExplainAgain} disabled={!canChangePages}>
           <Icon name="play" size={13} />
-          {t('重新讲解这一页')}
+          {skipped.has(page) ? t('讲解这一页') : t('重新讲解这一页')}
         </button>
       </div>
     )
   }
+  if (skipped.has(page)) {
+    return (
+      <div className="placeholder">
+        <p>{t('生成讲解时会跳过这一页。')}</p>
+        <button className="secondary" onClick={() => onSkip(false)}>
+          {t('取消跳过')}
+        </button>
+      </div>
+    )
+  }
+  const skip = (
+    <button className="link" onClick={() => onSkip(true)}>
+      {t('跳过这一页')}
+    </button>
+  )
   if (paused) {
     return (
       <div className="placeholder">
@@ -322,6 +343,7 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, gen
           <Icon name="play" size={13} />
           {generated === 0 ? t('开始生成') : t('继续生成')}
         </button>
+        {skip}
       </div>
     )
   }
@@ -330,16 +352,19 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, gen
     return (
       <div className="placeholder">
         <p>{t('讲解生成已中断，这一页还没有讲解。')}</p>
+        {skip}
       </div>
     )
   }
   // Pages before this one that still have to be explained first.
-  const ahead = page - generated - 1
+  let ahead = 0
+  for (let p = nextPage; p < page; p++) if (!skipped.has(p)) ahead++
   return (
     <div className="placeholder">
       <Icon name="loader" size={18} spin />
       <p>{t('这一页的讲解还没有生成。')}</p>
       <p className="muted">{ahead > 1 ? t('前面还有 {n} 页在排队，会按顺序自动生成。', { n: ahead }) : ahead === 1 ? t('前面还有 1 页在排队，会按顺序自动生成。') : t('马上开始。')}</p>
+      {ahead > 0 && skip}
     </div>
   )
 }

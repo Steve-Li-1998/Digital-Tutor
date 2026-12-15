@@ -27,7 +27,7 @@ function grown<T extends LiveReply>(reply: T, more: Delta): T {
 }
 import { cacheActivityAt } from './cacheStatus'
 import { CacheIndicator } from './components/CacheIndicator'
-import { generationTarget } from './generation'
+import { generationTarget, pageAfter } from './generation'
 import { Icon } from './components/Icon'
 import { ModelPicker } from './components/ModelPicker'
 import { SettingsPage } from './components/SettingsPage'
@@ -50,6 +50,8 @@ export function App() {
   // Generation goes on after the last explained page. Pages the reader removed before it stay empty until asked for.
   const reach = trunk.at(-1)?.page ?? 0
   const explained = useMemo(() => new Set(trunk.map((p) => p.page)), [trunk])
+  const [skipped, setSkipped] = useState<ReadonlySet<number>>(new Set())
+  const nextPage = pageAfter(reach, skipped)
   const [branches, setBranches] = useState<Record<number, QaView[]>>({})
   const [liveTrunk, setLiveTrunk] = useState<LiveReply | null>(null)
   const [liveQuestion, setLiveQuestion] = useState<LiveQuestion | null>(null)
@@ -143,12 +145,20 @@ export function App() {
     [page, trunk, branches, activeProfile?.name, activeProfile?.model],
   )
 
+  // What the generation loop reads, which must not wait for the next drawing.
+  const skippedNow = useRef<ReadonlySet<number>>(new Set())
+  const changeSkipped = (pages: Iterable<number>): void => {
+    skippedNow.current = new Set(pages)
+    setSkipped(skippedNow.current)
+  }
+
   const applyState = (state: DocState): void => {
     gen.current.token += 1
     gen.current.failed = false
     trunkReach.current = state.trunk.at(-1)?.page ?? 0
     setDoc(state)
     setTrunk(state.trunk)
+    changeSkipped(state.skipped)
     setBranches(state.branches)
     setLiveTrunk(null)
     setLiveQuestion(null)
@@ -243,7 +253,7 @@ export function App() {
 
   // How far explanations should reach right now: the whole PDF, or a few pages past the one being read.
   const target = settings ? generationTarget(settings.generation, page, numPages) : 0
-  const behind = reach < target
+  const behind = nextPage <= target
 
   // What the generation loop looks at. It reads these through a ref, so it always sees the current
   // values without being restarted: turning pages moves the target but never interrupts a request.
@@ -260,7 +270,7 @@ export function App() {
     const g = gen.current
     const wanted = (): boolean => {
       const now = live.current
-      return !g.opening && !!now.pdf && !now.paused && !now.readonly && !g.failed && (now.stopAtSegment || trunkReach.current < now.target)
+      return !g.opening && !!now.pdf && !now.paused && !now.readonly && !g.failed && (now.stopAtSegment || pageAfter(trunkReach.current, skippedNow.current) <= now.target)
     }
     if (g.running || !wanted()) return
     g.running = true
@@ -279,7 +289,7 @@ export function App() {
       try {
         while (token === g.token && wanted()) {
           const doc = live.current.pdf!
-          const p = trunkReach.current + 1
+          const p = pageAfter(trunkReach.current, skippedNow.current)
           if (live.current.stopAtSegment) {
             // Stopping at the end of a segment: is this the end? Then its summary is written now, while the
             // segment is still in the cache, and generation pauses with nothing of it left to send.
@@ -311,6 +321,8 @@ export function App() {
             return
           }
           if (token !== g.token || !wanted()) return
+          // Marked to be left out while it was being drawn.
+          if (skippedNow.current.has(p)) continue
           setLiveTrunk({ page: p, thinking: '', text: '' })
           const result = await window.tutor.generatePage({ page: p, total: doc.numPages, imageBase64 })
           // Another document was opened meanwhile: its state came fresh from the file, nothing to add here.
@@ -324,7 +336,7 @@ export function App() {
           setTrunk((pages) => [...pages, result.value])
           // That page filled its segment: the summary is written at once, while the segment is still in the
           // cache, also when generation is to pause here. (After the last page there is nothing to open with it.)
-          if (p < doc.numPages) {
+          if (pageAfter(p, skippedNow.current) <= doc.numPages) {
             const segment = await window.tutor.segmentState()
             if (token !== g.token) return
             if (segment.enabled && segment.pages >= segment.every && !segment.summarized) {
@@ -442,6 +454,17 @@ export function App() {
     else setAskError(result.message)
   }
 
+  const skipPages = async (pages: number[], skip: boolean): Promise<void> => {
+    for (const each of pages) {
+      const result = await window.tutor.skipPage({ page: each, skip, total: numPages })
+      if (result.ok) changeSkipped(result.value)
+      else {
+        setAskError(result.message)
+        return
+      }
+    }
+  }
+
   // Generation waits afterwards: it would write the pages again at once, before anything could be changed.
   const removeExplanation = async (following: boolean): Promise<void> => {
     const result = await window.tutor.removeExplanation({ page, following })
@@ -467,8 +490,10 @@ export function App() {
       const imageBase64 = await pageToJpegBase64(pdf, p)
       const result = await window.tutor.generatePage({ page: p, total: pdf.numPages, imageBase64 })
       if (token !== g.token) return
-      if (result.ok) setTrunk((pages) => [...pages, result.value].sort((a, b) => a.page - b.page))
-      else {
+      if (result.ok) {
+        setTrunk((pages) => [...pages, result.value].sort((a, b) => a.page - b.page))
+        changeSkipped([...skippedNow.current].filter((other) => other !== p))
+      } else {
         if (result.code === 'stale-thinking') setStaleThinking('generation')
         if (result.code === 'auth') setNeedKey(true)
         setGenError(result.message)
@@ -627,7 +652,7 @@ export function App() {
     )
   }
 
-  const generationDone = readonly || reach >= numPages
+  const generationDone = readonly || nextPage > numPages
   // Caught up with the reader in "ahead" mode: more pages follow when they read on.
   const generationIdle = !generationDone && !paused && !behind && !genError && !liveTrunk && !stopAtSegment
   const askHint = readonly ? t('只读模式，无法提问') : liveQuestion ? t('正在回答…') : t('这一页的讲解生成后才能提问')
@@ -718,6 +743,9 @@ export function App() {
           numPages={numPages}
           current={page}
           explained={explained}
+          skipped={skipped}
+          skippableFrom={readonly ? Infinity : Math.max(reach, liveTrunk?.page ?? 0) + 1}
+          onSkip={(pages, skip) => void skipPages(pages, skip)}
           generating={liveTrunk?.page ?? null}
           aspect={aspect}
           onSelect={goto}
@@ -752,6 +780,9 @@ export function App() {
           liveTrunk={liveTrunk}
           generated={reach}
           explainedCount={trunk.length}
+          nextPage={nextPage}
+          skipped={skipped}
+          onSkip={(skip) => void skipPages([page], skip)}
           canChangePages={!readonly && !liveTrunk && !liveQuestion && (paused || generationIdle || generationDone || genError !== null)}
           onRemove={(following) => void removeExplanation(following)}
           onExplainAgain={() => void explainAgain(page)}

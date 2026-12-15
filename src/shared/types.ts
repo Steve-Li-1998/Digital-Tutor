@@ -32,6 +32,13 @@ export interface StoreHead {
   at: string
 }
 
+/** The pages the reader wants left out of generation. The last of these records counts. */
+export interface StoreSkips {
+  type: 'skips'
+  pages: number[]
+  at: string
+}
+
 /**
  * `system`: the system prompt that starts a segment. `trunk`: page screenshots
  * and their explanations. `branch`: questions and answers of one page.
@@ -177,8 +184,10 @@ export interface DocState {
   status: OpenStatus
   /** Model that new pages and answers will be generated with. */
   model: string
-  /** The explained pages, in order. A page the reader removed is missing. */
+  /** The explained pages, in order. A page the reader removed or skipped is missing. */
   trunk: PageView[]
+  /** The pages generation leaves out, as long as they have no explanation. */
+  skipped: number[]
   branches: Record<number, QaView[]>
 }
 
@@ -395,6 +404,11 @@ export interface TutorApi {
   }): Promise<ApiResult<QaView[]>>
   /** Deletes a question and everything after it, from the thread and from the file. */
   deleteQuestion(args: { page: number; questionId: string }): Promise<ApiResult<QaView[]>>
+  /**
+   * Leaves a page out of generation, or takes that back. Only for pages generation has not come past: after
+   * that a page is explained by asking for it. Resolves with all the pages left out.
+   */
+  skipPage(args: { page: number; skip: boolean; total: number }): Promise<ApiResult<number[]>>
   /** Removes the explanation of a page, or of it and all after it (`following`), with the questions asked there. */
   removeExplanation(args: { page: number; following: boolean }): Promise<ApiResult<DocState>>
   /** Deletes one version of an answer that has several, and what was asked after it. */

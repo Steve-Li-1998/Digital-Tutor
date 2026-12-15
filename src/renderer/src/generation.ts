@@ -10,3 +10,10 @@ export function generationTarget(settings: GenerationSettings, currentPage: numb
   if (settings.mode === 'all') return numPages
   return Math.max(0, Math.min(numPages, currentPage + settings.ahead))
 }
+
+/** The page generation goes on with after `page`: the next one that is not to be left out. */
+export function pageAfter(page: number, skipped: ReadonlySet<number>): number {
+  let next = page + 1
+  while (skipped.has(next)) next++
+  return next
+}

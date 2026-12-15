@@ -15,6 +15,7 @@ const api: TutorApi = {
   regenerateAnswer: (args) => ipcRenderer.invoke('regenerateAnswer', args),
   editQuestion: (args) => ipcRenderer.invoke('editQuestion', args),
   deleteQuestion: (args) => ipcRenderer.invoke('deleteQuestion', args),
+  skipPage: (args) => ipcRenderer.invoke('skipPage', args),
   removeExplanation: (args) => ipcRenderer.invoke('removeExplanation', args),
   deleteAnswer: (args) => ipcRenderer.invoke('deleteAnswer', args),
   switchVersion: (args) => ipcRenderer.invoke('switchVersion', args),

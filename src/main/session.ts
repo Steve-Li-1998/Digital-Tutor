@@ -19,7 +19,7 @@ import { urlKey } from '../shared/citations'
 import { formatHits, formatPage, sourcesIn, type SearchHit } from './sources'
 import { MAX_NOTES_READ, appendTo, mergeSave, notesPathFor, readNotes, replaceIn, writeNotes } from './notes'
 import {
-  appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf,
+  appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, skipsRecord, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf,
   pagesIn, trunkReplies, type Segment,
 } from './store'
 
@@ -104,6 +104,10 @@ export class Session {
   private heads = new Map<number, string>()
   private status: OpenStatus = 'new'
   private generating = false
+  /** The page being written, while one is. */
+  private writing: number | null = null
+  /** Pages the reader wants left out of generation. One that is explained after all is taken off. */
+  private skipped = new Set<number>()
   private asking = false
   private readonly aborter = new AbortController()
   /** Stops only the page being explained right now; questions are not affected. */
@@ -149,7 +153,8 @@ export class Session {
   }
 
   private load(): void {
-    const { header, lines, heads } = loadStore(this.storePath)
+    const { header, lines, heads, skipped } = loadStore(this.storePath)
+    this.skipped = skipped
     this.header = header
     this.lines = lines
     this.heads = heads
@@ -178,6 +183,7 @@ export class Session {
       status: this.status,
       model: this.config().model,
       trunk,
+      skipped: [...this.skipped],
       branches,
     }
   }
@@ -496,7 +502,7 @@ export class Session {
     if (!summary.enabled || !current || current.summary || pagesIn(current) < summary.every) return { ok: true, value: true }
     this.generating = true
     try {
-      const summarized = await this.summarizeNoting(client, current, this.reach() + 1, emit)
+      const summarized = await this.summarizeNoting(client, current, this.nextPage(), emit)
       return summarized.ok ? { ok: true, value: true } : summarized
     } finally {
       this.generating = false
@@ -516,6 +522,38 @@ export class Session {
   /** The last explained page, or 0. Pages before it can be missing, when the reader removed them. */
   private reach(): number {
     return trunkReplies(this.lines).at(-1)?.meta.page ?? 0
+  }
+
+  /** The page generation goes on with: the first after the last explained one that is not to be left out. */
+  private nextPage(): number {
+    let page = this.reach() + 1
+    while (this.skipped.has(page)) page++
+    return page
+  }
+
+  /**
+   * Leaves a page out of generation, or takes that back. Once a later page is explained, or the page itself is
+   * being written, it is too late for either.
+   */
+  skipPage(args: { page: number; skip: boolean; total: number }): ApiResult<number[]> {
+    if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
+    const { page, skip, total } = args
+    if (!Number.isInteger(page) || page > total || page <= this.reach() || page <= (this.writing ?? 0)) {
+      return { ok: false, code: 'error', message: t('讲解已经到了这一页或它后面，不能再改是否跳过。') }
+    }
+    const skipped = new Set(this.skipped)
+    if (skip) skipped.add(page)
+    else skipped.delete(page)
+    // A PDF nothing was explained of yet has no file; it begins with its header.
+    const header = this.header ? null : this.startRecords(total).header
+    appendRecords(this.storePath, [...(header ? [header] : []), skipsRecord(skipped)])
+    if (header) {
+      this.header = header
+      this.totalPages = total
+      this.status = 'ok'
+    }
+    this.skipped = skipped
+    return { ok: true, value: [...skipped] }
   }
 
   private explanationOf(page: number): StoreLine | undefined {
@@ -547,7 +585,7 @@ export class Session {
       const pages = trunkReplies(this.lines).map((reply) => reply.meta.page ?? 0)
       // From the last one back, so that each is the end of the trunk when its turn comes.
       for (const page of pages.reverse()) if (page === args.page || (args.following && page > args.page)) this.cut(page)
-      rewriteStore(this.storePath, this.header, this.lines, this.heads)
+      rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped)
     } catch (error) {
       this.lines = before.lines
       this.heads = before.heads
@@ -628,12 +666,13 @@ export class Session {
   ): Promise<ApiResult<PageView>> {
     if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
     if (this.generating) return { ok: false, code: 'busy', message: t('正在生成中。') }
-    const expected = this.reach() + 1
-    const missing = args.page >= 1 && args.page < expected && !this.explanationOf(args.page)
+    const expected = this.nextPage()
+    const missing = args.page >= 1 && args.page < this.reach() && !this.explanationOf(args.page)
     if (args.page !== expected && !missing) {
       return { ok: false, code: 'error', message: t('应生成第 {expected} 页，收到的是第 {page} 页。', { expected, page: args.page }) }
     }
     this.generating = true
+    this.writing = args.page
     try {
       if (!this.totalPages) this.totalPages = args.total
       const { summary, pagePrompt, language } = this.config()
@@ -684,6 +723,7 @@ export class Session {
       return { ok: true, value: { page: args.page, ...this.display(reply.value) } }
     } finally {
       this.generating = false
+      this.writing = null
     }
   }
 
@@ -768,7 +808,7 @@ export class Session {
 
     this.lines = kept
     heads.set(page, fallback ? this.leafUnder(fallback).id : parent)
-    rewriteStore(this.storePath, header, kept, heads)
+    rewriteStore(this.storePath, header, kept, heads, this.skipped)
     this.heads = heads
     return { ok: true, value: this.thread(page) }
   }
@@ -907,14 +947,18 @@ export class Session {
         added.push(handed)
       }
       const reply = added[added.length - 1]
+      // Explained after all: no longer a page to leave out.
+      const unskipped = lane === 'trunk' && this.skipped.delete(page)
       if (place && this.header) {
         this.insert(this.header, [user, ...added], place)
         return { ok: true, value: reply }
       }
       const written = [...(start ? [start.system, ...(start.carried ?? [])] : []), ...(userIsNew ? [user] : []), ...added]
-      appendRecords(this.storePath, [...(start?.header ? [start.header] : []), ...written])
-      if (start?.header) {
-        this.header = start.header
+      // A page marked to be left out meanwhile may have begun the file already.
+      const header = this.header ? null : start?.header
+      appendRecords(this.storePath, [...(header ? [header] : []), ...written, ...(unskipped ? [skipsRecord(this.skipped)] : [])])
+      if (header) {
+        this.header = header
         this.status = 'ok'
       }
       this.lines.push(...written)
@@ -945,7 +989,7 @@ export class Session {
       this.prefixChanged(chainTo(lines, after.id)[0], next)
     }
     this.lines = lines
-    rewriteStore(this.storePath, header, lines, this.heads)
+    rewriteStore(this.storePath, header, lines, this.heads, this.skipped)
   }
 
   /**
@@ -956,7 +1000,7 @@ export class Session {
     const system = this.lines.find((l) => l.id === this.refusedSegment)
     if (this.readonly || !this.header || !system) return { ok: false, code: 'error', message: t('没有需要处理的请求。') }
     system.meta.dropStaleThinking = true
-    rewriteStore(this.storePath, this.header, this.lines, this.heads)
+    rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped)
     this.refusedSegment = null
     return { ok: true, value: true }
   }

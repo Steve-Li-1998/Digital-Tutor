@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import type { Lane, StoreHead, StoreHeader, StoreLine } from '../shared/types'
+import type { Lane, StoreHead, StoreSkips, StoreHeader, StoreLine } from '../shared/types'
 
 /** `lecture.pdf` -> `lecture.tutor.jsonl`, next to the PDF. */
 export function storePathFor(pdfPath: string): string {
@@ -12,6 +12,8 @@ export interface LoadedStore {
   lines: StoreLine[]
   /** For each page with questions: the id its thread currently ends at. */
   heads: Map<number, string>
+  /** The pages generation leaves out. */
+  skipped: Set<number>
 }
 
 /**
@@ -20,7 +22,8 @@ export interface LoadedStore {
  */
 export function loadStore(path: string): LoadedStore {
   const heads = new Map<number, string>()
-  if (!existsSync(path)) return { header: null, lines: [], heads }
+  let skipped = new Set<number>()
+  if (!existsSync(path)) return { header: null, lines: [], heads, skipped }
   let header: StoreHeader | null = null
   const lines: StoreLine[] = []
   for (const text of readFileSync(path, 'utf8').split('\n')) {
@@ -32,6 +35,7 @@ export function loadStore(path: string): LoadedStore {
       continue
     }
     if (isHeader(parsed)) header = parsed
+    else if (isSkips(parsed)) skipped = new Set(parsed.pages)
     else if (isHead(parsed)) heads.set(parsed.page, parsed.leaf)
     else if (isLine(parsed)) {
       lines.push(parsed)
@@ -39,7 +43,7 @@ export function loadStore(path: string): LoadedStore {
       if (parsed.meta.lane === 'branch' && parsed.meta.page !== null) heads.set(parsed.meta.page, parsed.id)
     }
   }
-  return { header, lines, heads }
+  return { header, lines, heads, skipped }
 }
 
 function isHeader(value: unknown): value is StoreHeader {
@@ -51,13 +55,18 @@ function isHead(value: unknown): value is StoreHead {
   return typeof v === 'object' && v !== null && v.type === 'head' && typeof v.page === 'number' && typeof v.leaf === 'string'
 }
 
+function isSkips(value: unknown): value is StoreSkips {
+  const v = value as Partial<StoreSkips> | null
+  return typeof v === 'object' && v !== null && v.type === 'skips' && Array.isArray(v.pages)
+}
+
 function isLine(value: unknown): value is StoreLine {
   const v = value as Partial<StoreLine> | null
   return typeof v === 'object' && v !== null && typeof v.id === 'string' && 'raw' in v && typeof v.meta === 'object'
 }
 
 /** Appends records, one JSON document per line. Existing lines are never rewritten. */
-export function appendRecords(path: string, records: Array<StoreHeader | StoreLine | StoreHead>): void {
+export function appendRecords(path: string, records: Array<StoreHeader | StoreLine | StoreHead | StoreSkips>): void {
   appendFileSync(path, records.map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
 }
 
@@ -65,12 +74,16 @@ export function appendRecords(path: string, records: Array<StoreHeader | StoreLi
  * Replaces the whole file: used only when messages are deleted for good.
  * Written to a temporary file first, so a crash cannot leave half a file.
  */
-export function rewriteStore(path: string, header: StoreHeader, lines: StoreLine[], heads: Map<number, string>): void {
+export function rewriteStore(path: string, header: StoreHeader, lines: StoreLine[], heads: Map<number, string>, skipped: ReadonlySet<number> = new Set()): void {
   const now = new Date().toISOString()
   const headRecords: StoreHead[] = [...heads].map(([page, leaf]) => ({ type: 'head', page, leaf, at: now }))
   const temp = `${path}.tmp`
-  writeFileSync(temp, [header, ...lines, ...headRecords].map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
+  writeFileSync(temp, [header, ...lines, ...headRecords, ...(skipped.size ? [skipsRecord(skipped)] : [])].map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
   renameSync(temp, path)
+}
+
+export function skipsRecord(skipped: ReadonlySet<number>): StoreSkips {
+  return { type: 'skips', pages: [...skipped].sort((a, b) => a - b), at: new Date().toISOString() }
 }
 
 export function newLine(parent: string | null, lane: Lane, page: number | null, raw: unknown): StoreLine {

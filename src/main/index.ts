@@ -258,6 +258,16 @@ function registerIpc(): void {
     }
   })
 
+  ipcMain.handle('skipPage', (e, args: { page: number; skip: boolean; total: number }): ApiResult<number[]> => {
+    const session = paneOf(e)?.session
+    if (!session) return noSession()
+    try {
+      return session.skipPage(args)
+    } catch (error) {
+      return failure(error)
+    }
+  })
+
   ipcMain.handle('removeExplanation', (e, args: { page: number; following: boolean }): ApiResult<DocState> => {
     const session = paneOf(e)?.session
     if (!session) return noSession()

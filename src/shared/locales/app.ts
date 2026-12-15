@@ -55,6 +55,8 @@ export const en: Dictionary = {
   已讲解: 'explained',
   讲解生成中: 'explanation in progress',
   等待生成: 'waiting',
+  跳过: 'skipped',
+  '{label}（按住 Shift 选一段）': '{label} (hold Shift for a range)',
 
   // A failure to start
   '程序启动失败：': 'The app failed to start:',
@@ -115,6 +117,8 @@ export const de: Dictionary = {
   已讲解: 'erklärt',
   讲解生成中: 'Erklärung wird erstellt',
   等待生成: 'wartet auf Erstellung',
+  跳过: 'wird übersprungen',
+  '{label}（按住 Shift 选一段）': '{label} (Umschalttaste für einen Bereich)',
 
   // A failure to start
   '程序启动失败：': 'Das Programm konnte nicht gestartet werden:',

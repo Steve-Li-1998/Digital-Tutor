@@ -578,6 +578,42 @@ describe('Session', () => {
       expect(t.trunk()).toEqual([[1, 'E1c']])
     })
 
+    it('leaves out the pages marked so, until one is asked for by hand', async () => {
+      const t = await pages(['E1', 'E3', 'E2', 'E4'])
+      const skip = (n: number, on = true) => t.session.skipPage({ page: n, skip: on, total: 4 })
+      // Before anything is explained: the file begins with the mark and goes on from there.
+      expect(skip(2)).toEqual({ ok: true, value: [2] })
+      expect(skip(4)).toEqual({ ok: true, value: [2, 4] })
+      expect(Session.open(t.pdf, config()).result.state).toMatchObject({ status: 'ok', trunk: [], skipped: [2, 4] })
+      await t.explain(1)
+      expect(t.file().split('"type":"header"').length).toBe(2)
+      expect((await t.session.generatePage(t.client, page(2), noEmit)).ok).toBe(false)
+      await t.explain(3)
+      expect(t.said(t.seen[1])).toEqual(['E1'])
+      // Gone past: it stays left out, and is only explained by asking for it.
+      expect(skip(2, false).ok).toBe(false)
+      expect(skip(3).ok).toBe(false)
+      await t.explain(2)
+      expect(t.trunk()).toEqual([[1, 'E1'], [2, 'E2'], [3, 'E3']])
+      expect(Session.open(t.pdf, config()).result.state.skipped).toEqual([4])
+      // Not reached yet: that can be taken back.
+      expect(skip(4, false)).toEqual({ ok: true, value: [] })
+      await t.explain(4)
+      expect(t.trunk()).toHaveLength(4)
+    })
+
+    it('does not change a page that is being written, and keeps marks when pages are removed', async () => {
+      const t = await pages(['E1', 'E2', 'E4'])
+      await t.explain(1)
+      const writing = t.explain(2)
+      expect(t.session.skipPage({ page: 2, skip: true, total: 5 }).ok).toBe(false)
+      expect(t.session.skipPage({ page: 3, skip: true, total: 5 }).ok).toBe(true)
+      await writing
+      await t.explain(4)
+      t.session.removeExplanation({ page: 2, following: true })
+      expect(Session.open(t.pdf, config()).result.state).toMatchObject({ trunk: [{ page: 1 }], skipped: [3] })
+    })
+
     it('has thinking left out that was written after a removed page', async () => {
       const t = await pages(['E1', 'E2', 'E3'])
       for (const n of [1, 2, 3]) await t.explain(n)

@@ -37,6 +37,7 @@ export const en: Dictionary = {
 
   // Explanations and questions
   '这份讲解是只读的。': 'These explanations are read-only.',
+  '讲解已经到了这一页或它后面，不能再改是否跳过。': 'Generation has reached this page or gone past it; whether it is skipped can no longer be changed.',
   '正在生成中。': 'Generation is in progress.',
   '第 {from} 页': 'page {from}',
   '第 {from}–{to} 页': 'pages {from}–{to}',
@@ -106,6 +107,7 @@ export const de: Dictionary = {
 
   // Explanations and questions
   '这份讲解是只读的。': 'Diese Erklärungen sind schreibgeschützt.',
+  '讲解已经到了这一页或它后面，不能再改是否跳过。': 'Die Erstellung hat diese Seite erreicht oder ist schon weiter; ob sie übersprungen wird, lässt sich nicht mehr ändern.',
   '正在生成中。': 'Die Erstellung läuft bereits.',
   '第 {from} 页': 'Seite {from}',
   '第 {from}–{to} 页': 'Seiten {from}–{to}',
