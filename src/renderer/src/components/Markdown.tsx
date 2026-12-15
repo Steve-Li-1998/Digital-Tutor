@@ -10,7 +10,8 @@ import remarkMath from 'remark-math'
 import type { Source } from '../../../shared/types'
 import { PageLinkContext, pageOfLink } from '../pageLink'
 import { t } from '../i18n'
-import { normalizeMath, siteName, splitCitations, splitLooseStrong, splitUnfinishedMath } from '../markdown'
+import { siteName, urlKey } from '../../../shared/citations'
+import { normalizeMath, splitLooseStrong, splitUnfinishedMath, withoutUnfinishedLink } from '../markdown'
 
 // A formula KaTeX cannot parse is shown as its LaTeX source in red instead of failing the whole reply.
 // Tables, strikethrough, task lists and bare links. A single "~" stays plain text: it is common in
@@ -51,38 +52,75 @@ function remarkLooseStrong() {
   return (tree: MdNode): void => walk(tree)
 }
 
+/** The widest text a pill can have, in Latin letters. A source with a longer one goes by the name of its site. */
+const MAX_PILL = 24
+
+/** About how wide a text is, in Latin letters: a Chinese character takes the room of two. */
+const widthOf = (text: string): number => [...text].reduce((sum, c) => sum + (c.charCodeAt(0) > 0x2e7f ? 2 : 1), 0)
+
+const hoverText = (source: Source): string =>
+  [...(source.title === source.url ? [] : [source.title]), source.url, ...(source.quotes ?? []).map((quote) => `“${quote}”`)].join('\n')
+
+/** A source as a small link, shown as a pill. */
+const pill = (source: Source, label: string): MdNode => ({
+  type: 'link',
+  url: source.url,
+  data: { hProperties: { className: ['cite'], target: '_blank', rel: 'noreferrer', title: hoverText(source) } },
+  children: [{ type: 'text', value: label }],
+})
+
+/** The source an address leads to, if it is one. */
+type SourceOf = (url: string) => Source | undefined
+
+/** A link to a source as a pill. Null for anything else. */
+function asPill(node: MdNode | undefined, sourceOf: SourceOf): MdNode | null {
+  const source = node?.type === 'link' ? sourceOf(node.url ?? '') : undefined
+  if (!node || !source || node.children?.length !== 1 || node.children[0].type !== 'text') return null
+  const written = (node.children[0].value ?? '').trim()
+  // An address says no more than the name of its site does.
+  const isAddress = /^(https?:\/\/|www\.)/.test(written) || /^[\w-]+(\.[\w-]+)+$/.test(written)
+  return pill(source, !written || isAddress || widthOf(written) > MAX_PILL ? siteName(source.url) : written)
+}
+
 /**
- * Turns the `[3]` a reply cites a web source with into a small link to it, labelled with the site's name.
- * Code and formulas are left alone, and so is any number that is not one of the reply's sources.
+ * A link that stands alone in brackets, `([site](address))`, is how a source is cited: OpenAI writes it so, the
+ * app does for Anthropic, and other models are asked to. It becomes a pill, and the brackets go. Several can
+ * share the brackets. A link without them is part of what the sentence says, and stays a link.
  */
-function remarkCitations(sources: Source[]) {
-  const byId = new Map(sources.map((source) => [source.id, source]))
-  const known = new Set(byId.keys())
+function citedInBrackets(nodes: MdNode[], sourceOf: SourceOf): MdNode[] {
+  const out = [...nodes]
+  for (let i = 0; i < out.length; i++) {
+    const before = out[i]
+    if (before.type !== 'text' || !/[（(]\s*$/.test(before.value ?? '')) continue
+    const pills: MdNode[] = []
+    let end = i + 1
+    for (;;) {
+      const next = asPill(out[end], sourceOf)
+      if (next) pills.push(next)
+      else if (!(pills.length && out[end]?.type === 'text' && /^\s*[、,，;；]?\s*$/.test(out[end].value ?? '') && asPill(out[end + 1], sourceOf))) break
+      end++
+    }
+    const after = out[end]
+    if (pills.length === 0 || after?.type !== 'text' || !/^\s*[）)]/.test(after.value ?? '')) continue
+    out.splice(i, end - i + 1, { ...before, value: before.value!.replace(/\s*[（(]\s*$/, '') }, ...pills, { ...after, value: after.value!.replace(/^\s*[）)]/, '') })
+    // The text after may open the next pair of brackets.
+    i += pills.length
+  }
+  return out
+}
+
+/**
+ * Shows what a reply cites from the web as pills named after the site: links in brackets to pages a search
+ * came across. Code and formulas are left alone, and so is a link that is not one of the reply's sources.
+ * While the reply is written its sources are not known yet, and every link in brackets is taken for one.
+ */
+function remarkCitations(sources: Source[] | 'unknown') {
+  const byUrl = new Map((sources === 'unknown' ? [] : sources).map((source) => [urlKey(source.url), source]))
+  const sourceOf: SourceOf = (url) => (sources === 'unknown' ? (/^https?:\/\//.test(url) ? { title: url, url } : undefined) : byUrl.get(urlKey(url)))
   const walk = (node: MdNode): void => {
     if (!node.children) return
-    const next: MdNode[] = []
-    for (const child of node.children) {
-      if (child.type === 'text' && child.value?.includes('[')) {
-        for (const part of splitCitations(child.value, known)) {
-          if ('text' in part) {
-            next.push({ type: 'text', value: part.text })
-            continue
-          }
-          const source = byId.get(part.cite)!
-          next.push({
-            type: 'link',
-            url: source.url,
-            data: { hProperties: { className: ['cite'], target: '_blank', rel: 'noreferrer', title: source.title === source.url ? source.url : `${source.title}\n${source.url}` } },
-            children: [{ type: 'text', value: siteName(source.url) }],
-          })
-        }
-      } else {
-        // A link's own text is not a place for citations.
-        if (!VERBATIM.has(child.type) && child.type !== 'link') walk(child)
-        next.push(child)
-      }
-    }
-    node.children = next
+    for (const child of node.children) if (!VERBATIM.has(child.type) && child.type !== 'link') walk(child)
+    node.children = citedInBrackets(node.children, sourceOf)
   }
   return () => (tree: MdNode): void => walk(tree)
 }
@@ -184,10 +222,10 @@ export const Markdown = memo(function Markdown({
 }: {
   text: string
   streaming?: boolean
-  /** Web sources the text may cite as `[number]`. */
-  sources?: Source[]
+  /** Web sources the text may cite by links in brackets; `unknown` while the reply is being written. */
+  sources?: Source[] | 'unknown'
 }) {
-  const normalized = normalizeMath(text)
+  const normalized = normalizeMath(streaming ? withoutUnfinishedLink(text) : text)
   const { ready, pending } = streaming ? splitUnfinishedMath(normalized) : { ready: normalized, pending: '' }
   return (
     <div className="markdown">

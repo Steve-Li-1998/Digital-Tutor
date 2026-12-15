@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
-  Effort,
+  Delta, Effort,
   ApiResult, DocState, ImageAttachment, PageView, QaView, SettingsView,
 } from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply } from './components/AiPanel'
 
 /**
- * A reply being written, with more of its thinking or its text. The parts keep the order things arrive in:
- * thinking that comes after text is a new stretch of thinking, shown after that text.
+ * A reply being written, with more of its thinking or its text, or a tool it uses. The parts keep the order
+ * things arrive in: thinking that comes after text is a new stretch of thinking, shown after that text.
  */
-function grown<T extends LiveReply>(reply: T, kind: 'thinking' | 'text', delta: string): T {
+function grown<T extends LiveReply>(reply: T, more: Delta): T {
   const parts = [...(reply.parts ?? [])]
   const last = parts.at(-1)
+  if (more.kind === 'action') {
+    if (last && 'actions' in last) parts[parts.length - 1] = { actions: [...last.actions, more.action] }
+    else parts.push({ actions: [more.action] })
+    return { ...reply, parts }
+  }
+  const { kind, delta } = more
   if (kind === 'thinking') {
     if (last && 'thinking' in last) parts[parts.length - 1] = { thinking: last.thinking + delta }
     else parts.push({ thinking: delta })
@@ -41,6 +47,9 @@ export function App() {
   const [aspect, setAspect] = useState(0.5625)
   const [page, setPage] = useState(1)
   const [trunk, setTrunk] = useState<PageView[]>([])
+  // Generation goes on after the last explained page. Pages the reader removed before it stay empty until asked for.
+  const reach = trunk.at(-1)?.page ?? 0
+  const explained = useMemo(() => new Set(trunk.map((p) => p.page)), [trunk])
   const [branches, setBranches] = useState<Record<number, QaView[]>>({})
   const [liveTrunk, setLiveTrunk] = useState<LiveReply | null>(null)
   const [liveQuestion, setLiveQuestion] = useState<LiveQuestion | null>(null)
@@ -121,7 +130,7 @@ export function App() {
   )
 
   // Number of generated pages, readable by the generation loop without re-running it.
-  const trunkCount = useRef(0)
+  const trunkReach = useRef(0)
 
   const readonly = doc?.status === 'pdf-changed'
   const numPages = pdf?.numPages ?? 0
@@ -137,7 +146,7 @@ export function App() {
   const applyState = (state: DocState): void => {
     gen.current.token += 1
     gen.current.failed = false
-    trunkCount.current = state.trunk.length
+    trunkReach.current = state.trunk.at(-1)?.page ?? 0
     setDoc(state)
     setTrunk(state.trunk)
     setBranches(state.branches)
@@ -148,7 +157,7 @@ export function App() {
     setStaleThinking(null)
   }
 
-  const openPath = async (path: string, keepPage = false): Promise<void> => {
+  const openPath = async (path: string): Promise<void> => {
     setOpening(true)
     setOpenError(null)
     // From here the main process has another session than the one this window shows, until the new state is
@@ -166,12 +175,11 @@ export function App() {
       const first = (await loaded.getPage(1)).getViewport({ scale: 1 })
       setAspect(first.height / first.width)
       applyState(result.value.state)
-      // The same document read again (new settings) goes on as it was, generating or paused.
-      if (!keepPage) setPaused(result.value.paused)
+      setPaused(result.value.paused)
       setStopAtSegment(false)
       loadNotes(result.value.notes)
       setNotesNotice(null)
-      if (!keepPage) setPage(1)
+      setPage(1)
       setPdf(loaded)
     } catch (error) {
       setOpenError(error instanceof Error ? error.message : String(error))
@@ -210,11 +218,11 @@ export function App() {
           setLiveTrunk((prev) => {
             const base: LiveReply = prev && prev.page === event.page ? prev : { page: event.page, thinking: '', text: '' }
             if (event.kind === 'summary') return { ...base, summarizing: event.delta || undefined }
-            return { ...grown(base, event.kind, event.delta), summarizing: undefined }
+            return { ...grown(base, event), summarizing: undefined }
           })
         } else {
           setLiveQuestion((prev) =>
-            prev && prev.page === event.page && event.kind !== 'summary' ? grown(prev, event.kind, event.delta) : prev,
+            prev && prev.page === event.page && event.kind !== 'summary' ? grown(prev, event) : prev,
           )
         }
       }),
@@ -235,7 +243,7 @@ export function App() {
 
   // How far explanations should reach right now: the whole PDF, or a few pages past the one being read.
   const target = settings ? generationTarget(settings.generation, page, numPages) : 0
-  const behind = trunk.length < target
+  const behind = reach < target
 
   // What the generation loop looks at. It reads these through a ref, so it always sees the current
   // values without being restarted: turning pages moves the target but never interrupts a request.
@@ -252,7 +260,7 @@ export function App() {
     const g = gen.current
     const wanted = (): boolean => {
       const now = live.current
-      return !g.opening && !!now.pdf && !now.paused && !now.readonly && !g.failed && (now.stopAtSegment || trunkCount.current < now.target)
+      return !g.opening && !!now.pdf && !now.paused && !now.readonly && !g.failed && (now.stopAtSegment || trunkReach.current < now.target)
     }
     if (g.running || !wanted()) return
     g.running = true
@@ -271,7 +279,7 @@ export function App() {
       try {
         while (token === g.token && wanted()) {
           const doc = live.current.pdf!
-          const p = trunkCount.current + 1
+          const p = trunkReach.current + 1
           if (live.current.stopAtSegment) {
             // Stopping at the end of a segment: is this the end? Then its summary is written now, while the
             // segment is still in the cache, and generation pauses with nothing of it left to send.
@@ -312,7 +320,7 @@ export function App() {
             stop(result)
             return
           }
-          trunkCount.current = p
+          trunkReach.current = p
           setTrunk((pages) => [...pages, result.value])
           // That page filled its segment: the summary is written at once, while the segment is still in the
           // cache, also when generation is to pause here. (After the last page there is nothing to open with it.)
@@ -421,11 +429,57 @@ export function App() {
   }
 
   const deleteQuestion = async (questionId: string): Promise<void> => {
-    if (!window.confirm(t('删除这个问题、它的回答，以及后面的所有问答吗？它们会从文件中永久删除，无法恢复。'))) return
     const target = page
     const result = await window.tutor.deleteQuestion({ page: target, questionId })
     if (result.ok) setBranches((b) => ({ ...b, [target]: result.value }))
     else setAskError(result.message)
+  }
+
+  const deleteAnswer = async (messageId: string): Promise<void> => {
+    const target = page
+    const result = await window.tutor.deleteAnswer({ page: target, messageId })
+    if (result.ok) setBranches((b) => ({ ...b, [target]: result.value }))
+    else setAskError(result.message)
+  }
+
+  // Generation waits afterwards: it would write the pages again at once, before anything could be changed.
+  const removeExplanation = async (following: boolean): Promise<void> => {
+    const result = await window.tutor.removeExplanation({ page, following })
+    if (!result.ok) {
+      setGenError(result.message)
+      return
+    }
+    applyState(result.value)
+    setStopAtSegment(false)
+    setPaused(true)
+  }
+
+  /** Explains a page again that was removed from between others. It takes the place of the generation loop meanwhile. */
+  const explainAgain = async (p: number): Promise<void> => {
+    const g = gen.current
+    if (!pdf || g.running || g.opening) return
+    g.running = true
+    const token = g.token
+    setGenError(null)
+    setStaleThinking(null)
+    setLiveTrunk({ page: p, thinking: '', text: '' })
+    try {
+      const imageBase64 = await pageToJpegBase64(pdf, p)
+      const result = await window.tutor.generatePage({ page: p, total: pdf.numPages, imageBase64 })
+      if (token !== g.token) return
+      if (result.ok) setTrunk((pages) => [...pages, result.value].sort((a, b) => a.page - b.page))
+      else {
+        if (result.code === 'stale-thinking') setStaleThinking('generation')
+        if (result.code === 'auth') setNeedKey(true)
+        setGenError(result.message)
+      }
+    } catch (error) {
+      if (token === g.token) setGenError(t('第 {p} 页渲染失败：{msg}', { p, msg: error instanceof Error ? error.message : String(error) }))
+    } finally {
+      if (token === g.token) setLiveTrunk(null)
+      g.running = false
+      kickRef.current()
+    }
   }
 
   const goto = useCallback(
@@ -501,7 +555,8 @@ export function App() {
     setRun((r) => r + 1)
   }
 
-  // New settings take effect at once: the open course is reloaded with them.
+  // New settings count from the next request on, which reads them fresh. Nothing is reloaded: a page being
+  // written is finished as it was begun.
   const settingsLayer = showSettings && (
     <SettingsPage
       onClose={() => setShowSettings(false)}
@@ -509,7 +564,8 @@ export function App() {
         setSettings(view)
         setShowSettings(false)
         setNeedKey(false)
-        if (doc) void openPath(doc.pdfPath, true)
+        // Generation that had stopped on an error is tried again: the settings are often where it is put right.
+        if (gen.current.failed) retry()
       }}
     />
   )
@@ -571,7 +627,7 @@ export function App() {
     )
   }
 
-  const generationDone = readonly || trunk.length >= numPages
+  const generationDone = readonly || reach >= numPages
   // Caught up with the reader in "ahead" mode: more pages follow when they read on.
   const generationIdle = !generationDone && !paused && !behind && !genError && !liveTrunk && !stopAtSegment
   const askHint = readonly ? t('只读模式，无法提问') : liveQuestion ? t('正在回答…') : t('这一页的讲解生成后才能提问')
@@ -661,7 +717,7 @@ export function App() {
           pdf={pdf}
           numPages={numPages}
           current={page}
-          generated={trunk.length}
+          explained={explained}
           generating={liveTrunk?.page ?? null}
           aspect={aspect}
           onSelect={goto}
@@ -680,7 +736,7 @@ export function App() {
           page={page}
           numPages={numPages}
           onPage={goto}
-          canAsk={!readonly && page <= trunk.length && !liveQuestion}
+          canAsk={!readonly && explained.has(page) && !liveQuestion}
           onQuote={quoteSelection}
         />
         <Splitter
@@ -692,9 +748,13 @@ export function App() {
           width={columns.aiWidth}
           page={page}
           numPages={numPages}
-          explanation={trunk[page - 1]}
+          explanation={trunk.find((p) => p.page === page)}
           liveTrunk={liveTrunk}
-          generated={trunk.length}
+          generated={reach}
+          explainedCount={trunk.length}
+          canChangePages={!readonly && !liveTrunk && !liveQuestion && (paused || generationIdle || generationDone || genError !== null)}
+          onRemove={(following) => void removeExplanation(following)}
+          onExplainAgain={() => void explainAgain(page)}
           generationDone={generationDone}
           generationIdle={generationIdle}
           generationStopped={!paused && (genError !== null || needKey)}
@@ -711,7 +771,7 @@ export function App() {
           qa={branches[page] ?? []}
           liveQuestion={liveQuestion}
           askError={askError}
-          canAsk={!readonly && page <= trunk.length && !liveQuestion}
+          canAsk={!readonly && explained.has(page) && !liveQuestion}
           askHint={askHint}
           onAsk={ask}
           answering={liveQuestion !== null}
@@ -719,6 +779,7 @@ export function App() {
           canEdit={!readonly && !liveQuestion}
           onRegenerate={regenerate}
           onEditQuestion={editQuestion}
+          onDeleteAnswer={(id) => void deleteAnswer(id)}
           onDeleteQuestion={(id) => void deleteQuestion(id)}
           notice={notice}
           notes={

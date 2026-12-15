@@ -91,7 +91,7 @@ export function roleOf(line: StoreLine): string {
   return (line.raw as { role?: string } | null)?.role ?? ''
 }
 
-/** Trunk explanations, one per generated page, in page order: the message each explanation ends with. */
+/** Trunk explanations, one per explained page, in page order: the message each explanation ends with. Removed pages are missing. */
 export function trunkReplies(lines: StoreLine[]): StoreLine[] {
   return lines.filter((l) => l.meta.lane === 'trunk' && roleOf(l) === 'assistant' && !l.meta.step)
 }
@@ -106,6 +106,13 @@ export interface Segment {
   replies: StoreLine[]
   /** The summary of exactly these pages, if one was written. */
   summary: StoreLine | null
+}
+
+/** How many pages a segment spans, a removed one between others included. */
+export function pagesIn(segment: Segment): number {
+  const first = segment.replies[0]?.meta.page
+  const last = segment.replies.at(-1)?.meta.page
+  return first && last ? last - first + 1 : 0
 }
 
 /** The trunk's segments, oldest first. A file written before segments existed is one segment. */

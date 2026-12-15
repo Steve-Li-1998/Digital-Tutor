@@ -13,8 +13,8 @@ export interface CacheUser {
  * page would find cached. Only the messages of this page's own line count, the explanation and the questions
  * answered under it, each by the time its request was sent. Later pages are left out, though their requests may
  * have kept this page's entry alive: the clock would rather say too little than promise a cache that is gone.
- * On a page without an explanation yet, the next request is the one that goes on generating: the last
- * explanation written counts.
+ * On a page without an explanation, the next request is the one that writes it: the last explanation before
+ * it counts.
  */
 export function cacheActivityAt(
   page: number,
@@ -22,7 +22,8 @@ export function cacheActivityAt(
   branches: Record<number, QaView[]>,
   using: CacheUser | null,
 ): CacheActivity | null {
-  const here: ReplyView[] = page <= trunk.length ? [trunk[page - 1], ...(branches[page] ?? [])] : trunk.slice(-1)
+  const explained = trunk.find((p) => p.page === page)
+  const here: ReplyView[] = explained ? [explained, ...(branches[page] ?? [])] : trunk.filter((p) => p.page < page).slice(-1)
   let last: CacheActivity | null = null
   for (const reply of here) {
     const c = reply.cache

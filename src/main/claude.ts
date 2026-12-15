@@ -1,9 +1,9 @@
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
-import type { CacheSettings, Effort, ImageAttachment, ReplyPart, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
+import type { CacheSettings, Delta, Effort, ImageAttachment, ReplyPart, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
 import { NOTES_TOOL, REQUEST, TIME_TOOL, VIEW_PAGE_TOOL, isFetchTool, isSearchTool, isTimeTag } from './config'
 import { t } from './i18n'
-import { apiOf, replyOf } from './replies'
+import { apiOf, citation, readReply, replyOf, type Call } from './replies'
 import { roleOf } from './store'
 
 // Adapter between the provider-neutral tree in the store and the Claude API.
@@ -105,18 +105,26 @@ export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
     }
     // The tools the app answers come after everything else in the request. The last request has none.
     for (const call of step === line ? [] : reply.calls) {
-      const block = { name: call.name, input: (call.input ?? {}) as { page?: unknown; query?: unknown; url?: unknown; action?: unknown } }
-      if (block.name === VIEW_PAGE_TOOL && Number.isInteger(Number(block.input?.page))) add('page', String(block.input?.page))
-      else if (isSearchTool(block.name)) add('search', String(block.input?.query ?? '').trim())
-      else if (isFetchTool(block.name)) add('fetch', String(block.input?.url ?? '').trim())
-      else if (block.name === TIME_TOOL) add('time', ' ')
-      else if (block.name === NOTES_TOOL) add(block.input?.action === 'read' ? 'notes-read' : 'notes-write', ' ')
+      const action = actionOf(call)
+      if (action) add(action.kind, action.detail)
     }
   }
   if (actions.length) view.actions = actions
   // A reply that is one stretch of thinking and one piece of text needs no more than those two.
   if (shown.length > 2 || actions.length) view.parts = shown
   return view
+}
+
+/** A call of one of the app's tools as the reader is told of it. Null when it names nothing that can be shown. */
+export function actionOf(call: Call): ToolAction | null {
+  const input = (call.input ?? {}) as { page?: unknown; query?: unknown; url?: unknown; action?: unknown }
+  const named = (kind: ToolAction['kind'], detail: string): ToolAction | null => (detail ? { kind, detail } : null)
+  if (call.name === VIEW_PAGE_TOOL) return Number.isInteger(Number(input.page)) ? named('page', String(input.page)) : null
+  if (isSearchTool(call.name)) return named('search', String(input.query ?? '').trim())
+  if (isFetchTool(call.name)) return named('fetch', String(input.url ?? '').trim())
+  if (call.name === TIME_TOOL) return named('time', ' ')
+  if (call.name === NOTES_TOOL) return named(input.action === 'read' ? 'notes-read' : 'notes-write', ' ')
+  return null
 }
 
 /** Extracts the thinking summary, the visible text and the writing model from one stored line. */
@@ -196,7 +204,15 @@ export function isAssistant(line: StoreLine): boolean {
 /** Beta that lets a request say what to do with thinking blocks that no longer match their conversation. */
 const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01'
 
-export type Delta = { kind: 'thinking' | 'text'; delta: string }
+
+/** What a finished call of one of the API's own tools does, as the stored reply will name it. */
+function ownActions(call: { name: string; json: string }): ToolAction[] {
+  try {
+    return readReply('anthropic', { content: [{ type: 'server_tool_use', name: call.name, input: JSON.parse(call.json || '{}') }] }).web
+  } catch {
+    return []
+  }
+}
 
 /** Streams one reply and resolves with the complete API message. */
 export async function streamReply(
@@ -240,8 +256,21 @@ export async function streamReply(
         { signal },
       )
     : client.messages.stream(body, { signal })
+  // What a passage cites is told beside it, and is shown after it as in the finished reply (see `readReply`).
+  const cited = new Set<string>()
+  // One of the API's own tools being called: what it is given arrives in pieces.
+  let own: { name: string; json: string } | null = null
   for await (const event of stream) {
+    if (event.type === 'content_block_start' && event.content_block.type === 'server_tool_use') own = { name: event.content_block.name, json: '' }
+    if (event.type === 'content_block_stop') {
+      if (cited.size) onDelta({ kind: 'text', delta: [...cited].map(citation).join('') })
+      cited.clear()
+      if (own) for (const action of ownActions(own)) onDelta({ kind: 'action', action })
+      own = null
+    }
     if (event.type !== 'content_block_delta') continue
+    if (event.delta.type === 'input_json_delta' && own) own.json += event.delta.partial_json
+    if (event.delta.type === 'citations_delta' && event.delta.citation.type === 'web_search_result_location') cited.add(event.delta.citation.url)
     if (event.delta.type === 'thinking_delta') onDelta({ kind: 'thinking', delta: event.delta.thinking })
     else if (event.delta.type === 'text_delta') onDelta({ kind: 'text', delta: event.delta.text })
   }

@@ -1,12 +1,11 @@
 import type { Source, StoreLine } from '../shared/types'
-import { isFetchTool, isSearchTool } from './config'
+import { siteName } from '../shared/citations'
+import { CITATIONS, isFetchTool, isSearchTool } from './config'
 import { replyOf } from './replies'
 import { roleOf } from './store'
 
-// Everything the model gets from the web carries a number in square brackets.
-// The model cites a source by writing that number, and the interface turns the
-// number into a link. The numbers live only in the stored tool results: they
-// are read back from there, so nothing extra has to be saved.
+// What the app finds on the web for the model. The model cites it by its address (see shared/citations). Which
+// addresses were really found is read back from the stored tool results, so nothing extra has to be saved.
 
 export interface SearchHit {
   title: string
@@ -16,25 +15,22 @@ export interface SearchHit {
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
-const HOW_TO_CITE =
-  '回答中用到某条结果的内容时，在相关句子后面写上它的编号，例如 [3]；一句话有多个来源时写 [3][4]。只引用上面列出的编号。'
-
-/** Search results as the model reads them, numbered from `first`. Titles and snippets are kept on one line each. */
-export function formatHits(hits: SearchHit[], first: number): string {
-  const entries = hits.map((hit, i) => `[${first + i}] ${oneLine(hit.title) || hit.url}\nURL: ${hit.url}\n${oneLine(hit.snippet)}`)
-  return `${entries.join('\n\n')}\n\n${HOW_TO_CITE}`
+/** Search results as the model reads them. Titles and snippets are kept on one line each. */
+export function formatHits(hits: SearchHit[]): string {
+  const entries = hits.map((hit) => `${oneLine(hit.title) || hit.url}\nURL: ${hit.url}\n${oneLine(hit.snippet)}`)
+  return `${entries.join('\n\n')}\n\n${CITATIONS}`
 }
 
-/** A web page as the model reads it: its number and address, then its text. */
-export function formatPage(id: number, url: string, text: string): string {
-  return `[${id}] ${url}\nURL: ${url}\n引用这个网页的内容时，在相关句子后面写上编号 [${id}]。\n\n${text}`
+/** A web page as the model reads it: its address, then its text. */
+export function formatPage(url: string, text: string): string {
+  return `URL: ${url}\n引用这个网页的内容时，在相关句子后面写 ([${siteName(url)}](${url}))。\n\n${text}`
 }
 
-const ENTRY = /^\[(\d+)\] (.*)\nURL: (\S+)$/gm
-const PAGE_HEAD = /^\[(\d+)\] (.*)\nURL: (\S+)\n/
+const ENTRY = /^(.+)\nURL: (\S+)$/gm
+const PAGE_HEAD = /^URL: (\S+)\n/
 
 /**
- * The numbered sources in a conversation, in order. Only what the app itself
+ * The pages the app found in a conversation, in order. Only what the app itself
  * wrote counts: every entry of a search result, and the heading of a page that
  * was read. The text of the page is somebody else's, and a line in it that
  * looks like an entry is not one.
@@ -53,17 +49,12 @@ export function sourcesIn(chain: StoreLine[]): Source[] {
       if (block.type !== 'tool_result' || block.is_error || typeof block.content !== 'string') continue
       const tool = tools.get(block.tool_use_id ?? '')
       if (tool !== undefined && isSearchTool(tool)) {
-        for (const match of block.content.matchAll(ENTRY)) sources.push({ id: Number(match[1]), title: match[2], url: match[3] })
+        for (const match of block.content.matchAll(ENTRY)) sources.push({ title: match[1], url: match[2] })
       } else if (tool !== undefined && isFetchTool(tool)) {
         const match = PAGE_HEAD.exec(block.content)
-        if (match) sources.push({ id: Number(match[1]), title: match[2], url: match[3] })
+        if (match) sources.push({ title: match[1], url: match[1] })
       }
     }
   }
   return sources
-}
-
-/** The number the next source in this conversation gets. */
-export function nextSourceId(chain: StoreLine[]): number {
-  return sourcesIn(chain).reduce((max, source) => Math.max(max, source.id), 0) + 1
 }

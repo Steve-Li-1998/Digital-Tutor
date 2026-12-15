@@ -258,6 +258,16 @@ function registerIpc(): void {
     }
   })
 
+  ipcMain.handle('removeExplanation', (e, args: { page: number; following: boolean }): ApiResult<DocState> => {
+    const session = paneOf(e)?.session
+    if (!session) return noSession()
+    try {
+      return session.removeExplanation(args)
+    } catch (error) {
+      return failure(error)
+    }
+  })
+
   ipcMain.handle('resetDocument', (e): ApiResult<DocState> => {
     const session = paneOf(e)?.session
     if (!session) return noSession()
@@ -335,6 +345,16 @@ function registerIpc(): void {
   threadCall<{ page: number; text: string; images?: ImageAttachment[] }>('ask', (s, c, args, emit) => s.ask(c, args, emit))
   threadCall<{ page: number; answerId: string }>('regenerateAnswer', (s, c, args, emit) => s.regenerateAnswer(c, args, emit))
   threadCall<{ page: number; questionId: string; text: string; images?: ImageAttachment[] }>('editQuestion', (s, c, args, emit) => s.editQuestion(c, args, emit))
+
+  ipcMain.handle('deleteAnswer', (e, args: { page: number; messageId: string }): ApiResult<QaView[]> => {
+    const session = paneOf(e)?.session
+    if (!session) return noSession()
+    try {
+      return session.deleteAnswer(args)
+    } catch (error) {
+      return failure(error)
+    }
+  })
 
   ipcMain.handle('deleteQuestion', (e, args: { page: number; questionId: string }): ApiResult<QaView[]> => {
     const session = paneOf(e)?.session

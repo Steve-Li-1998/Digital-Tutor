@@ -95,11 +95,12 @@ export interface CacheActivity {
   write: number
 }
 
-/** Something the model found on the web and can cite by its number. */
+/** Something found on the web that a reply can cite. */
 export interface Source {
-  id: number
   title: string
   url: string
+  /** The passages of the page that were cited, where the API gives them. */
+  quotes?: string[]
 }
 
 /** One use of a tool, as the interface names it. */
@@ -147,7 +148,7 @@ export interface ReplyView {
   parts?: ReplyPart[]
   /** Token counts of the request (or requests) that produced this reply. */
   usage?: ReplyUsage
-  /** The web sources this reply cites, by the `[number]` written in its text. */
+  /** The web sources this reply cites, by links in its text. */
   sources?: Source[]
   /** Set when the reply read from or wrote to the prompt cache. */
   cache?: CacheActivity
@@ -176,6 +177,7 @@ export interface DocState {
   status: OpenStatus
   /** Model that new pages and answers will be generated with. */
   model: string
+  /** The explained pages, in order. A page the reader removed is missing. */
   trunk: PageView[]
   branches: Record<number, QaView[]>
 }
@@ -213,16 +215,17 @@ export interface SegmentState {
   summarized: boolean
 }
 
-export interface StreamEvent {
-  lane: 'trunk' | 'branch'
-  page: number
+/** What arrives of a reply while it is written: more of its thinking or text, or a tool it uses. */
+export type Delta = { kind: 'thinking' | 'text'; delta: string } | { kind: 'action'; action: ToolAction }
+
+export type StreamEvent = { lane: 'trunk' | 'branch'; page: number } & (
+  | Delta
   /**
-   * `summary`: before a page can be written, the segment before it is being summarised. `delta` names its
-   * pages (e.g. "第 1–30 页"), and is empty once that is done.
+   * Before a page can be written, the segment before it is being summarised. `delta` names its pages
+   * (e.g. "第 1–30 页"), and is empty once that is done.
    */
-  kind: 'thinking' | 'text' | 'summary'
-  delta: string
-}
+  | { kind: 'summary'; delta: string }
+)
 
 /** How hard the model works on a reply: thinking depth and overall token spend. */
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -392,6 +395,10 @@ export interface TutorApi {
   }): Promise<ApiResult<QaView[]>>
   /** Deletes a question and everything after it, from the thread and from the file. */
   deleteQuestion(args: { page: number; questionId: string }): Promise<ApiResult<QaView[]>>
+  /** Removes the explanation of a page, or of it and all after it (`following`), with the questions asked there. */
+  removeExplanation(args: { page: number; following: boolean }): Promise<ApiResult<DocState>>
+  /** Deletes one version of an answer that has several, and what was asked after it. */
+  deleteAnswer(args: { page: number; messageId: string }): Promise<ApiResult<QaView[]>>
   /** Shows the previous (-1) or next (+1) version of a regenerated answer or an edited question. */
   switchVersion(args: { page: number; messageId: string; direction: -1 | 1 }): Promise<ApiResult<QaView[]>>
   copyText(text: string): Promise<void>

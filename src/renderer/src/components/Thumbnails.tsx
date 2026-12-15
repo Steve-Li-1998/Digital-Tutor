@@ -10,8 +10,8 @@ interface Props {
   pdf: Pdf
   numPages: number
   current: number
-  /** Pages 1..generated have an explanation. */
-  generated: number
+  /** The pages that have an explanation. */
+  explained: ReadonlySet<number>
   generating: number | null
   /** Page height / width, used to reserve space before a thumbnail is drawn. */
   aspect: number
@@ -20,7 +20,7 @@ interface Props {
   width: number
 }
 
-export function Thumbnails({ pdf, numPages, current, generated, generating, aspect, onSelect, width }: Props) {
+export function Thumbnails({ pdf, numPages, current, explained, generating, aspect, onSelect, width }: Props) {
   // Drawing every thumbnail again is slow, so they follow the column's width only once it has stopped changing.
   const [thumbWidth, setThumbWidth] = useState(width - THUMB_MARGIN)
   useEffect(() => {
@@ -35,7 +35,7 @@ export function Thumbnails({ pdf, numPages, current, generated, generating, aspe
           pdf={pdf}
           page={page}
           active={page === current}
-          state={page <= generated ? 'done' : page === generating ? 'busy' : 'waiting'}
+          state={explained.has(page) ? 'done' : page === generating ? 'busy' : 'waiting'}
           aspect={aspect}
           width={thumbWidth}
           onSelect={onSelect}

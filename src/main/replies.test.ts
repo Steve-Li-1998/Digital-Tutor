@@ -27,6 +27,7 @@ describe("the API's own web tools", () => {
     const reply = readReply('anthropic', message)
     expect(reply.web).toEqual([{ kind: 'search', detail: 'adam optimizer' }, { kind: 'fetch', detail: 'https://b.example/q' }])
     expect(reply.text).toBe('Adam 用动量。 ([a.example](https://www.a.example/p))没有来源的一句。')
+    expect(reply.sources).toContainEqual({ title: 'A', url: 'https://www.a.example/p', quotes: ['…'] })
     // Searching on the API's side is not a call for the app to answer.
     expect(reply.calls).toEqual([])
     expect(reply.wantsTools).toBe(false)
@@ -58,6 +59,10 @@ describe("the API's own web tools", () => {
       { kind: 'search', detail: 'adam' }, { kind: 'search', detail: 'rmsprop' }, { kind: 'search', detail: 'momentum' }, { kind: 'fetch', detail: 'https://a.example/p' },
     ])
     expect(reply.text).toBe(`${text} ([b.example](https://b.example/r))`)
+    expect(reply.sources).toEqual([{ title: 'A', url: 'https://a.example/p' }, { title: 'B', url: 'https://b.example/r' }])
+    // Endpoints that cite nothing (Kimi) can still say what the search came across.
+    const found = { output: [{ type: 'web_search_call', id: 'w', action: { type: 'search', query: 'q', sources: [{ type: 'url', url: 'https://c.example/', title: 'C' }] } }] }
+    expect(readReply('openai-responses', found).sources).toEqual([{ title: 'C', url: 'https://c.example/' }])
     expect(reply.wantsTools).toBe(false)
   })
 })
@@ -103,13 +108,13 @@ describe('the web tools under their earlier names', () => {
         { type: 'tool_use', id: 'c2', name: 'fetch_url', input: { url: 'https://p.example' } },
       ] }),
       line('b', { role: 'user', content: [
-        { type: 'tool_result', tool_use_id: 'c1', content: '[1] One\nURL: https://one.example\nsnippet' },
-        { type: 'tool_result', tool_use_id: 'c2', content: '[2] https://p.example\nURL: https://p.example\n\ntext' },
+        { type: 'tool_result', tool_use_id: 'c1', content: 'One\nURL: https://one.example\nsnippet' },
+        { type: 'tool_result', tool_use_id: 'c2', content: 'URL: https://p.example\n\ntext' },
       ] }),
       line('c', { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'c3', name: 'web_search', input: { query: 'q2' } }] }),
-      line('d', { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c3', content: '[3] Three\nURL: https://three.example\nsnippet' }] }),
+      line('d', { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c3', content: 'Three\nURL: https://three.example\nsnippet' }] }),
     ]
-    expect(sourcesIn(chain).map((s) => s.id)).toEqual([1, 2, 3])
+    expect(sourcesIn(chain).map((s) => s.title)).toEqual(['One', 'https://p.example', 'Three'])
     expect(toDisplay(chain[2], [chain[0], chain[1]]).actions).toEqual([{ kind: 'search', detail: 'q' }, { kind: 'fetch', detail: 'https://p.example' }])
   })
 })

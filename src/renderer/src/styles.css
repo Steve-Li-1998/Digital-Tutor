@@ -174,7 +174,13 @@ button:disabled { cursor: default; }
 .placeholder { margin: 48px 0; text-align: center; color: var(--ink-2); display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .placeholder .icon { color: var(--accent); margin-bottom: 6px; }
 .placeholder p { margin: 0; }
+.placeholder button .icon { margin-bottom: 0; vertical-align: -2px; }
 .with-icon { display: flex; align-items: center; gap: 6px; margin: 0; }
+/* What was searched for can take several lines: the icon stands at the first. */
+.viewed-note { align-items: flex-start; overflow-wrap: anywhere; }
+.viewed-note svg { flex: none; margin-top: calc((1lh - 13px) / 2); }
+.reply > .viewed-note { margin-bottom: 10px; }
+.reply > .viewed-note:has(+ .viewed-note) { margin-bottom: 4px; }
 
 .qa { display: flex; flex-direction: column; gap: 14px; }
 .question {
@@ -497,6 +503,8 @@ button:disabled { cursor: default; }
 .gen-menu strong { font-weight: 500; }
 .gen-menu .muted { font-size: 12px; line-height: 1.5; }
 .gen-menu p { margin: 0; padding: 8px 10px; }
+.remove-page { position: relative; display: inline-flex; }
+.remove-page .gen-menu { top: auto; bottom: calc(100% + 6px); right: auto; left: -36px; }
 .gen-status.paused .bar span { background: var(--ink-3); }
 .placeholder .secondary { margin-top: 10px; }
 
@@ -516,7 +524,8 @@ button:disabled { cursor: default; }
 
 /* A cited web source, shown as a small pill with the site's name. */
 .markdown a.cite {
-  display: inline-block; margin: 0 2px; padding: 0 7px; border-radius: 999px; vertical-align: 1px;
+  /* Inline, not a block in the line: a full stop after it must not be left alone on the next one. */
+  margin: 0 2px; padding: 1px 7px 2px; border-radius: 999px; vertical-align: 1px;
   background: var(--bg-app); border: 1px solid var(--border); color: var(--ink-2);
   font-size: 11px; line-height: 17px; text-decoration: none; white-space: nowrap;
 }

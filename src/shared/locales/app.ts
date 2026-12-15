@@ -38,8 +38,6 @@ export const en: Dictionary = {
     'If you continue, the model can no longer read the earlier thinking of this part. The text of the explanations and answers is not affected, and the thinking can still be viewed in the interface. The choice is recorded in the PDF’s context file, and every later request of this part is handled the same way.',
   '确认后，请重新发送刚才的问题。': 'Then send your question again.',
   不带之前的思考继续: 'Continue without the earlier thinking',
-  '删除这个问题、它的回答，以及后面的所有问答吗？它们会从文件中永久删除，无法恢复。':
-    'Delete this question, its answer and every question and answer after it? They are removed from the file for good and cannot be restored.',
   '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
     'Explanations will be generated anew for the whole PDF. The existing explanations and answers are kept as a renamed backup file. Continue?',
 
@@ -100,8 +98,6 @@ export const de: Dictionary = {
     'Wenn Sie fortfahren, kann das Modell die bisherigen Überlegungen dieses Abschnitts nicht mehr lesen. Der Text der Erklärungen und Antworten bleibt unberührt, und die Überlegungen lassen sich in der Oberfläche weiterhin ansehen. Die Entscheidung wird in der Kontextdatei des PDFs vermerkt; alle späteren Anfragen dieses Abschnitts werden ebenso behandelt.',
   '确认后，请重新发送刚才的问题。': 'Senden Sie Ihre Frage danach erneut.',
   不带之前的思考继续: 'Ohne die bisherigen Überlegungen fortfahren',
-  '删除这个问题、它的回答，以及后面的所有问答吗？它们会从文件中永久删除，无法恢复。':
-    'Diese Frage, ihre Antwort und alle folgenden Fragen und Antworten löschen? Sie werden endgültig aus der Datei entfernt und lassen sich nicht wiederherstellen.',
   '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
     'Die Erklärungen werden für das gesamte PDF neu erstellt. Die bisherigen Erklärungen und Antworten bleiben als umbenannte Sicherungsdatei erhalten. Möchten Sie fortfahren?',
 

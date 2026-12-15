@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeMath, splitLooseStrong, splitUnfinishedMath, siteName } from './markdown'
+import { normalizeMath, splitLooseStrong, splitUnfinishedMath, withoutUnfinishedLink } from './markdown'
 
 describe('normalizeMath', () => {
   it('converts bracket delimiters to dollar delimiters', () => {
@@ -48,13 +48,13 @@ describe('splitLooseStrong', () => {
   })
 })
 
-describe('siteName', () => {
-  it('names a site by the main part of its host', () => {
-    expect(siteName('https://www.bilibili.com/video/1')).toBe('bilibili')
-    expect(siteName('https://zh.wikipedia.org/wiki/X')).toBe('wikipedia')
-    expect(siteName('https://news.sina.com.cn/a')).toBe('sina')
-    expect(siteName('https://www.bbc.co.uk/news')).toBe('bbc')
-    expect(siteName('http://93.184.216.34/page')).toBe('93.184.216.34')
-    expect(siteName('localhost')).toBe('localhost')
+describe('withoutUnfinishedLink', () => {
+  it('holds back a link until it is complete, one in brackets until they are closed', () => {
+    expect(withoutUnfinishedLink('增长。（[财新](https://a.exa')).toBe('增长。')
+    expect(withoutUnfinishedLink('增长。 ([财新](https://a.example/)')).toBe('增长。')
+    expect(withoutUnfinishedLink('增长。（[财')).toBe('增长。')
+    expect(withoutUnfinishedLink('增长。（[财新]')).toBe('增长。')
+    expect(withoutUnfinishedLink('去 [财新](https://a')).toBe('去 ')
+    for (const whole of ['增长。（[财新](https://a.example/)）', '去 [财新](https://a.example/)', '区间 [0, 1) 上的 a[3]']) expect(withoutUnfinishedLink(whole)).toBe(whole)
   })
 })

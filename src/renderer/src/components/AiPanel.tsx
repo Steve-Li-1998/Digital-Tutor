@@ -27,7 +27,15 @@ interface Props {
   explanation: PageView | undefined
   /** Explanation being streamed right now (any page). */
   liveTrunk: LiveReply | null
+  /** The last explained page. Pages the reader removed before it have no explanation. */
   generated: number
+  explainedCount: number
+  /** Whether pages can be removed and explained again now: nothing is being written. */
+  canChangePages: boolean
+  /** Removes the explanation of the page, or of it and all after it. */
+  onRemove: (following: boolean) => void
+  /** Explains a removed page again, in its place. */
+  onExplainAgain: () => void
   generationDone: boolean
   /** Nothing is being generated because explanations already reach far enough past the current page. */
   generationIdle: boolean
@@ -63,6 +71,8 @@ interface Props {
   onRegenerate: (answerId: string) => void
   onEditQuestion: (questionId: string, text: string, images: ImageAttachment[]) => void
   onDeleteQuestion: (questionId: string) => void
+  /** Deletes the version of an answer that is shown. */
+  onDeleteAnswer: (messageId: string) => void
   /** Width of the column, in pixels. */
   width: number
   /** The reader's notes, shown in place of the explanation while the notes tab is open. */
@@ -161,7 +171,7 @@ export function AiPanel(props: Props) {
                           : t('讲解生成中 · ')}
               </span>
               <span className="gen-count">
-                {t('已完成 {n} / {total}', { n: generated, total: numPages })}
+                {t('已完成 {n} / {total}', { n: props.explainedCount, total: numPages })}
               </span>
             </span>
             <span className="bar">
@@ -202,6 +212,7 @@ export function AiPanel(props: Props) {
           onRegenerate={props.onRegenerate}
           onEditQuestion={props.onEditQuestion}
           onDeleteQuestion={props.onDeleteQuestion}
+          onDeleteAnswer={props.onDeleteAnswer}
           onSwitchVersion={props.onSwitchVersion}
         />
       </div>
@@ -287,10 +298,22 @@ function PauseButton({ generated, numPages, segments, onPause, onPauseAfterSegme
   )
 }
 
-function Explain({ page, explanation, liveTrunk, generated, paused, pausing, generationStopped, onResume }: Props) {
+function Explain({ page, explanation, liveTrunk, generated, paused, pausing, generationStopped, onResume, canChangePages, onRemove, onExplainAgain }: Props) {
   // Keyed by page so one page's folded/unfolded thinking does not carry over to the next.
-  if (explanation) return <Reply key={page} reply={explanation} actions={<CopyButton text={explanation.text} />} />
+  if (explanation) return <Reply key={page} reply={explanation} actions={<><CopyButton text={explanation.text} /><RemoveButton last={page === generated} disabled={!canChangePages} onRemove={onRemove} /></>} />
   if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming waiting={liveTrunk.summarizing && t('正在为{pages}生成概述，这一页的讲解排在它之后…', { pages: liveTrunk.summarizing })} />
+  // Removed from between others: generation goes on after the last page and does not come back here by itself.
+  if (page < generated) {
+    return (
+      <div className="placeholder">
+        <p>{t('这一页的讲解已移除。')}</p>
+        <button className="secondary" onClick={onExplainAgain} disabled={!canChangePages}>
+          <Icon name="play" size={13} />
+          {t('重新讲解这一页')}
+        </button>
+      </div>
+    )
+  }
   if (paused) {
     return (
       <div className="placeholder">
@@ -321,6 +344,48 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, gen
   )
 }
 
+/** Removes a page's explanation. With pages after it there is a choice: only this one, or all from here on. */
+function RemoveButton({ last, disabled, onRemove }: { last: boolean; disabled: boolean; onRemove: (following: boolean) => void }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (event: MouseEvent): void => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  const choose = (following: boolean): void => {
+    setOpen(false)
+    onRemove(following)
+  }
+  return (
+    <span className="remove-page" ref={box}>
+      <IconButton icon="x" label={t('移除讲解')} disabled={disabled} onClick={() => (last ? onRemove(false) : setOpen(!open))} />
+      {open && !disabled && (
+        <div className="gen-menu" role="menu">
+          <button role="menuitem" onClick={() => choose(false)}>
+            <strong>{t('移除这一页')}</strong>
+            <span className="muted">{t('连同这一页的问答。之后可以在这一页重新讲解。')}</span>
+          </button>
+          <button role="menuitem" onClick={() => choose(true)}>
+            <strong>{t('移除这一页及之后的所有页')}</strong>
+            <span className="muted">{t('连同这些页的问答。继续生成时从这一页开始。')}</span>
+          </button>
+        </div>
+      )}
+    </span>
+  )
+}
+
 interface QaProps {
   page: number
   qa: QaView[]
@@ -330,10 +395,12 @@ interface QaProps {
   onRegenerate: (answerId: string) => void
   onEditQuestion: (questionId: string, text: string, images: ImageAttachment[]) => void
   onDeleteQuestion: (questionId: string) => void
+  /** Deletes the version of an answer that is shown. */
+  onDeleteAnswer: (messageId: string) => void
   onSwitchVersion: (messageId: string, direction: -1 | 1) => void
 }
 
-function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDeleteQuestion, onSwitchVersion }: QaProps) {
+function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDeleteQuestion, onDeleteAnswer, onSwitchVersion }: QaProps) {
   if (qa.length === 0 && !live) return error ? <p className="error-text">{error}</p> : null
   return (
     <section className="qa" aria-label={t('这一页的问答')}>
@@ -357,6 +424,7 @@ function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDe
                 <VersionSwitch message={message} disabled={!canEdit} onSwitch={(direction) => onSwitchVersion(message.id, direction)} />
                 <IconButton icon="redo" label={t('重新生成这个回答')} disabled={!canEdit} onClick={() => onRegenerate(message.id)} />
                 <CopyButton text={message.text} />
+                {message.versions && <IconButton icon="x" label={t('删除这个版本的回答')} disabled={!canEdit} onClick={() => onDeleteAnswer(message.id)} />}
               </>
             }
           />
@@ -703,11 +771,12 @@ function Thinking({ working, live }: { working: Working; live: boolean }) {
           {live ? t('正在思考…') : t('思考过程')}
         </summary>
         {working.map((part, i) =>
-          'thinking' in part ? <Markdown key={i} text={part.thinking} streaming={live && i === working.length - 1} /> : <ActionNotes key={i} actions={part.actions} />,
+          'thinking' in part ? <Markdown key={i} text={part.thinking} streaming={live && i === working.length - 1} /> : !live && <ActionNotes key={i} actions={part.actions} />,
         )}
       </details>
-      {/* With the thinking folded away, the tool uses are still listed. */}
-      {!open && <ActionNotes actions={used} />}
+      {/* Listed under the thinking from the moment they happen, where they also stay once it folds away: among
+          the thoughts they would go unseen. Who opens the thinking afterwards finds them in their place there. */}
+      {(live || !open) && <ActionNotes actions={used} />}
     </>
   )
 }
@@ -719,12 +788,13 @@ function Reply({ reply, streaming = false, actions, waiting }: { reply: ReplyVie
       {shown.map((stretch, i) => {
         const last = streaming && i === shown.length - 1
         return 'text' in stretch ? (
-          <Markdown key={i} text={stretch.text} streaming={last} sources={reply.sources} />
+          <Markdown key={i} text={stretch.text} streaming={last} sources={streaming ? 'unknown' : reply.sources} />
         ) : (
           <Thinking key={i} working={stretch.working} live={last} />
         )
       })}
-      {streaming && shown.length === 0 && (
+      {/* Nothing is being written: before the first word, and while a tool is at work. */}
+      {streaming && shown.slice(-1).every((stretch) => 'working' in stretch && !stretch.working.some((part) => 'thinking' in part)) && (
         <p className="muted with-icon">
           <Icon name="loader" size={13} spin /> {waiting || t('正在思考…')}
         </p>

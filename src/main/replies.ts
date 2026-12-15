@@ -1,4 +1,5 @@
-import type { ApiType, ReplyUsage, StoreLine } from '../shared/types'
+import { urlKey } from '../shared/citations'
+import type { ApiType, ReplyUsage, Source, StoreLine } from '../shared/types'
 
 // A reply is stored as the API that wrote it returned it, and the three APIs return different shapes.
 // This module is the one place that knows those shapes: it reads the same few things out of each.
@@ -25,6 +26,8 @@ export interface Reply {
   wantsTools: boolean
   /** What the API's own web tools did during the reply, in order. */
   web: WebAction[]
+  /** What the API's own search found, as far as the API says: the pages cited, and those it came across. */
+  sources: Source[]
   /** The thinking, the API's own web tools and the text in the order they came within the reply. */
   trail: Array<{ thinking: string } | WebAction | { text: string }>
   /** The API stopped in the middle of a long turn of its own tools: sent back as it is, it goes on. */
@@ -57,8 +60,18 @@ function did(reply: Reply, action: WebAction): void {
   reply.trail.push(action)
 }
 
+/** Notes a page the API's own search found. One named again adds what was not known of it. */
+function found(reply: Reply, url: unknown, title: unknown, quote?: unknown): void {
+  if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return
+  const name = typeof title === 'string' ? title.trim() : ''
+  let source = reply.sources.find((s) => urlKey(s.url) === urlKey(url))
+  if (!source) reply.sources.push((source = { title: name || url, url }))
+  else if (name && source.title === source.url) source.title = name
+  if (typeof quote === 'string' && quote.trim() && !source.quotes?.includes(quote.trim())) (source.quotes ??= []).push(quote.trim())
+}
+
 /** A source as a link after the passage it backs, the way the OpenAI API writes its own. */
-const citation = (url: string): string => {
+export const citation = (url: string): string => {
   let host = url
   try {
     host = new URL(url).hostname.replace(/^www\./, '')
@@ -114,11 +127,11 @@ function readMessage(raw: unknown): Reply {
       cache_creation?: { ephemeral_5m_input_tokens?: number | null; ephemeral_1h_input_tokens?: number | null } | null
     } | null
   }
-  const reply: Reply = { thinking: '', text: '', calls: [], refused: message.stop_reason === 'refusal', wantsTools: false, web: [], trail: [], paused: message.stop_reason === 'pause_turn' }
+  const reply: Reply = { thinking: '', text: '', calls: [], refused: message.stop_reason === 'refusal', wantsTools: false, web: [], sources: [], trail: [], paused: message.stop_reason === 'pause_turn' }
   if (typeof message.model === 'string') reply.model = message.model
   if (typeof message.content === 'string') reply.text = message.content
   else if (Array.isArray(message.content)) {
-    type Block = { type?: string; thinking?: string; text?: string; id?: string; name?: string; input?: unknown; citations?: Array<{ type?: string; url?: unknown }> | null }
+    type Block = { type?: string; thinking?: string; text?: string; id?: string; name?: string; input?: unknown; content?: unknown; citations?: Array<{ type?: string; url?: unknown; title?: unknown; cited_text?: unknown }> | null }
     // Set once something other than text came after text: what the model writes next is a new paragraph.
     let apart = false
     for (const block of message.content as Block[]) {
@@ -130,6 +143,7 @@ function readMessage(raw: unknown): Reply {
         if (apart && block.text) reply.text += '\n\n'
         if (block.text) apart = false
         // What the API's own search found is named on the passage that uses it: each source once, as a link.
+        for (const c of block.citations ?? []) if (c.type === 'web_search_result_location') found(reply, c.url, c.title, c.cited_text)
         const urls = (block.citations ?? []).flatMap((c) => (c.type === 'web_search_result_location' && typeof c.url === 'string' ? [c.url] : []))
         const piece = (block.text ?? '') + [...new Set(urls)].map(citation).join('')
         reply.text += piece
@@ -138,6 +152,8 @@ function readMessage(raw: unknown): Reply {
         const input = (block.input ?? {}) as { query?: unknown; url?: unknown }
         if (block.name === 'web_search' && typeof input.query === 'string') did(reply, { kind: 'search', detail: input.query })
         else if (block.name === 'web_fetch' && typeof input.url === 'string') did(reply, { kind: 'fetch', detail: input.url })
+      } else if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
+        for (const hit of block.content as Array<{ url?: unknown; title?: unknown }>) found(reply, hit.url, hit.title)
       } else if (block.type === 'tool_use' && block.id && block.name) reply.calls.push({ id: block.id, name: block.name, input: block.input })
     }
   }
@@ -207,7 +223,7 @@ function readChat(raw: unknown): Reply {
     calls,
     refused: Boolean(text(message?.refusal)) || choice?.finish_reason === 'content_filter',
     wantsTools: calls.length > 0,
-    web: [],
+    web: [], sources: [],
     trail: [],
     paused: false,
   }
@@ -244,15 +260,15 @@ function readResponse(raw: unknown): Reply {
       type?: unknown
       id?: unknown
       summary?: Array<{ text?: unknown }>
-      content?: Array<{ type?: unknown; text?: unknown; refusal?: unknown; annotations?: Array<{ type?: unknown; url?: unknown; start_index?: unknown; end_index?: unknown }> }>
-      action?: { type?: unknown; query?: unknown; queries?: unknown; url?: unknown } | null
+      content?: Array<{ type?: unknown; text?: unknown; refusal?: unknown; annotations?: Array<{ type?: unknown; url?: unknown; title?: unknown; start_index?: unknown; end_index?: unknown }> }>
+      action?: { type?: unknown; query?: unknown; queries?: unknown; url?: unknown; sources?: unknown } | null
       call_id?: unknown
       name?: unknown
       arguments?: unknown
     }>
     usage?: { input_tokens?: unknown; output_tokens?: unknown; cost?: unknown; input_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown } | null } | null
   }
-  const reply: Reply = { thinking: '', text: '', calls: [], refused: false, wantsTools: false, web: [], trail: [], paused: false }
+  const reply: Reply = { thinking: '', text: '', calls: [], refused: false, wantsTools: false, web: [], sources: [], trail: [], paused: false }
   if (typeof response.model === 'string') reply.model = response.model
   const summaries: string[] = []
   for (const item of Array.isArray(response.output) ? response.output : []) {
@@ -267,7 +283,10 @@ function readResponse(raw: unknown): Reply {
       if (reply.text && !reply.text.endsWith('\n')) reply.text += '\n\n'
       let said = ''
       for (const part of item.content ?? []) {
-        if (part.type === 'output_text' && typeof part.text === 'string') said += cited(part.text, part.annotations)
+        if (part.type === 'output_text' && typeof part.text === 'string') {
+          said += cited(part.text, part.annotations)
+          for (const a of part.annotations ?? []) if (a.type === 'url_citation') found(reply, a.url, a.title)
+        }
         else if (part.type === 'refusal') reply.refused = true
       }
       reply.text += said
@@ -275,6 +294,7 @@ function readResponse(raw: unknown): Reply {
     } else if (item.type === 'web_search_call') {
       // The API's own search: what it looked for, or the page it opened.
       const action = item.action
+      for (const source of Array.isArray(action?.sources) ? (action.sources as Array<{ url?: unknown; title?: unknown } | null>) : []) found(reply, source?.url, source?.title)
       const queries = Array.isArray(action?.queries) ? action.queries : [action?.query]
       if (action?.type === 'open_page' && typeof action.url === 'string') did(reply, { kind: 'fetch', detail: action.url })
       else {

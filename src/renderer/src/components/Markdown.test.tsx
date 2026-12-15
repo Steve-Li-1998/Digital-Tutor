@@ -76,26 +76,33 @@ describe('Markdown', () => {
     expect(html).toContain('<li>一</li>')
     expect(html).toContain('<strong>重点</strong>')
   })
-  it('turns the numbers of cited sources into links named after the site', () => {
+  it('shows links in brackets to pages a search found as the same pills, and others as links', () => {
     const sources = [
-      { id: 1, title: 'Meme wiki', url: 'https://www.cnmeme.com/entry' },
-      { id: 2, title: 'A video', url: 'https://www.bilibili.com/video/1' },
+      { title: '工业增加值', url: 'https://economy.caixin.com/a.html', quotes: ['同比增长'] },
+      { title: 'B', url: 'https://b.example/r' },
     ]
-    const html = renderToStaticMarkup(
-      <Markdown text={'来源是主播 [1]。例子很多 [2][1]，但 [9] 不存在，代码 `a[1]` 和下标 x[2] 不是引用。'} sources={sources} />,
-    )
-    expect(html.match(/class="cite"/g)).toHaveLength(3)
-    expect(html).toContain('href="https://www.cnmeme.com/entry"')
-    expect(html).toContain('>cnmeme</a>')
-    expect(html).toContain('>bilibili</a>')
-    expect(html).toContain('target="_blank"')
-    // Everything else is left as written.
-    expect(html).toContain('[9] 不存在')
-    expect(html).toContain('<code>a[1]</code>')
-    expect(html).toContain('x[2]')
+    const text = '增长 4.6%。（[财新](https://economy.caixin.com/a.html)）又 ([b.example](https://b.example/r)、[economy.caixin.com](https://economy.caixin.com/a.html?utm_source=openai))。见（[别的](https://c.example/)），可以去 [财新](https://economy.caixin.com/a.html) 看。（[一句很长很长很长很长很长很长很长很长的话](https://b.example/r)）（见 [B](https://b.example/r)）'
+    const html = renderToStaticMarkup(<Markdown text={text} sources={sources} />)
+    expect(html.match(/class="cite"/g)).toHaveLength(4)
+    expect(html).toContain('增长 4.6%。<a class="cite"')
+    expect(html).toContain('>财新</a>又<a')
+    expect(html).toContain('title="工业增加值\nhttps://economy.caixin.com/a.html\n“同比增长”"')
+    expect(html).toMatch(/>b<\/a><a [^>]*>caixin<\/a>。见（<a/)
+    // Without brackets, or with more than the link in them, it is part of the sentence.
+    expect(html).toContain('可以去 <a href="https://economy.caixin.com/a.html" target="_blank" rel="noreferrer">财新</a> 看')
+    expect(html).toContain('（见 <a href="https://b.example/r" target="_blank" rel="noreferrer">B</a>）')
+    // So does a link to a page no search found.
+    expect(html).toContain('（<a href="https://c.example/" target="_blank" rel="noreferrer">别的</a>）')
   })
-  it('leaves bracketed numbers alone when the reply has no sources', () => {
-    expect(renderToStaticMarkup(<Markdown text={'见 [1] 和 [2]'} />)).toContain('见 [1] 和 [2]')
+  it('takes every web link in brackets for a source while the reply is written', () => {
+    const html = renderToStaticMarkup(<Markdown text={'增长（[财新](https://a.example/p)）。见（[第 3 页](#page=3)），去 [B](https://b.example/)。又（[C](https://c.exam'} streaming sources="unknown" />)
+    expect(html.match(/class="cite"/g)).toHaveLength(1)
+    expect(html).toContain('>财新</a>。')
+    expect(html).toContain('class="page-link"')
+    expect(html).not.toContain('c.exam')
+  })
+  it('leaves links in brackets alone when the reply has no sources', () => {
+    expect(renderToStaticMarkup(<Markdown text={'见 a[1] ([b](https://b.example/))'} />)).not.toContain('cite')
   })
   it('marks links to a page of the PDF and opens web links outside the app', () => {
     const html = renderToStaticMarkup(<Markdown text={'见 [第 3 页](#page=3) 和 [论文](https://example.com/p) 以及 [别的](other.md)'} />)

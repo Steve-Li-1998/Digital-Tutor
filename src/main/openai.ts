@@ -1,7 +1,8 @@
 import OpenAI, { type ClientOptions } from 'openai'
-import type { CacheSettings, Effort, StoreLine } from '../shared/types'
+import type { CacheSettings, Delta, Effort, StoreLine } from '../shared/types'
 import { apiOf, readReply, replyOf, type Reply } from './replies'
-import type { Delta, ToolDefinition } from './claude'
+import type { ToolDefinition } from './claude'
+import { CITATIONS } from './config'
 import { t } from './i18n'
 
 // Adapter between the stored conversation and OpenAI's two APIs: Chat Completions, which most other
@@ -204,6 +205,26 @@ function inputParts(parts: Part[]): InputContent[] {
   })
 }
 
+/** A search as it goes back: the list of pages it came across is only given out, not taken. */
+function withoutSources(item: InputItem): InputItem {
+  const search = item as { type?: string; action?: { sources?: unknown } | null }
+  if (search.type !== 'web_search_call' || search.action?.sources === undefined) return item
+  const { sources: _sources, ...action } = search.action
+  return { ...item, action } as InputItem
+}
+
+/** Whether requests go to OpenAI itself. Told by the address, not by the name of a model. */
+function isOpenAi(client: OpenAI): boolean {
+  try {
+    return /(^|\.)openai\.com$/.test(new URL(client.baseURL).hostname)
+  } catch {
+    return false
+  }
+}
+
+/** Endpoints that refused to be asked which pages a search came across. */
+const withoutSearchSources = new WeakSet<OpenAI>()
+
 /** The conversation as the Responses API takes it: the system prompt apart, the rest a list of items. */
 export function toResponseInput(chain: StoreLine[], model: string): { instructions: string; input: InputItem[] } {
   let instructions = ''
@@ -216,7 +237,7 @@ export function toResponseInput(chain: StoreLine[], model: string): { instructio
         // Its own items go back as they came. The reasoning among them only means something to the model
         // that wrote it, so another model gets the rest.
         const same = line.meta.by?.model === model
-        input.push(...(raw.output as InputItem[]).filter((item) => same || (item as { type?: string }).type !== 'reasoning'))
+        input.push(...(raw.output as InputItem[]).filter((item) => same || (item as { type?: string }).type !== 'reasoning').map(withoutSources))
         continue
       }
       const reply = replyOf(line)
@@ -239,10 +260,12 @@ export function toResponseInput(chain: StoreLine[], model: string): { instructio
 /** Streams one reply through the Responses API and resolves with the response as it came back. */
 export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<{ raw: unknown; reply: Reply }> {
   const { instructions, input } = toResponseInput(args.chain, args.model)
-  const stream = await client.responses.create(
+  // OpenAI marks what its search found by itself. Others that offer the same search may not (Kimi): the model is told how.
+  const toldToCite = args.native?.search === true && !isOpenAi(client)
+  const create = (searchSources: boolean) => client.responses.create(
     {
       model: args.model,
-      instructions,
+      instructions: toldToCite ? [instructions, CITATIONS].filter(Boolean).join('\n\n') : instructions,
       input,
       tools: [
         ...args.tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown>, strict: false })),
@@ -255,10 +278,23 @@ export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<
       ...responseCacheOptions(args.cache),
       // With an effort the model reasons: a summary of the reasoning is shown, and the reasoning itself comes
       // back sealed so that it can be handed to the model again. Models that do not reason refuse these fields.
-      ...(args.effort ? { reasoning: { effort: args.effort, summary: 'auto' as const }, include: ['reasoning.encrypted_content' as const] } : {}),
+      ...(args.effort ? { reasoning: { effort: args.effort, summary: 'auto' as const } } : {}),
+      ...(args.effort || searchSources
+        ? { include: [...(args.effort ? ['reasoning.encrypted_content' as const] : []), ...(searchSources ? ['web_search_call.action.sources' as const] : [])] }
+        : {}),
     },
     { signal: args.signal },
   )
+  // The pages a search came across are asked for, to tell the links that come from it. Not every endpoint
+  // that speaks this API knows the question: one that refuses the request is asked again without it.
+  const searchSources = args.native?.search === true && !withoutSearchSources.has(client)
+  const stream = await create(searchSources).catch(async (error: unknown) => {
+    const status = (error as { status?: unknown } | null)?.status
+    if (!searchSources || (status !== 400 && status !== 422)) throw error
+    const second = await create(false)
+    withoutSearchSources.add(client)
+    return second
+  })
   let response: unknown = null
   let summaries = 0
   for await (const event of stream) {
@@ -269,7 +305,10 @@ export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<
     } else if (event.type === 'response.reasoning_summary_text.delta') args.onDelta({ kind: 'thinking', delta: event.delta })
     // The reasoning itself, where a provider sends that and no summary of it (DeepSeek).
     else if (event.type === 'response.reasoning_text.delta') args.onDelta({ kind: 'thinking', delta: event.delta })
-    else if (event.type === 'response.completed' || event.type === 'response.incomplete') response = event.response
+    // A search is told of when it is done, ahead of the answer written from it.
+    else if (event.type === 'response.output_item.done' && event.item.type === 'web_search_call') {
+      for (const action of readReply('openai-responses', { output: [event.item] }).web) args.onDelta({ kind: 'action', action })
+    } else if (event.type === 'response.completed' || event.type === 'response.incomplete') response = event.response
     else if (event.type === 'response.failed') throw new Error(event.response.error?.message || t('接口报告这次生成失败，没有说明原因。'))
     else if (event.type === 'error') throw new Error(event.message || t('接口返回了错误。'))
   }

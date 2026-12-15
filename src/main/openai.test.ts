@@ -2,11 +2,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type Anthropic from '@anthropic-ai/sdk'
+import type OpenAI from 'openai'
 import { describe, expect, it } from 'vitest'
 import type { StoreLine } from '../shared/types'
 import { anthropicBackend, type Backend, type SendArgs } from './backend'
 import { toRequest } from './claude'
-import { responseCacheOptions, toChatMessages, toResponseInput } from './openai'
+import { CITATIONS } from './config'
+import { responseCacheOptions, streamResponse, toChatMessages, toResponseInput } from './openai'
 import { readReply } from './replies'
 import { Session, type RunConfig } from './session'
 import { loadStore, storePathFor } from './store'
@@ -284,5 +286,103 @@ describe('a session that changes API on the way', () => {
     const again = Session.open(pdf, config).result.state.trunk
     expect(again.map((p) => p.text)).toEqual(['看一下\n\nE1', 'E2', 'E3'])
     expect(again[1].thinking).toBe('first\n\nsecond')
+  })
+})
+
+describe('the pages a search came across', () => {
+  const args = (over: object = {}) => ({
+    model: 'm', effort: null, cache: { enabled: false, ttl: '5m' as const }, chain: [], tools: [], native: { search: true, fetch: false },
+    signal: new AbortController().signal, onDelta: () => {}, ...over,
+  })
+  const done = { output: [{ type: 'message', content: [{ type: 'output_text', text: 'A' }] }] }
+  const endpoint = (refuses: boolean, status = 400) => {
+    const asked: Array<string[] | undefined> = []
+    const client = {
+      responses: {
+        async create(params: { include?: string[] }) {
+          asked.push(params.include)
+          if (refuses && params.include?.includes('web_search_call.action.sources')) throw Object.assign(new Error('unknown include'), { status })
+          return (async function* () { yield { type: 'response.completed', response: done } })()
+        },
+      },
+    } as unknown as OpenAI
+    return { client, asked }
+  }
+
+  it('are asked for with the search, and only then', async () => {
+    const { client, asked } = endpoint(false)
+    await streamResponse(client, args() as never)
+    await streamResponse(client, args({ native: { search: false, fetch: false } }) as never)
+    await streamResponse(client, args({ effort: 'high' }) as never)
+    expect(asked).toEqual([['web_search_call.action.sources'], undefined, ['reasoning.encrypted_content', 'web_search_call.action.sources']])
+  })
+
+  it('are not asked for again where that is refused; other errors are passed on', async () => {
+    const { client, asked } = endpoint(true)
+    expect((await streamResponse(client, args() as never)).reply.text).toBe('A')
+    await streamResponse(client, args() as never)
+    expect(asked).toEqual([['web_search_call.action.sources'], undefined, undefined])
+    await expect(streamResponse(endpoint(true, 401).client, args() as never)).rejects.toThrow('unknown include')
+  })
+
+  it('are announced with the search, before the answer', async () => {
+    const item = { type: 'web_search_call', id: 'w', status: 'completed', action: { type: 'search', query: 'q' } }
+    const create = async () => (async function* () {
+      yield { type: 'response.output_item.done', item }
+      yield { type: 'response.output_text.delta', delta: 'A' }
+      yield { type: 'response.completed', response: done }
+    })()
+    const deltas: unknown[] = []
+    await streamResponse({ responses: { create } } as unknown as OpenAI, args({ onDelta: (d: unknown) => deltas.push(d) }) as never)
+    expect(deltas).toEqual([{ kind: 'action', action: { kind: 'search', detail: 'q' } }, { kind: 'text', delta: 'A' }])
+  })
+
+  it('are to be cited in brackets, where the endpoint is not OpenAI itself', async () => {
+    const told = async (baseURL: string, over: object = {}): Promise<string | undefined> => {
+      let instructions: string | undefined
+      const create = async (params: { instructions?: string }) => {
+        instructions = params.instructions
+        return (async function* () { yield { type: 'response.completed', response: done } })()
+      }
+      await streamResponse({ baseURL, responses: { create } } as unknown as OpenAI, args({ chain: [line({ role: 'system', content: 'SYSTEM' })], ...over }) as never)
+      return instructions
+    }
+    expect(await told('https://api.moonshot.cn/v1')).toBe(`SYSTEM\n\n${CITATIONS}`)
+    expect(await told('https://api.openai.com/v1')).toBe('SYSTEM')
+    expect(await told('https://api.moonshot.cn/v1', { native: { search: false, fetch: false } })).toBe('SYSTEM')
+  })
+
+  it('stay in the file but are not sent back', () => {
+    const action = { type: 'search', query: 'q', sources: [{ type: 'url', url: 'https://a.example/', title: 'A' }] }
+    const raw = { role: 'assistant', output: [{ type: 'web_search_call', id: 'w', status: 'completed', action }] }
+    const line = { id: 'a', parent: null, at: '', meta: { lane: 'branch' as const, page: 1, api_type: 'openai-responses' as const }, raw }
+    expect(toResponseInput([line], 'm').input).toEqual([{ type: 'web_search_call', id: 'w', status: 'completed', action: { type: 'search', query: 'q' } }])
+    expect(action.sources).toHaveLength(1)
+  })
+})
+
+describe('what Anthropic does on its side', () => {
+  it('is told while the reply is written: the search, then the passage with its source', async () => {
+    const events = [
+      { type: 'content_block_start', index: 0, content_block: { type: 'server_tool_use', id: 's', name: 'web_search', input: {} } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"query":' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '"adam"}' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'content_block_delta', index: 1, delta: { type: 'citations_delta', citation: { type: 'web_search_result_location', url: 'https://a.example/p' } } },
+      { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'T' } },
+      { type: 'content_block_stop', index: 1 },
+    ]
+    const client = { messages: { stream: () => ({ async *[Symbol.asyncIterator]() { yield* events }, finalMessage: async () => written.anthropic('T') }) } }
+    const deltas: unknown[] = []
+    const chain = [line({ role: 'system', content: 'S' }), line({ role: 'user', content: [{ type: 'text', text: 'Q' }] })]
+    await anthropicBackend(client as unknown as Anthropic).send({
+      model: 'm', effort: null, cache: { enabled: false, ttl: '5m' }, chain, tools: [], native: { search: true, fetch: false },
+      dropStaleThinking: false, signal: new AbortController().signal, onDelta: (d) => deltas.push(d),
+    })
+    expect(deltas).toEqual([
+      { kind: 'action', action: { kind: 'search', detail: 'adam' } },
+      { kind: 'text', delta: 'T' },
+      { kind: 'text', delta: ' ([a.example](https://a.example/p))' },
+    ])
   })
 })
