@@ -161,7 +161,8 @@ export function App() {
       const first = (await loaded.getPage(1)).getViewport({ scale: 1 })
       setAspect(first.height / first.width)
       applyState(result.value.state)
-      setPaused(result.value.paused)
+      // The same document read again (new settings, another model) goes on as it was, generating or paused.
+      if (!keepPage) setPaused(result.value.paused)
       setStopAtSegment(false)
       loadNotes(result.value.notes)
       setNotesNotice(null)
@@ -172,7 +173,9 @@ export function App() {
     } finally {
       gen.current.opening = false
       setOpening(false)
-      kickRef.current()
+      // Looked at again once the new document's state is drawn: not here, where what is known of the pause and
+      // of the PDF is still what the document before had.
+      setRun((r) => r + 1)
     }
   }
 
@@ -283,7 +286,6 @@ export function App() {
               live.current = { ...live.current, stopAtSegment: false, paused: true }
               setStopAtSegment(false)
               setPaused(true)
-              void window.tutor.pauseGeneration()
               return
             }
           }
@@ -346,22 +348,19 @@ export function App() {
     if (from === 'generation') retry()
   }
 
-  const pause = async (): Promise<void> => {
+  const pause = (): void => {
     if (!doc) return
     // The page being written is finished and kept; the loop then asks for no further one.
     setStopAtSegment(false)
     setPaused(true)
     setGenError(null)
     setStaleThinking((s) => (s === 'generation' ? null : s))
-    // The main process remembers the pause for this PDF.
-    await window.tutor.pauseGeneration()
   }
 
   // Also takes back a stop at the end of the segment that has not come about yet.
   const resume = (): void => {
     if (!doc) return
     gen.current.failed = false
-    void window.tutor.resumeGeneration()
     setStopAtSegment(false)
     setPaused(false)
   }
@@ -699,7 +698,7 @@ export function App() {
           segments={settings?.summary.enabled ?? false}
           onPauseAfterSegment={() => setStopAtSegment(true)}
           summarizing={liveTrunk?.summarizing ?? null}
-          onPause={() => void pause()}
+          onPause={pause}
           onResume={resume}
           onRetry={retry}
           qa={branches[page] ?? []}

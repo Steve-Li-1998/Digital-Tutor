@@ -181,10 +181,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   return (
     <div className="settings" role="dialog" aria-label={t('设置')}>
       <header className="settings-head">
+        {/* No button to close it here: at the right end are the window's own, and Cancel is at the bottom. */}
         <h1>{t('设置')}</h1>
-        <button className="icon-btn" onClick={onClose} aria-label={t('关闭设置')}>
-          <Icon name="x" />
-        </button>
       </header>
 
       <div className="settings-body">
@@ -377,12 +375,12 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               checked={generation.autoStart}
               onChange={(e) => setGeneration({ ...generation, autoStart: e.target.checked })}
             />
-            <span>{t('打开课件后自动开始生成')}</span>
+            <span>{t('打开新课件后自动开始生成')}</span>
           </label>
           <small className="muted option-note">
             {generation.autoStart
-              ? t('一打开课件就开始生成，不需要操作。')
-              : t('打开课件后什么都不生成，等你在讲解面板点“开始”才开始。对某份课件点过开始后，下次打开它会接着生成。')}
+              ? t('还没有讲解的课件一打开就开始生成。已经有讲解的课件不会自己接着生成，等你在讲解面板点“继续”。')
+              : t('打开课件后什么都不生成，等你在讲解面板点“开始”或“继续”。')}
           </small>
           <label className="check">
             <input type="radio" name="generation-mode" checked={generation.mode === 'all'} onChange={() => setGeneration({ ...generation, mode: 'all' })} />

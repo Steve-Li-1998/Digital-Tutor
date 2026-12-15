@@ -106,7 +106,7 @@ describe('Markdown', () => {
   it('gives a code block a copy button and leaves inline code alone', () => {
     const html = renderToStaticMarkup(<Markdown text={'行内 `x`\n\n```cpp\nint main() {}\n```'} />)
     expect(html.match(/class="code-copy"/g)).toHaveLength(1)
-    expect(html).toContain('<div class="code-block"><pre><code class="language-cpp">int main() {}')
+    expect(html).toContain('<div class="code-block named"><div class="code-lang">cpp</div><pre><code class="language-cpp">int main() {}')
   })
   it('shows a Mermaid block as its source until the diagram is drawn', () => {
     // Drawing happens in the browser after mounting; a static render shows what is there before that.
@@ -123,7 +123,7 @@ describe('Markdown', () => {
     expect(renderToStaticMarkup(<Markdown text={'```xml\n<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>\n```'} />)).toContain('class="svg-figure"')
     const unfinished = renderToStaticMarkup(<Markdown text={'```svg\n<svg viewBox="0 0 10 10"><circle r="4"/>\n```'} />)
     expect(unfinished).not.toContain('svg-figure')
-    expect(unfinished).toContain('class="code-block"')
+    expect(unfinished).toContain('class="code-block')
     expect(renderToStaticMarkup(<Markdown text={'```xml\n<note>hi</note>\n```'} />)).not.toContain('svg-figure')
   })
   it('runs a whole HTML page in a closed frame and shows anything less as its source', () => {
@@ -139,7 +139,7 @@ describe('Markdown', () => {
     for (const less of ['<html><body><p>没写完', '<div><script>x()</script></div>', '<p>一段示例</p>']) {
       const out = renderToStaticMarkup(<Markdown text={'```html\n' + less + '\n```'} />)
       expect(out).not.toContain('<iframe')
-      expect(out).toContain('class="code-block"')
+      expect(out).toContain('class="code-block')
     }
   })
 })

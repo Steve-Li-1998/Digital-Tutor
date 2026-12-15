@@ -125,6 +125,13 @@ function codeIn(children: React.ReactNode, language: string): string | null {
   return String(children.props.children ?? '').replace(/\n$/, '')
 }
 
+/** The language a code block says it is written in (`matlab` for a block opened with ```matlab), or null when it names none. */
+function languageOf(children: React.ReactNode): string | null {
+  if (!isValidElement<{ className?: string }>(children)) return null
+  const named = String(children.props.className ?? '').split(' ').find((c) => c.startsWith('language-'))
+  return named ? named.slice('language-'.length) || null : null
+}
+
 /** A fenced block: a Mermaid diagram or an SVG drawing is drawn, a whole HTML page is run, anything else is shown as code. */
 function Fence(props: ComponentProps<'pre'> & { node?: unknown }) {
   const code = <CodeBlock {...props} />
@@ -139,7 +146,7 @@ function Fence(props: ComponentProps<'pre'> & { node?: unknown }) {
   return page === null ? code : <HtmlDemo html={page} fallback={code} />
 }
 
-/** A code block, with a button in its corner that copies the code. */
+/** A code block, headed by the language it names, with a button in its corner that copies the code. */
 function CodeBlock({ children, node: _node, ...rest }: ComponentProps<'pre'> & { node?: unknown }) {
   const pre = useRef<HTMLPreElement>(null)
   const [copied, setCopied] = useState(false)
@@ -149,8 +156,10 @@ function CodeBlock({ children, node: _node, ...rest }: ComponentProps<'pre'> & {
     return () => window.clearTimeout(timer)
   }, [copied])
   const label = copied ? t('已复制') : t('复制代码')
+  const language = languageOf(children)
   return (
-    <div className="code-block">
+    <div className={language ? 'code-block named' : 'code-block'}>
+      {language && <div className="code-lang">{language}</div>}
       <pre {...rest} ref={pre}>
         {children}
       </pre>

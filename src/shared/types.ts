@@ -182,7 +182,7 @@ export interface DocState {
 export interface OpenResult {
   state: DocState
   pdfData: Uint8Array
-  /** Generation is stopped for this PDF: the reader paused it, or it has not been started by hand yet. */
+  /** Generation waits for the reader: the PDF has explanations already, or new PDFs are not started automatically. */
   paused: boolean
   /** The reader's notes for this PDF, as they are on disk. */
   notes: string
@@ -378,10 +378,6 @@ export interface TutorApi {
    * when the next page is asked for; done now, the segment is still in the cache and need never be sent again.
    */
   summarizeSegment(): Promise<ApiResult<true>>
-  /** Records that the reader paused generation for the open PDF. The page being written is still finished. */
-  pauseGeneration(): Promise<void>
-  /** Records that the reader started (or resumed) generation for the open PDF. */
-  resumeGeneration(): Promise<void>
   /** Each of these returns the page's question thread as it is afterwards. */
   ask(args: { page: number; text: string; images?: ImageAttachment[] }): Promise<ApiResult<QaView[]>>
   /** Writes another answer to the same question; the earlier answer stays available as a version. */

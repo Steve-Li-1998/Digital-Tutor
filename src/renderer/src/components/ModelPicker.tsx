@@ -197,7 +197,9 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
       )}
       <button className="picker-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         {switching && <Icon name="loader" size={12} spin />}
-        <span className="muted">{active.name} ·</span> {active.model || t('未选模型')} {active.effortEnabled && <span className="muted">· {active.effort}</span>}
+        <span className="picker-label">
+          <span className="muted">{active.name} ·</span> {active.model || t('未选模型')} {active.effortEnabled && <span className="muted">· {active.effort}</span>}
+        </span>
         <Icon name="chevron-down" size={13} />
       </button>
     </div>

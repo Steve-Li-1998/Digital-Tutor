@@ -7,7 +7,6 @@ export const en: Dictionary = {
   '模型内建': 'Model built-in',
   '搜索由模型接口自己完成，不需要搜索服务的密钥，按次另外计费，费用不计入这里的用量统计。只有 Anthropic 和 OpenAI Responses 两种接口有内建的搜索；Chat Completions 接口下没有搜索。第三方接口不一定支持，不支持时请求会报错，这时请换一种搜索方式。勾选“允许读取网页”后，Anthropic 接口用它内建的网页读取，其余接口用本程序的。':
     'The model API runs the search itself. No search service key is needed; each search is billed separately and is not counted in the usage shown here. Only the Anthropic and OpenAI Responses APIs have a search of their own; with Chat Completions there is no search. Third-party endpoints may not support it: the request then fails, and another search has to be chosen. With “Allow reading web pages” ticked, the Anthropic API reads pages itself; for the other APIs this app reads them.',
-  关闭设置: 'Close settings',
   重新载入: 'Reload',
   '设置已在另一个窗口修改。{reload}（这里未保存的修改会丢失）':
     'The settings were changed in another window. {reload} (unsaved changes here will be lost)',
@@ -70,10 +69,11 @@ export const en: Dictionary = {
   讲解生成方式: 'How explanations are generated',
   '讲解总是从第一页开始按顺序生成。这里决定什么时候开始，以及一次生成多少。':
     'Explanations are always generated in order, starting from the first page. These settings decide when that starts and how much is generated at a time.',
-  打开课件后自动开始生成: 'Start generating automatically when a document is opened',
-  '一打开课件就开始生成，不需要操作。': 'Generation starts as soon as a document is opened; you do not have to do anything.',
-  '打开课件后什么都不生成，等你在讲解面板点“开始”才开始。对某份课件点过开始后，下次打开它会接着生成。':
-    'Nothing is generated when a document is opened until you click "Start" in the explanation panel. Once you have clicked Start for a document, generation continues the next time you open it.',
+  打开新课件后自动开始生成: 'Start generating automatically when a new document is opened',
+  '还没有讲解的课件一打开就开始生成。已经有讲解的课件不会自己接着生成，等你在讲解面板点“继续”。':
+    'A document without explanations starts generating as soon as it is opened. One that already has explanations does not go on by itself: click "Resume" in the explanation panel.',
+  '打开课件后什么都不生成，等你在讲解面板点“开始”或“继续”。':
+    'Nothing is generated when a document is opened until you click "Start" or "Resume" in the explanation panel.',
   打开课件后生成全部页: 'Generate all pages when a document is opened',
   '翻到哪一页都不用等，但没看的页也会花费用。': 'No waiting on any page, but pages you never look at cost money too.',
   '按阅读进度生成，提前生成到当前页之后{n}页': 'Generate as I read, staying {n} pages ahead of the current page',
@@ -182,7 +182,6 @@ export const de: Dictionary = {
   '模型内建': 'Im Modell eingebaut',
   '搜索由模型接口自己完成，不需要搜索服务的密钥，按次另外计费，费用不计入这里的用量统计。只有 Anthropic 和 OpenAI Responses 两种接口有内建的搜索；Chat Completions 接口下没有搜索。第三方接口不一定支持，不支持时请求会报错，这时请换一种搜索方式。勾选“允许读取网页”后，Anthropic 接口用它内建的网页读取，其余接口用本程序的。':
     'Die Suche führt die Modell-API selbst aus. Dafür ist kein Schlüssel eines Suchdienstes nötig; sie wird pro Aufruf zusätzlich berechnet und erscheint nicht in der Nutzungsstatistik hier. Nur die Anthropic-API und die OpenAI-Responses-API haben eine eigene Suche; mit Chat Completions gibt es keine Suche. Fremdanbieter unterstützen sie nicht unbedingt: Dann schlägt die Anfrage fehl, und es ist eine andere Suche zu wählen. Ist „Lesen von Webseiten erlauben“ angekreuzt, liest die Anthropic-API Seiten selbst, bei den anderen APIs liest sie dieses Programm.',
-  关闭设置: 'Einstellungen schließen',
   重新载入: 'Neu laden',
   '设置已在另一个窗口修改。{reload}（这里未保存的修改会丢失）':
     'Die Einstellungen wurden in einem anderen Fenster geändert. {reload} (nicht gespeicherte Änderungen hier gehen verloren)',
@@ -245,10 +244,11 @@ export const de: Dictionary = {
   讲解生成方式: 'Erzeugung der Erklärungen',
   '讲解总是从第一页开始按顺序生成。这里决定什么时候开始，以及一次生成多少。':
     'Erklärungen werden immer der Reihe nach ab der ersten Seite erzeugt. Hier legen Sie fest, wann das beginnt und wie viel auf einmal erzeugt wird.',
-  打开课件后自动开始生成: 'Nach dem Öffnen eines Dokuments automatisch mit dem Erzeugen beginnen',
-  '一打开课件就开始生成，不需要操作。': 'Das Erzeugen beginnt, sobald ein Dokument geöffnet wird; Sie müssen nichts tun.',
-  '打开课件后什么都不生成，等你在讲解面板点“开始”才开始。对某份课件点过开始后，下次打开它会接着生成。':
-    'Nach dem Öffnen eines Dokuments wird nichts erzeugt, bis Sie im Erklärungsbereich auf „Starten“ klicken. Haben Sie das für ein Dokument einmal getan, wird beim nächsten Öffnen weiter erzeugt.',
+  打开新课件后自动开始生成: 'Nach dem Öffnen eines neuen Dokuments automatisch mit dem Erzeugen beginnen',
+  '还没有讲解的课件一打开就开始生成。已经有讲解的课件不会自己接着生成，等你在讲解面板点“继续”。':
+    'Bei einem Dokument ohne Erklärungen beginnt das Erzeugen, sobald es geöffnet wird. Eines, das schon Erklärungen hat, wird nicht von selbst fortgesetzt: Klicken Sie im Erklärungsbereich auf „Fortsetzen“.',
+  '打开课件后什么都不生成，等你在讲解面板点“开始”或“继续”。':
+    'Nach dem Öffnen eines Dokuments wird nichts erzeugt, bis Sie im Erklärungsbereich auf „Starten“ oder „Fortsetzen“ klicken.',
   打开课件后生成全部页: 'Nach dem Öffnen eines Dokuments alle Seiten erzeugen',
   '翻到哪一页都不用等，但没看的页也会花费用。': 'Keine Wartezeit auf irgendeiner Seite, aber auch Seiten, die Sie nie ansehen, kosten Geld.',
   '按阅读进度生成，提前生成到当前页之后{n}页': 'Beim Lesen erzeugen, mit {n} Seiten Vorsprung vor der aktuellen Seite',

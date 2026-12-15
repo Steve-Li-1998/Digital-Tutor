@@ -830,19 +830,24 @@ function Composer({
             aria-label={t('提问')}
           />
         </div>
-        {cacheIndicator}
-        {answering ? (
-          // While an answer is being written the same button stops it.
-          <button className="send stop" onClick={onStop} aria-label={t('停止回答')} title={t('停止回答（已输出的内容不会保存）')}>
-            <Icon name="stop" size={14} />
-          </button>
-        ) : (
-          <button className="send" onClick={() => void send()} disabled={!canAsk || empty} aria-label={t('发送')}>
-            <Icon name="arrow-up" size={16} />
-          </button>
-        )}
+        {/* Below the text, which has the full width: the model in use on the left, sending on the right. */}
+        <div className="input-bar">
+          {picker}
+          <span className="input-tools">
+            {cacheIndicator}
+            {answering ? (
+              // While an answer is being written the same button stops it.
+              <button className="send stop" onClick={onStop} aria-label={t('停止回答')} title={t('停止回答（已输出的内容不会保存）')}>
+                <Icon name="stop" size={14} />
+              </button>
+            ) : (
+              <button className="send" onClick={() => void send()} disabled={!canAsk || empty} aria-label={t('发送')}>
+                <Icon name="arrow-up" size={16} />
+              </button>
+            )}
+          </span>
+        </div>
       </div>
-      {picker}
     </footer>
   )
 }

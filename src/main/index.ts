@@ -8,7 +8,7 @@ import type {
 } from '../shared/types'
 import { envKey, makeBackend, type Backend } from './backend'
 import { classifyError, noKey } from './claude'
-import { PausedStore, opensPaused } from './paused'
+import { opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS } from './config'
 import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
@@ -48,7 +48,6 @@ const clients = new Map<string, Backend>()
 
 let settings: SettingsStore
 let usageLog: UsageLog
-let pausedPdfs: PausedStore
 
 // ---- credentials ----
 // Each profile's key lives in the operating system's credential store
@@ -251,7 +250,7 @@ function registerIpc(): void {
         (text) => send(pane, 'notesChanged', text),
       )
       pane.session = opened.session
-      const paused = opensPaused(pausedPdfs.get(opened.session.pdfPath), settings.get().generation.autoStart)
+      const paused = opensPaused(opened.result.state.trunk.length, settings.get().generation.autoStart)
       return { ok: true, value: { ...opened.result, paused } }
     } catch (error) {
       pane.session = null
@@ -315,18 +314,6 @@ function registerIpc(): void {
     } catch (error) {
       return failure(error)
     }
-  })
-
-  ipcMain.handle('pauseGeneration', async (e): Promise<void> => {
-    const session = paneOf(e)?.session
-    if (!session) return
-    // Nothing is interrupted: the page being written is finished, and the interface asks for no further one.
-    pausedPdfs.set(session.pdfPath, 'paused')
-  })
-
-  ipcMain.handle('resumeGeneration', (e): void => {
-    const session = paneOf(e)?.session
-    if (session) pausedPdfs.set(session.pdfPath, 'started')
   })
 
   // Thread operations that call the model share one shape.
@@ -418,6 +405,13 @@ function registerIpc(): void {
   })
 }
 
+/**
+ * The height of the app's top bar, which the window buttons are drawn into at the same height (`--top-bar` in
+ * the styles). Windows opens the snap layouts of the maximise button about an ordinary title bar below the top
+ * of the window, wherever the button ends: over a bar this tall they cover the lower part of the button.
+ */
+const TOP_BAR_HEIGHT = 56
+
 /** Opens a window, for `pdf` when one is given. A PDF that is already open brings its window forward instead. */
 function createWindow(pdf: string | null): void {
   const showing = pdf && paneShowing(pdf)
@@ -434,6 +428,11 @@ function createWindow(pdf: string | null): void {
     title: 'Digital Tutor',
     backgroundColor: '#F7F6F2',
     autoHideMenuBar: true,
+    // On Windows the window has no title bar of its own: the app's top bar is what it is dragged by, and the
+    // system draws its three buttons over the right end of that bar (see `.topbar` in the styles).
+    ...(process.platform === 'win32'
+      ? { titleBarStyle: 'hidden' as const, titleBarOverlay: { color: '#00000000', symbolColor: '#55524a', height: TOP_BAR_HEIGHT } }
+      : {}),
     // A window behind another one, or minimised, goes on generating: pages are drawn for the model in the
     // interface, and a throttled window would stop drawing them.
     webPreferences: { preload: join(__dirname, '../preload/index.js'), backgroundThrottling: false },
@@ -483,7 +482,6 @@ void app.whenReady().then(() => {
   settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), keyring)
   setLocale(settings.get().locale, app.getLocale())
   usageLog = new UsageLog(join(app.getPath('userData'), 'usage.jsonl'))
-  pausedPdfs = new PausedStore(join(app.getPath('userData'), 'paused.json'))
   registerIpc()
   createWindow(pdfArgument(process.argv, existsSync))
   app.on('activate', () => {

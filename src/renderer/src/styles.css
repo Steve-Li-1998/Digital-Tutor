@@ -72,9 +72,17 @@ button:disabled { cursor: default; }
 .error-text { color: var(--danger); margin: 8px 0 0; font-size: 13px; }
 
 /* ---- shell ---- */
+/* Where the window has no title bar of its own (Windows), the top bar of each page stands in for it: the window
+   is dragged by it, and it keeps clear of the window's buttons, which the system draws over its right end.
+   `--window-buttons` is the width those take up; nothing where the window has its own title bar. */
+/* `--top-bar` is the height of that bar, and of the window buttons in it; the main process says the same. */
+:root { --top-bar: 56px; --window-buttons: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); }
+.topbar, .settings-head, .welcome::before { -webkit-app-region: drag; }
+.topbar button, .topbar .doc-name { -webkit-app-region: no-drag; }
+.welcome::before { content: ''; position: fixed; top: 0; left: 0; right: 0; height: var(--top-bar); }
 .app { height: 100%; display: flex; flex-direction: column; }
 .topbar {
-  flex: none; height: 56px; padding: 0 20px;
+  flex: none; height: var(--top-bar); padding: 0 calc(20px + var(--window-buttons)) 0 20px;
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   background: var(--surface); border-bottom: 1px solid var(--border);
 }
@@ -209,8 +217,9 @@ button:disabled { cursor: default; }
 
 /* ---- composer ---- */
 .composer { flex: none; padding: 14px 16px 16px; border-top: 1px solid var(--border); }
+/* The picker's list opens over the whole box, so the box is what it is placed against. */
 .input-box {
-  display: flex; align-items: flex-end; gap: 10px; padding: 8px 8px 8px 14px;
+  position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 8px 8px 14px;
   border: 1px solid var(--border); border-radius: 12px; background: var(--bg-app);
 }
 .input-box:focus-within { border-color: var(--accent); }
@@ -219,6 +228,8 @@ button:disabled { cursor: default; }
   padding: 5px 0; line-height: 22px; max-height: 132px; field-sizing: content;
 }
 .input-box textarea::placeholder { color: var(--ink-3); }
+.input-bar { display: flex; align-items: center; gap: 8px; margin-left: -8px; }
+.input-tools { flex: none; display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .send { flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; display: grid; place-items: center; }
 .send:disabled { background: var(--border); }
 
@@ -227,7 +238,7 @@ button:disabled { cursor: default; }
 
 /* ---- settings ---- */
 .settings { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--bg-app); text-align: left; }
-.settings-head { flex: none; height: 56px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; background: var(--surface); border-bottom: 1px solid var(--border); }
+.settings-head { flex: none; height: var(--top-bar); padding: 0 calc(20px + var(--window-buttons)) 0 20px; display: flex; align-items: center; background: var(--surface); border-bottom: 1px solid var(--border); }
 .settings-head h1 { margin: 0; font-size: 16px; font-weight: 600; }
 .settings-body { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 20px 32px; }
 .settings-section { max-width: 860px; margin: 0 auto 20px; padding: 20px 24px 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
@@ -262,9 +273,11 @@ button:disabled { cursor: default; }
 .field code { font-family: var(--mono); font-size: 12px; background: var(--bg-app); padding: 1px 5px; border-radius: 4px; }
 
 /* ---- configuration / model switch ---- */
-.picker { position: relative; display: flex; justify-content: center; margin-top: 8px; }
+.picker { flex: 1; min-width: 0; display: flex; }
 .picker-toggle { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 8px; border: 0; border-radius: 6px; background: none; font-size: 12px; color: var(--ink-2); }
-.picker-toggle:hover { background: var(--bg-app); }
+.picker-toggle:hover { background: var(--surface); }
+.picker-toggle > .icon { flex: none; }
+.picker-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker-pop {
   position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; z-index: 5;
   display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
@@ -398,7 +411,7 @@ button:disabled { cursor: default; }
 .question-edit textarea, .input-box textarea { white-space: pre-wrap; }
 
 /* ---- images attached to a question ---- */
-.input-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.input-main { min-width: 0; display: flex; flex-direction: column; gap: 8px; padding-right: 6px; }
 .input-main textarea { width: 100%; }
 .image-strip { display: flex; flex-wrap: wrap; gap: 8px; }
 .thumbnail { position: relative; display: block; }
@@ -551,6 +564,9 @@ button:disabled { cursor: default; }
 /* A code block and the copy button in its corner. */
 .code-block { position: relative; margin: 0 0 10px; }
 .code-block pre { margin: 0; }
+/* The language the block names, as a line above the code and part of the same box. */
+.code-lang { padding: 8px 44px 0 12px; border-radius: 8px 8px 0 0; background: var(--bg-app); font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 11.5px; line-height: 18px; color: var(--ink-3); user-select: none; }
+.code-block.named pre { padding-top: 6px; border-top-left-radius: 0; border-top-right-radius: 0; }
 .code-copy {
   position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: grid; place-items: center;
   border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--ink-2); opacity: 0; transition: opacity 0.12s;
