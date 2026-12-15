@@ -149,4 +149,13 @@ describe('Markdown', () => {
       expect(out).toContain('class="code-block')
     }
   })
+
+  it('takes a lone high number at the start of a line for a sentence, not a list', () => {
+    const html = renderToStaticMarkup(<Markdown text={'404. Let me try **another** page.\n\n然后继续。'} />)
+    expect(html).toContain('<p>404. Let me try <strong>another</strong> page.</p>')
+    expect(html).not.toContain('<ol')
+    // Real lists stay: one that goes on after a formula, and one that counts on from a high number.
+    expect(renderToStaticMarkup(<Markdown text={'3. 第三步'} />)).toContain('<ol start="3"')
+    expect(renderToStaticMarkup(<Markdown text={'101. a\n102. b'} />)).toContain('<ol start="101"')
+  })
 })

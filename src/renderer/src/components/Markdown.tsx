@@ -24,6 +24,9 @@ interface MdNode {
   type: string
   value?: string
   url?: string
+  /** Of a list: whether it is numbered, and from where. */
+  ordered?: boolean | null
+  start?: number | null
   data?: { hProperties?: Record<string, unknown> }
   children?: MdNode[]
 }
@@ -48,6 +51,24 @@ function remarkLooseStrong() {
       }
     }
     node.children = next
+  }
+  return (tree: MdNode): void => walk(tree)
+}
+
+/**
+ * Markdown takes any number with a full stop at the start of a line for a list. One as high as "404. Let me
+ * try…" or "2026. …" that nothing follows is the beginning of a sentence, and is put back into it.
+ */
+function remarkNoLoneNumber() {
+  const walk = (node: MdNode): void => {
+    if (!node.children) return
+    node.children = node.children.flatMap((child) => {
+      walk(child)
+      const first = child.children?.[0]?.children?.[0]
+      if (child.type !== 'list' || !child.ordered || (child.start ?? 1) < 100 || child.children?.length !== 1 || first?.type !== 'paragraph') return [child]
+      first.children = [{ type: 'text', value: `${child.start}. ` }, ...(first.children ?? [])]
+      return child.children[0].children ?? []
+    })
   }
   return (tree: MdNode): void => walk(tree)
 }
@@ -229,7 +250,7 @@ export const Markdown = memo(function Markdown({
   const { ready, pending } = streaming ? splitUnfinishedMath(normalized) : { ready: normalized, pending: '' }
   return (
     <div className="markdown">
-      <ReactMarkdown components={COMPONENTS} remarkPlugins={[[remarkGfm, GFM_OPTIONS], remarkMath, remarkLooseStrong, ...(sources.length ? [remarkCitations(sources)] : [])]} rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}>
+      <ReactMarkdown components={COMPONENTS} remarkPlugins={[[remarkGfm, GFM_OPTIONS], remarkMath, remarkNoLoneNumber, remarkLooseStrong, ...(sources.length ? [remarkCitations(sources)] : [])]} rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}>
         {ready}
       </ReactMarkdown>
       {pending && <p className="pending-math">{pending}</p>}

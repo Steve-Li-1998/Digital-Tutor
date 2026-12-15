@@ -202,6 +202,8 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 /* The two labels come from the element, in the interface's language. */
 .thinking summary::after { content: attr(data-show); margin-left: auto; font-weight: 400; }
 .thinking[open] summary::after { content: attr(data-hide); }
+/* Inside the box, which the ring would otherwise stick out of. */
+.thinking summary:focus-visible { outline-offset: -2px; border-radius: 9px; }
 .thinking .markdown { padding: 0 12px 10px; }
 
 /* ---- rendered Markdown ---- */

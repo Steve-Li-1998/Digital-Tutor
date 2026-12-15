@@ -796,12 +796,11 @@ function Thinking({ working, live }: { working: Working; live: boolean }) {
           {live ? t('正在思考…') : t('思考过程')}
         </summary>
         {working.map((part, i) =>
-          'thinking' in part ? <Markdown key={i} text={part.thinking} streaming={live && i === working.length - 1} /> : !live && <ActionNotes key={i} actions={part.actions} />,
+          'thinking' in part ? <Markdown key={i} text={part.thinking} streaming={live && i === working.length - 1} /> : <ActionNotes key={i} actions={part.actions} />,
         )}
       </details>
-      {/* Listed under the thinking from the moment they happen, where they also stay once it folds away: among
-          the thoughts they would go unseen. Who opens the thinking afterwards finds them in their place there. */}
-      {(live || !open) && <ActionNotes actions={used} />}
+      {/* Folded away, the thinking would hide what was done: then it is listed below. */}
+      {!open && <ActionNotes actions={used} />}
     </>
   )
 }
