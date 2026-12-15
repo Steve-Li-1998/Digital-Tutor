@@ -139,10 +139,11 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .zoom-label { width: 44px; text-align: center; font-weight: 500; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 /* The scrollbar's space is always reserved. Otherwise a page that just fits makes the area wider when
    the scrollbar goes, which makes the page bigger, which brings the scrollbar back: an endless flicker. */
-.canvas-area { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 32px 44px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
-.page-sheet { position: relative; margin: auto 0 0; background: var(--surface); border-radius: 4px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.1); flex: none; }
+.canvas-area { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; padding: 20px 12px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+/* Centred by its margins, not by the area: a page wider than the area can then be scrolled to its left edge. */
+.page-sheet { position: relative; margin: auto auto 0; background: var(--surface); border-radius: 4px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.1); flex: none; }
 .page-sheet canvas { display: block; border-radius: 4px; }
-.page-caption { margin: 0 0 auto; font-size: 12px; color: var(--ink-3); flex: none; }
+.page-caption { margin: 0 0 auto; height: 18px; line-height: 18px; font-size: 12px; color: var(--ink-3); flex: none; }
 
 /* ---- AI panel ---- */
 .ai { flex: none; display: flex; flex-direction: column; background: var(--surface); }

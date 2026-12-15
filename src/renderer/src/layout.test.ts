@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitLayout } from './layout'
+import { fitLayout, fitPage } from './layout'
 
 describe('fitLayout', () => {
   it('gives the columns the chosen widths when the window is wide enough', () => {
@@ -11,5 +11,18 @@ describe('fitLayout', () => {
   it('narrows the explanation column to keep room for the PDF, but not below its minimum', () => {
     expect(fitLayout({ thumbs: true, thumbsWidth: 132, aiWidth: 900 }, 1200)).toEqual({ thumbsWidth: 132, aiWidth: 748 })
     expect(fitLayout({ thumbs: true, thumbsWidth: 132, aiWidth: 900 }, 600)).toEqual({ thumbsWidth: 132, aiWidth: 340 })
+  })
+})
+
+describe('fitPage', () => {
+  it('fills the width with a page that is wide for the room', () => {
+    expect(fitPage({ width: 800, height: 700 }, 16 / 9)).toBe(800)
+  })
+  it('fills the height with a page that is tall for the room', () => {
+    expect(fitPage({ width: 800, height: 700 }, 0.5)).toBe(350)
+    expect(fitPage({ width: 1400, height: 600 }, 1.5)).toBe(900)
+  })
+  it('is never negative', () => {
+    expect(fitPage({ width: 100, height: -20 }, 1.5)).toBe(0)
   })
 })

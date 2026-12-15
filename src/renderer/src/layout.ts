@@ -16,6 +16,14 @@ export const AI_RANGE = [340, 1100] as const
 /** The PDF always keeps at least this much width. */
 export const MIN_VIEWER_WIDTH = 320
 
+/**
+ * How wide a page is drawn at 100%: as large as it goes with all of it in view, so it fills the room
+ * either across or from top to bottom. `ratio` is the page's width divided by its height.
+ */
+export function fitPage(room: { width: number; height: number }, ratio: number): number {
+  return Math.max(0, Math.floor(Math.min(room.width, room.height * ratio)))
+}
+
 const clamp = (value: number, [low, high]: readonly [number, number]): number => Math.min(high, Math.max(low, Math.round(value)))
 
 /**

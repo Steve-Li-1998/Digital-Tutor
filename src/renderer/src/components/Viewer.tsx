@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isCancelled, renderTextLayer, type Pdf } from '../pdf'
+import { fitPage } from '../layout'
 import type { QuoteItem } from '../quote'
 import { usePageCanvas } from '../usePageCanvas'
 import { t } from '../i18n'
@@ -22,12 +23,15 @@ interface Props {
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 const MIN_ZOOM = ZOOMS[0]
 const MAX_ZOOM = 3
+/** Above and below the page, and for the line under it; the same numbers are in styles.css (.canvas-area, .page-caption). */
+const AROUND_PAGE = 2 * 20 + 12 + 18
 /** Shortest time between two page turns by wheel, so one flick turns one page. */
 const WHEEL_PAGE_GAP_MS = 350
 
 export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs }: Props) {
   const areaRef = useRef<HTMLDivElement>(null)
-  const [areaWidth, setAreaWidth] = useState(0)
+  const [room, setRoom] = useState({ width: 0, height: 0 })
+  const [shape, setShape] = useState<{ pdf: Pdf; page: number; ratio: number } | null>(null)
   const [zoom, setZoom] = useState(1)
   const [draft, setDraft] = useState(String(page))
 
@@ -36,13 +40,35 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
   useEffect(() => {
     const el = areaRef.current
     if (!el) return
-    const observer = new ResizeObserver(([entry]) => setAreaWidth(Math.floor(entry.contentRect.width)))
-    observer.observe(el)
+    // The height is taken from the outside: a zoomed-in page brings a horizontal scrollbar, and if that
+    // took height away the page would shrink, lose the scrollbar, grow again, and so on.
+    const observer = new ResizeObserver(([entry]) =>
+      setRoom({ width: entry.contentRect.width, height: entry.borderBoxSize[0].blockSize - AROUND_PAGE }),
+    )
+    observer.observe(el, { box: 'border-box' })
     return () => observer.disconnect()
   }, [])
 
-  // At 100% the page fits the available width with a margin on each side.
-  const width = Math.max(0, Math.round((areaWidth - 88) * zoom))
+  // Pages of one file can differ in shape, so it is looked up for each.
+  useEffect(() => {
+    let stale = false
+    pdf
+      .getPage(page)
+      .then((loaded) => {
+        const { width, height } = loaded.getViewport({ scale: 1 })
+        if (!stale) setShape({ pdf, page, ratio: width / height })
+      })
+      .catch((error: unknown) => {
+        if (!stale) console.error(error)
+      })
+    return () => {
+      stale = true
+    }
+  }, [pdf, page])
+
+  // At 100% the whole page is in view. Until its shape is known the width is 0, which leaves the last page standing.
+  const known = shape?.pdf === pdf && shape.page === page
+  const width = known ? Math.round(fitPage(room, shape.ratio) * zoom) : 0
   const canvasRef = usePageCanvas(pdf, page, width)
 
   // Wheel: turn pages; with Ctrl held: zoom. Registered by hand because the
