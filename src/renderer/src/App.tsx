@@ -166,7 +166,7 @@ export function App() {
       const first = (await loaded.getPage(1)).getViewport({ scale: 1 })
       setAspect(first.height / first.width)
       applyState(result.value.state)
-      // The same document read again (new settings, another model) goes on as it was, generating or paused.
+      // The same document read again (new settings) goes on as it was, generating or paused.
       if (!keepPage) setPaused(result.value.paused)
       setStopAtSegment(false)
       loadNotes(result.value.notes)
@@ -514,7 +514,8 @@ export function App() {
     />
   )
 
-  // Switching model reloads the course; the same context continues with the new model.
+  // The model is read fresh for every request: a page being written is finished by the model that began it,
+  // and the next one is asked of the new model. Nothing is reloaded.
   const selectModel = async (profileId: string, model: string): Promise<void> => {
     const result = await window.tutor.selectModel({ profileId, model })
     if (!result.ok) {
@@ -523,10 +524,11 @@ export function App() {
     }
     setSettings(result.value)
     setNeedKey(false)
-    if (doc) await openPath(doc.pdfPath, true)
+    // Generation that had stopped on an error is tried again: another model is often the remedy.
+    if (gen.current.failed) retry()
   }
 
-  // Effort is read fresh for every request, so nothing needs reloading.
+  // Effort is read fresh for every request as well.
   const selectEffort = async (effort: Effort, effortEnabled: boolean): Promise<void> => {
     const active = settings?.profiles.find((p) => p.id === settings.activeProfileId)
     if (!active) return
