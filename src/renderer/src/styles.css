@@ -264,6 +264,9 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .profile-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: none; text-align: left; }
 .profile-item:hover { background: var(--bg-app); }
 .profile-item.on { background: var(--bg-app); border-color: var(--border); font-weight: 500; }
+.profile-item.dragged { background: var(--surface); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14); }
+.profile-list.dragging, .profile-list.dragging button { cursor: grabbing; }
+.profile-list.dragging .profile-item:not(.dragged):hover { background: none; }
 .profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-add { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 8px 10px; border: 1px dashed var(--border); border-radius: 8px; background: none; color: var(--ink-2); font-size: 13px; }
 .profile-add:hover { background: var(--bg-app); }

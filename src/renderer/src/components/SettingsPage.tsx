@@ -1,7 +1,8 @@
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { CACHE_TTLS, fitCache } from '../../../shared/cache'
 import { LANGUAGE_NAMES, LOCALES, type LocaleSetting } from '../../../shared/i18n'
 import { t } from '../i18n'
+import { moved } from '../order'
 import type { ApiType, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings } from '../../../shared/types'
 import { Icon } from './Icon'
 import { UsageStats } from './UsageStats'
@@ -62,6 +63,8 @@ interface Props {
 export function SettingsPage({ onClose, onSaved }: Props) {
   const [view, setView] = useState<SettingsView | null>(null)
   const [profiles, setProfiles] = useState<EditProfile[]>([])
+  const listRef = useRef<HTMLDivElement>(null)
+  const [draggedId, setDraggedId] = useState<string | null>(null)
   const [activeId, setActiveId] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const [systemPrompt, setSystemPrompt] = useState('')
@@ -138,6 +141,45 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     if (activeId === selected.id) setActiveId(rest[0].id)
   }
 
+  // Dragging a profile up or down the list. It takes its new place at once, as soon as the pointer is past
+  // the middle of a neighbour. Followed on the window, as the pointer may leave the list.
+  const startDrag = (event: React.PointerEvent, id: string): void => {
+    if (event.button !== 0) return
+    const startY = event.clientY
+    let dragging = false
+    const move = (e: PointerEvent): void => {
+      // A click with a slightly unsteady hand is still a click.
+      if (!dragging && Math.abs(e.clientY - startY) < 5) return
+      if (!dragging) {
+        dragging = true
+        setDraggedId(id)
+        setSelectedId(id)
+      }
+      const others = [...(listRef.current?.querySelectorAll<HTMLElement>('.profile-item') ?? [])].filter((row) => row.dataset.id !== id)
+      const above = others.filter((row) => {
+        const { top, height } = row.getBoundingClientRect()
+        return top + height / 2 < e.clientY
+      })
+      setProfiles((list) => moved(list, id, above.length))
+    }
+    const stop = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+      window.removeEventListener('blur', stop)
+      setDraggedId(null)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+    window.addEventListener('blur', stop)
+  }
+  const moveByKey = (event: React.KeyboardEvent, id: string, index: number): void => {
+    if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+    event.preventDefault()
+    setProfiles((list) => moved(list, id, index + (event.key === 'ArrowUp' ? -1 : 1)))
+  }
+
   const save = async (): Promise<void> => {
     setSaving(true)
     setError(null)
@@ -208,12 +250,16 @@ export function SettingsPage({ onClose, onSaved }: Props) {
           <h2>{t('API 配置')}</h2>
           <p className="muted">{t('可以保存多组配置，生成讲解和回答问题时使用标记为“使用中”的那一组。模型在提问框下方选择。')}</p>
           <div className="profiles">
-            <div className="profile-list">
-              {profiles.map((p) => (
+            <div className={draggedId ? 'profile-list dragging' : 'profile-list'} ref={listRef}>
+              {profiles.map((p, index) => (
                 <button
                   key={p.id}
-                  className={p.id === selected.id ? 'profile-item on' : 'profile-item'}
+                  data-id={p.id}
+                  className={`profile-item${p.id === selected.id ? ' on' : ''}${p.id === draggedId ? ' dragged' : ''}`}
+                  title={profiles.length > 1 ? t('拖动调整顺序（或按 Alt+↑/↓）') : undefined}
                   onClick={() => setSelectedId(p.id)}
+                  onPointerDown={(e) => startDrag(e, p.id)}
+                  onKeyDown={(e) => moveByKey(e, p.id, index)}
                 >
                   <span className="profile-name">{p.name || t('未命名')}</span>
                   {p.id === activeId && <span className="badge">{t('使用中')}</span>}
