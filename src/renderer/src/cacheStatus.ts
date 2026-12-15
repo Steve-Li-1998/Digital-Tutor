@@ -1,16 +1,41 @@
 import { TTL_MS } from '../../shared/cache'
-import type { CacheActivity, CacheTtl, PageView, QaView } from '../../shared/types'
+import type { CacheActivity, CacheTtl, PageView, QaView, ReplyView } from '../../shared/types'
 import { t } from './i18n'
 
-/** The most recent reply that read from or wrote to the prompt cache. */
-export function lastCacheActivity(trunk: PageView[], branches: Record<number, QaView[]>): CacheActivity | null {
+/** The API profile and model a request would go to now. A cache is kept per model, so only their replies count. */
+export interface CacheUser {
+  profile: string
+  model: string
+}
+
+/**
+ * The last time the cache was used on the way to `page`, by the model in use: what a question asked on this
+ * page would find cached. Only the messages of this page's own line count, the explanation and the questions
+ * answered under it, each by the time its request was sent. Later pages are left out, though their requests may
+ * have kept this page's entry alive: the clock would rather say too little than promise a cache that is gone.
+ * On a page without an explanation yet, the next request is the one that goes on generating: the last
+ * explanation written counts.
+ */
+export function cacheActivityAt(
+  page: number,
+  trunk: PageView[],
+  branches: Record<number, QaView[]>,
+  using: CacheUser | null,
+): CacheActivity | null {
+  const here: ReplyView[] = page <= trunk.length ? [trunk[page - 1], ...(branches[page] ?? [])] : trunk.slice(-1)
   let last: CacheActivity | null = null
-  const consider = (c: CacheActivity | undefined): void => {
-    if (c && (!last || c.at > last.at)) last = c
+  for (const reply of here) {
+    const c = reply.cache
+    if (!c || !byThis(reply, using)) continue
+    if (!last || c.at > last.at) last = c
   }
-  trunk.forEach((p) => consider(p.cache))
-  Object.values(branches).forEach((list) => list.forEach((m) => consider(m.cache)))
   return last
+}
+
+/** A reply from before the profile was recorded is told by its model alone. */
+function byThis(reply: ReplyView, using: CacheUser | null): boolean {
+  if (!using) return true
+  return reply.model === using.model && (reply.profile === undefined || reply.profile === using.profile)
 }
 
 export type CacheStatus =

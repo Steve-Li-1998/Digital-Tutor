@@ -190,6 +190,9 @@ export class Session {
   /** A reply as the interface shows it: its last message, with the page-viewing messages before it folded in. */
   private display(line: StoreLine): ReturnType<typeof toDisplay> {
     const view = toDisplay(line, stepsBefore(this.lines, line))
+    // A cache entry lives from the start of the request that used it, not from the end of the reply: the time
+    // of the message the request ended with (the page or question, or what the tools handed back).
+    if (view.cache) view.cache.at = this.lines.find((l) => l.id === line.parent)?.at ?? view.cache.at
     // A reply can cite anything from the web that was in the conversation when it was written.
     if (/\[\d+\]/.test(view.text)) {
       const cited = sourcesIn(chainTo(this.lines, line.id)).filter((source) => view.text.includes(`[${source.id}]`))

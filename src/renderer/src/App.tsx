@@ -19,7 +19,7 @@ function grown<T extends LiveReply>(reply: T, kind: 'thinking' | 'text', delta: 
   else parts.push({ text: delta })
   return { ...reply, [kind]: reply[kind] + delta, parts }
 }
-import { lastCacheActivity } from './cacheStatus'
+import { cacheActivityAt } from './cacheStatus'
 import { CacheIndicator } from './components/CacheIndicator'
 import { generationTarget } from './generation'
 import { Icon } from './components/Icon'
@@ -126,8 +126,13 @@ export function App() {
   const readonly = doc?.status === 'pdf-changed'
   const numPages = pdf?.numPages ?? 0
   // Caching goes with the profile in use: each API has its own lifetimes.
-  const activeCache = settings?.profiles.find((p) => p.id === settings.activeProfileId)?.cache
-  const lastCache = useMemo(() => lastCacheActivity(trunk, branches), [trunk, branches])
+  const activeProfile = settings?.profiles.find((p) => p.id === settings.activeProfileId)
+  const activeCache = activeProfile?.cache
+  // What a request from the page being read would find cached: it differs from page to page and from model to model.
+  const lastCache = useMemo(
+    () => cacheActivityAt(page, trunk, branches, activeProfile ? { profile: activeProfile.name, model: activeProfile.model } : null),
+    [page, trunk, branches, activeProfile?.name, activeProfile?.model],
+  )
 
   const applyState = (state: DocState): void => {
     gen.current.token += 1

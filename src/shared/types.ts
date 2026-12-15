@@ -87,6 +87,7 @@ export interface ImageAttachment {
 
 /** What one reply did with the prompt cache, and when. */
 export interface CacheActivity {
+  /** When the request was sent: the cache entry's lifetime runs from then. */
   at: string
   /** Tokens read from the cache. */
   read: number

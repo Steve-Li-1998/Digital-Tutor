@@ -155,10 +155,10 @@ export const en: Dictionary = {
     'The AI is answering and may change the notes; you can go on editing once the answer is finished.',
 
   // The prompt-cache clock.
-  '上次请求从缓存读取 {read} tokens，写入 {write}。':
-    'The last request read {read} tokens from the cache and wrote {write}.',
-  '提示词缓存已开启，这份课件还没有缓存记录。':
-    'Prompt caching is on; nothing has been cached for this document yet.',
+  '这里上次的请求从缓存读取 {read} tokens，写入 {write}。':
+    'The last request from here read {read} tokens from the cache and wrote {write}.',
+  '提示词缓存已开启，当前模型在这一页的位置还没有缓存。':
+    'Prompt caching is on; the model in use has nothing cached at this page yet.',
   '缓存有效，约 {time}后过期。{tokens}': 'The cache is alive and expires in about {time}. {tokens}',
   '缓存已过期，下次请求会把前面的内容按原价重新计费一次。{tokens}':
     'The cache has expired: the next request is charged the full price once more for everything before it. {tokens}',
@@ -339,10 +339,10 @@ export const de: Dictionary = {
     'Die KI antwortet gerade und ändert möglicherweise die Notizen; Sie können erst weiterbearbeiten, wenn die Antwort abgeschlossen ist.',
 
   // The prompt-cache clock.
-  '上次请求从缓存读取 {read} tokens，写入 {write}。':
-    'Die letzte Anfrage hat {read} Tokens aus dem Cache gelesen und {write} geschrieben.',
-  '提示词缓存已开启，这份课件还没有缓存记录。':
-    'Prompt-Caching ist aktiv; für dieses Dokument wurde noch nichts zwischengespeichert.',
+  '这里上次的请求从缓存读取 {read} tokens，写入 {write}。':
+    'Die letzte Anfrage von hier hat {read} Tokens aus dem Cache gelesen und {write} geschrieben.',
+  '提示词缓存已开启，当前模型在这一页的位置还没有缓存。':
+    'Prompt-Caching ist aktiv; das verwendete Modell hat an dieser Seite noch nichts zwischengespeichert.',
   '缓存有效，约 {time}后过期。{tokens}': 'Der Cache ist gültig und läuft in etwa {time} ab. {tokens}',
   '缓存已过期，下次请求会把前面的内容按原价重新计费一次。{tokens}':
     'Der Cache ist abgelaufen: Bei der nächsten Anfrage wird der bisherige Inhalt einmal erneut zum vollen Preis berechnet. {tokens}',
