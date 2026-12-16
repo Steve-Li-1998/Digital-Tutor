@@ -4,7 +4,6 @@ import type {
 } from '../shared/types'
 import { EFFORTS } from '../shared/types'
 import { fitCache } from '../shared/cache'
-import { PREVIOUS_SYSTEM_PROMPTS } from './config'
 import { LOCALES, type Locale, type LocaleSetting } from '../shared/i18n'
 import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
 import { t } from './i18n'
@@ -106,9 +105,8 @@ export function normalize(raw: unknown): StoredSettings {
   return {
     profiles,
     activeProfileId: seen.has(active) ? active : profiles[0].id,
-    // A prompt the reader never changed follows the default when the default changes.
-    systemPrompt:
-      text(input.systemPrompt).trim() && !PREVIOUS_SYSTEM_PROMPTS.includes(text(input.systemPrompt)) ? text(input.systemPrompt) : base.systemPrompt,
+    // Kept as saved, also when it is a default from an earlier version: only the reader changes it.
+    systemPrompt: text(input.systemPrompt).trim() ? text(input.systemPrompt) : base.systemPrompt,
     pagePrompt: text(input.pagePrompt).trim() ? text(input.pagePrompt) : base.pagePrompt,
     locale: LOCALES.includes(input.locale as Locale) ? (input.locale as Locale) : 'system',
     generation: {

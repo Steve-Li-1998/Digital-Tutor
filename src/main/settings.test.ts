@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { SettingsDraft } from '../shared/types'
-import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, fillPagePrompt, fillSystemPrompt, PREVIOUS_SYSTEM_PROMPTS } from './config'
+import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
 import { SettingsStore, defaultSettings, normalize, validateDraft, type SecretStore } from './settings'
 
 class MemorySecrets implements SecretStore {
@@ -44,9 +44,12 @@ describe('normalize', () => {
     expect(normalize(null)).toEqual(defaultSettings())
     expect(normalize({ profiles: 'x', systemPrompt: '  ' })).toEqual(defaultSettings())
   })
-  it('moves a system prompt that was never changed to the new default, and keeps one the reader wrote', () => {
-    for (const old of PREVIOUS_SYSTEM_PROMPTS) expect(normalize({ systemPrompt: old }).systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT)
-    expect(PREVIOUS_SYSTEM_PROMPTS).toHaveLength(7)
+  it('keeps the saved system prompt as it is, also one that was the default of an earlier version', () => {
+    // The default before this one: a formula on its own line stood between single dollar signs.
+    const earlier = DEFAULT_SYSTEM_PROMPT.replace('$$...$$', () => '$...$')
+    expect(earlier).not.toBe(DEFAULT_SYSTEM_PROMPT)
+    expect(normalize({ systemPrompt: earlier }).systemPrompt).toBe(earlier)
+    expect(normalize({}).systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT)
     expect(DEFAULT_SYSTEM_PROMPT).toContain('独立成行的公式写成 $$...$$。')
     expect(DEFAULT_SYSTEM_PROMPT).toContain('```html')
     expect(DEFAULT_SYSTEM_PROMPT).toContain('```svg')
@@ -59,7 +62,6 @@ describe('normalize', () => {
     expect(normalize({ locale: 'klingon' }).locale).toBe('system')
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Mermaid')
     expect(DEFAULT_SYSTEM_PROMPT).not.toContain('当前时间')
-    expect(normalize({ systemPrompt: PREVIOUS_SYSTEM_PROMPTS[0] + '\n我加的一句' }).systemPrompt).toContain('我加的一句')
   })
   it('repeats three pages after a summary by default, and never more than a segment holds', () => {
     expect(normalize({ summary: { enabled: true, every: 40 } }).summary).toEqual({ enabled: true, every: 40, keep: 3 })
