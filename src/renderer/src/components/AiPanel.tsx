@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, type ReactNode } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { costOf, formatCost } from '../../../shared/pricing'
 import type { ImageAttachment, PageView, QaView, ReplyUsage, ReplyView, ToolAction } from '../../../shared/types'
 import { imageFiles, sameImages, toAttachment } from '../images'
@@ -306,7 +306,7 @@ function PauseButton({ generated, numPages, segments, onPause, onPauseAfterSegme
 
 function Explain({ page, explanation, liveTrunk, generated, paused, pausing, generationStopped, onResume, canChangePages, onRemove, onExplainAgain, nextPage, skipped, onSkip }: Props) {
   // Keyed by page so one page's folded/unfolded thinking does not carry over to the next.
-  if (explanation) return <Reply key={page} reply={explanation} actions={<><CopyButton text={explanation.text} /><RemoveButton last={page === generated} disabled={!canChangePages} onRemove={onRemove} /></>} />
+  if (explanation) return <Reply key={page} reply={explanation} actions={<CopyButton text={explanation.text} />} removal={<RemoveButton last={page === generated} disabled={!canChangePages} onRemove={onRemove} />} />
   if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming waiting={liveTrunk.summarizing && t('正在为{pages}生成概述，这一页的讲解排在它之后…', { pages: liveTrunk.summarizing })} />
   // Removed from between others: generation goes on after the last page and does not come back here by itself.
   if (page < generated) {
@@ -372,7 +372,16 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, gen
 /** Removes a page's explanation. With pages after it there is a choice: only this one, or all from here on. */
 function RemoveButton({ last, disabled, onRemove }: { last: boolean; disabled: boolean; onRemove: (following: boolean) => void }) {
   const [open, setOpen] = useState(false)
+  const [below, setBelow] = useState(false)
   const box = useRef<HTMLSpanElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  // The menu opens upwards, or downwards when the panel has no room for it above the button.
+  useLayoutEffect(() => {
+    const panel = box.current?.closest('.ai-body')
+    if (!open || !panel || !box.current || !menu.current) return
+    const room = box.current.getBoundingClientRect().top - panel.getBoundingClientRect().top
+    setBelow(room < menu.current.offsetHeight + 10)
+  }, [open])
   useEffect(() => {
     if (!open) return
     const close = (event: MouseEvent): void => {
@@ -396,7 +405,7 @@ function RemoveButton({ last, disabled, onRemove }: { last: boolean; disabled: b
     <span className="remove-page" ref={box}>
       <IconButton icon="x" label={t('移除讲解')} disabled={disabled} onClick={() => (last ? onRemove(false) : setOpen(!open))} />
       {open && !disabled && (
-        <div className="gen-menu" role="menu">
+        <div className={below ? 'gen-menu below' : 'gen-menu'} role="menu" ref={menu}>
           <button role="menuitem" onClick={() => choose(false)}>
             <strong>{t('移除这一页')}</strong>
             <span className="muted">{t('连同这一页的问答。之后可以在这一页重新讲解。')}</span>
@@ -449,9 +458,9 @@ function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDe
                 <VersionSwitch message={message} disabled={!canEdit} onSwitch={(direction) => onSwitchVersion(message.id, direction)} />
                 <IconButton icon="redo" label={t('重新生成这个回答')} disabled={!canEdit} onClick={() => onRegenerate(message.id)} />
                 <CopyButton text={message.text} />
-                {message.versions && <IconButton icon="x" label={t('删除这个版本的回答')} disabled={!canEdit} onClick={() => onDeleteAnswer(message.id)} />}
               </>
             }
+            removal={message.versions && <IconButton icon="x" label={t('删除这个版本的回答')} disabled={!canEdit} onClick={() => onDeleteAnswer(message.id)} />}
           />
         ),
       )}
@@ -805,7 +814,8 @@ function Thinking({ working, live }: { working: Working; live: boolean }) {
   )
 }
 
-function Reply({ reply, streaming = false, actions, waiting }: { reply: ReplyView; streaming?: boolean; actions?: ReactNode; waiting?: string }) {
+/** `removal` is the button that removes the reply; it stands last, after the usage. */
+function Reply({ reply, streaming = false, actions, removal, waiting }: { reply: ReplyView; streaming?: boolean; actions?: ReactNode; removal?: ReactNode; waiting?: string }) {
   const shown = stretches(reply)
   return (
     <article className="reply">
@@ -829,6 +839,7 @@ function Reply({ reply, streaming = false, actions, waiting }: { reply: ReplyVie
             <div className="msg-actions">
               {actions}
               {reply.usage && <UsageInfo usage={reply.usage} model={reply.model} />}
+              {removal}
             </div>
           )}
           {(reply.model || reply.at) && (
