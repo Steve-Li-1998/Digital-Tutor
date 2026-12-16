@@ -391,7 +391,7 @@ export function App() {
   }
 
   /**
-   * Runs one change to the current page's question thread. While the model
+   * Runs one change to the question thread of a page, the current one unless another is named. While the model
    * answers, the thread shows `shown` plus the streaming reply; if the request
    * fails, the thread goes back to what it was.
    */
@@ -400,8 +400,8 @@ export function App() {
     question: string,
     questionImages: ImageAttachment[],
     call: (target: number) => Promise<ApiResult<QaView[]>>,
+    target = page,
   ): Promise<boolean> => {
-    const target = page
     const before = branches[target] ?? []
     setAskError(null)
     setStaleThinking((s) => (s === 'question' ? null : s))
@@ -423,8 +423,12 @@ export function App() {
 
   const thread = branches[page] ?? []
 
-  const ask = (text: string, images: ImageAttachment[]): Promise<boolean> =>
-    runThread(thread, text, images, (target) => window.tutor.ask({ page: target, text, images }))
+  // A question that had to wait is asked on the page it was written for, which need not be the one shown.
+  const ask = (on: number, text: string, images: ImageAttachment[]): Promise<boolean> =>
+    runThread(branches[on] ?? [], text, images, (target) => window.tutor.ask({ page: target, text, images }), on)
+
+  // Whether a question can be written for this page: it is sent at once, or as soon as what it waits for is done.
+  const canAsk = !readonly && (explained.has(page) || liveTrunk?.page === page)
 
   const regenerate = (answerId: string): void => {
     const index = thread.findIndex((m) => m.id === answerId)
@@ -655,7 +659,15 @@ export function App() {
   const generationDone = readonly || nextPage > numPages
   // Caught up with the reader in "ahead" mode: more pages follow when they read on.
   const generationIdle = !generationDone && !paused && !behind && !genError && !liveTrunk && !stopAtSegment
-  const askHint = readonly ? t('只读模式，无法提问') : liveQuestion ? t('正在回答…') : t('这一页的讲解生成后才能提问')
+  const askHint = readonly
+    ? t('只读模式，无法提问')
+    : !canAsk
+      ? t('这一页的讲解生成后才能提问')
+      : liveQuestion
+        ? t('正在回答，可以先写下一个问题…')
+        : !explained.has(page)
+          ? t('正在讲解这一页，可以先写问题…')
+          : t('就第 {page} 页提问，可以粘贴图片…', { page })
 
   const notice = (
     <>
@@ -764,7 +776,7 @@ export function App() {
           page={page}
           numPages={numPages}
           onPage={goto}
-          canAsk={!readonly && explained.has(page) && !liveQuestion}
+          canAsk={canAsk}
           onQuote={quoteSelection}
         />
         <Splitter
@@ -802,7 +814,10 @@ export function App() {
           qa={branches[page] ?? []}
           liveQuestion={liveQuestion}
           askError={askError}
-          canAsk={!readonly && explained.has(page) && !liveQuestion}
+          canAsk={canAsk}
+          canWrite={!readonly}
+          ready={(on) => !readonly && !opening && !liveQuestion && explained.has(on)}
+          docKey={pdf}
           askHint={askHint}
           onAsk={ask}
           answering={liveQuestion !== null}

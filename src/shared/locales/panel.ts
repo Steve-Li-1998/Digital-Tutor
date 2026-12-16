@@ -6,6 +6,11 @@ export const en: Dictionary = {
   // The header: tabs and how far generation got.
   右侧显示的内容: 'Content of the side panel',
   '第 {page} 页': 'Page {page}',
+  放回输入框修改: 'Put back in the box to edit',
+  取消这个问题: 'Cancel this question',
+  回答未完成: 'Answer not finished',
+  重新发送: 'Send again',
+  '排队，轮到时自动发送': 'Queue: sent once the answer is done',
   笔记: 'Notes',
   '正在讲第 {page} 页': 'Explaining page {page}',
   '生成概述中 · ': 'Summarising · ',
@@ -199,6 +204,11 @@ export const de: Dictionary = {
   // The header: tabs and how far generation got.
   右侧显示的内容: 'Inhalt der Seitenleiste',
   '第 {page} 页': 'Seite {page}',
+  放回输入框修改: 'Zum Bearbeiten zurück ins Feld',
+  取消这个问题: 'Diese Frage verwerfen',
+  回答未完成: 'Antwort unvollständig',
+  重新发送: 'Erneut senden',
+  '排队，轮到时自动发送': 'Einreihen: wird nach der laufenden Antwort gesendet',
   笔记: 'Notizen',
   '正在讲第 {page} 页': 'Seite {page} wird erklärt',
   '生成概述中 · ': 'Zusammenfassung · ',

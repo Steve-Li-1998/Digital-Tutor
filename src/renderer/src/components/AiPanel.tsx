@@ -66,9 +66,16 @@ interface Props {
   qa: QaView[]
   liveQuestion: LiveQuestion | null
   askError: string | null
+  /** Whether a question about this page can be sent, now or once what it waits for is done. */
   canAsk: boolean
+  /** Whether a question can be written at all. */
+  canWrite: boolean
+  /** Whether a question about a page can be asked right now. Until then it waits. */
+  ready: (page: number) => boolean
+  /** Changes with the document: questions waiting for one are not asked of the next. */
+  docKey: unknown
   askHint: string
-  onAsk: (text: string, images: ImageAttachment[]) => Promise<boolean>
+  onAsk: (page: number, text: string, images: ImageAttachment[]) => Promise<boolean>
   /** A question is being answered: the send button stops it. */
   answering: boolean
   onStop: () => void
@@ -228,6 +235,9 @@ export function AiPanel(props: Props) {
       <Composer
         page={page}
         canAsk={props.canAsk}
+        canWrite={props.canWrite}
+        ready={props.ready}
+        docKey={props.docKey}
         hint={props.askHint}
         onAsk={props.onAsk}
         answering={props.answering}
@@ -859,13 +869,31 @@ function Reply({ reply, streaming = false, actions, removal, waiting }: { reply:
   )
 }
 
+/** The most images one question can carry (see `questionContent`). */
+const MAX_IMAGES = 10
+
+/** A question that waits for the answer before it, or for the explanation of its page. */
+interface Waiting {
+  id: number
+  page: number
+  docKey: unknown
+  question: string
+  quoted: QuoteItem[]
+  images: ImageAttachment[]
+  /** It was stopped or failed. It stays in the list until the reader sends it again, changes it or drops it. */
+  unanswered?: boolean
+}
+
 function Composer({
-  page, canAsk, hint, onAsk, answering, onStop, picker, cacheIndicator, quote,
+  page, canAsk, canWrite, ready, docKey, hint, onAsk, answering, onStop, picker, cacheIndicator, quote,
 }: {
   answering: boolean
   onStop: () => void
   page: number
   canAsk: boolean
+  canWrite: boolean
+  ready: Props['ready']
+  docKey: unknown
   hint: string
   onAsk: Props['onAsk']
   picker: ReactNode
@@ -877,23 +905,69 @@ function Composer({
   const [quoted, setQuoted] = useState<QuoteItem[]>([])
   const attachments = useAttachments()
   const boxRef = useRef<HTMLTextAreaElement>(null)
+  const [waiting, setWaiting] = useState<Waiting[]>([])
+  const lastId = useRef(0)
+  const freeFor = useRef<number | null>(null)
+  // From sending a question until it is known whether it was answered.
+  const [sending, setSending] = useState(false)
 
-  const send = async (more: QuoteItem[] = []): Promise<void> => {
-    const question = text.trim()
-    const images = attachments.images
-    const quotedNow = [...quoted, ...more]
-    if ((!question && quotedNow.length === 0 && images.length === 0) || !canAsk) return
+  /** Puts questions back in the box, before whatever was written meanwhile. */
+  const giveBack = (items: Waiting[]): void => {
+    if (items.length === 0) return
+    setText((current) => [...items.map((item) => item.question), current].filter((part) => part.trim()).join('\n\n'))
+    setQuoted((current) => [...items.flatMap((item) => item.quoted), ...current])
+    attachments.setImages((current) => [...items.flatMap((item) => item.images), ...current])
+    setWaiting((all) => all.filter((each) => !items.some((item) => item.id === each.id)))
+  }
+
+  const deliver = async (item: Waiting): Promise<void> => {
+    setSending(true)
+    const ok = await onAsk(item.page, composeQuestion(item.quoted, item.question), item.images)
+    // Stopped or failed: only this one, those behind it go on. It returns to the box if its page is shown and the box is free.
+    if (!ok && freeFor.current === item.page) giveBack([item])
+    else if (!ok) {
+      setWaiting((all) => {
+        const at = all.findIndex((each) => !each.unanswered)
+        return all.toSpliced(at < 0 ? all.length : at, 0, { ...item, unanswered: true })
+      })
+    }
+    setSending(false)
+  }
+
+  const send = (more: QuoteItem[] = []): void => {
+    const item: Waiting = { id: ++lastId.current, page, docKey, question: text.trim(), quoted: [...quoted, ...more], images: attachments.images }
+    if ((!item.question && item.quoted.length === 0 && item.images.length === 0) || !canAsk) return
     setText('')
     setQuoted([])
     attachments.setImages([])
-    const ok = await onAsk(composeQuestion(quotedNow, question), images)
-    // Give the question back if it could not be sent.
-    if (!ok) {
-      setText((current) => current || question)
-      setQuoted((current) => (current.length ? current : quotedNow))
-      attachments.setImages((current) => (current.length ? current : images))
-    }
+    if (!sending && waiting.every((each) => each.unanswered) && ready(page)) void deliver(item)
+    else setWaiting((all) => [...all, item])
   }
+
+  // As soon as nothing else is being answered, everything waiting for a page goes out together, as one question.
+  useEffect(() => {
+    const gone = waiting.filter((item) => item.docKey !== docKey)
+    if (gone.length) return giveBack(gone)
+    if (sending) return
+    const first = waiting.find((item) => !item.unanswered && ready(item.page))
+    if (!first) return
+    const batch: Waiting[] = []
+    let images = 0
+    for (const item of waiting) {
+      if (item.unanswered || item.page !== first.page) continue
+      images += item.images.length
+      // More images than one question can carry: the rest goes with the next.
+      if (batch.length && images > MAX_IMAGES) break
+      batch.push(item)
+    }
+    setWaiting((all) => all.filter((item) => !batch.some((sent) => sent.id === item.id)))
+    void deliver({
+      ...first,
+      question: batch.map((item) => item.question).filter(Boolean).join('\n\n'),
+      quoted: batch.flatMap((item) => item.quoted),
+      images: batch.flatMap((item) => item.images),
+    })
+  })
   const sendRef = useRef(send)
   sendRef.current = send
 
@@ -901,7 +975,7 @@ function Composer({
   // or the question is asked at once, with everything gathered so far.
   useEffect(() => {
     if (!quote) return
-    if (quote.send) void sendRef.current([quote.item])
+    if (quote.send) sendRef.current([quote.item])
     else {
       setQuoted((all) => [...all, quote.item])
       boxRef.current?.focus()
@@ -912,9 +986,31 @@ function Composer({
   useEffect(() => setQuoted([]), [page])
 
   const empty = !text.trim() && quoted.length === 0 && attachments.images.length === 0
+  // A waiting question is shown on its own page only.
+  const here = waiting.filter((item) => item.page === page)
+  // The page whose question could go back to the box: nothing is written and nothing is listed.
+  freeFor.current = empty && here.length === 0 ? page : null
   return (
     <footer className="composer">
-      <div className="input-box" onDrop={canAsk ? attachments.onDrop : undefined} onDragOver={canAsk ? attachments.onDragOver : undefined}>
+      {here.map((item) => (
+        <div className="ask-waiting" key={item.id}>
+          <Icon name={item.unanswered ? 'alert' : 'clock'} size={14} />
+          <span className="ask-waiting-text" title={item.question}>
+            {item.unanswered && <span className="muted">{t('回答未完成')} · </span>}
+            {item.question || item.quoted.map((q) => q.note || t('“{text}”', { text: inlineQuote(q.quote) })).join(' ') || t('图片')}
+          </span>
+          {item.unanswered && (
+            <IconButton
+              icon="redo"
+              label={t('重新发送')}
+              onClick={() => setWaiting((all) => all.map((each) => (each.id === item.id ? { ...each, unanswered: false } : each)))}
+            />
+          )}
+          <IconButton icon="pencil" label={t('放回输入框修改')} onClick={() => giveBack([item])} />
+          <IconButton icon="x" label={t('取消这个问题')} onClick={() => setWaiting((all) => all.filter((each) => each.id !== item.id))} />
+        </div>
+      ))}
+      <div className="input-box" onDrop={canWrite ? attachments.onDrop : undefined} onDragOver={canWrite ? attachments.onDragOver : undefined}>
         <div className="input-main">
           <QuoteChips items={quoted} onRemove={(i) => setQuoted((all) => all.filter((_, at) => at !== i))} />
           <ImageStrip images={attachments.images} onRemove={attachments.remove} />
@@ -922,14 +1018,14 @@ function Composer({
             ref={boxRef}
             rows={1}
             value={text}
-            placeholder={canAsk ? t('就第 {page} 页提问，可以粘贴图片…', { page }) : hint}
-            disabled={!canAsk}
+            placeholder={hint}
+            disabled={!canWrite}
             onChange={(e) => setText(e.target.value)}
             onPaste={attachments.onPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                void send()
+                send()
               }
             }}
             aria-label={t('提问')}
@@ -940,13 +1036,19 @@ function Composer({
           {picker}
           <span className="input-tools">
             {cacheIndicator}
-            {answering ? (
-              // While an answer is being written the same button stops it.
-              <button className="send stop" onClick={onStop} aria-label={t('停止回答')} title={t('停止回答（已输出的内容不会保存）')}>
+            {answering && (
+              <button
+                className="send stop"
+                onClick={onStop}
+                aria-label={t('停止回答')}
+                title={t('停止回答（已输出的内容不会保存）')}
+              >
                 <Icon name="stop" size={14} />
               </button>
-            ) : (
-              <button className="send" onClick={() => void send()} disabled={!canAsk || empty} aria-label={t('发送')}>
+            )}
+            {/* Beside the stop button only when there is something to send after the answer. */}
+            {(!answering || (canAsk && !empty)) && (
+              <button className="send" onClick={() => send()} disabled={!canAsk || empty} aria-label={t('发送')} title={!canAsk ? hint : ready(page) ? undefined : t('排队，轮到时自动发送')}>
                 <Icon name="arrow-up" size={16} />
               </button>
             )}

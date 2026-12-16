@@ -247,6 +247,11 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .send { flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; display: grid; place-items: center; }
 .send:disabled { background: var(--border); }
 
+/* A question waiting for its turn, above the box. */
+.ask-waiting { display: flex; align-items: center; gap: 2px; margin-bottom: 6px; padding-left: 14px; font-size: 13px; color: var(--ink-2); }
+.ask-waiting > .icon { flex: none; color: var(--ink-3); }
+.ask-waiting-text { flex: 1; min-width: 0; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* ---- startup failure ---- */
 .fatal { margin: 0; padding: 32px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.6 var(--mono); color: var(--danger); user-select: text; }
 
