@@ -1,6 +1,7 @@
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import type { CacheSettings, Delta, Effort, ImageAttachment, ReplyPart, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
+import type { NativeWeb } from './backend'
 import { NOTES_TOOL, REQUEST, TIME_TOOL, VIEW_PAGE_TOOL, isFetchTool, isSearchTool, isTimeTag } from './config'
 import { t } from './i18n'
 import { apiOf, citation, readReply, replyOf, type Call } from './replies'
@@ -42,17 +43,27 @@ export interface ClaudeRequest {
   messages: Anthropic.MessageParam[]
 }
 
+/** Whether a reply used one of the API's own web tools that this request does not offer. */
+function usesMissingTool(raw: { content: unknown }, native: NativeWeb): boolean {
+  if (!Array.isArray(raw.content)) return false
+  return (raw.content as Array<{ type?: string; name?: string }>).some(
+    (block) => block.type === 'server_tool_use' && ((block.name === 'web_search' && !native.search) || (block.name === 'web_fetch' && !native.fetch)),
+  )
+}
+
 /**
  * Builds the request from a chain of stored lines, passing every raw message back unchanged. A reply that
- * another API wrote is given as its text and its tool calls: its thinking does not cross.
+ * another API wrote is given as its text and its tool calls: its thinking does not cross. So is a reply
+ * that used a web tool of the API's own which is no longer offered, since the API refuses calls of a tool
+ * the request does not define. Its text names the sources as links.
  */
-export function toRequest(chain: StoreLine[]): ClaudeRequest {
+export function toRequest(chain: StoreLine[], native: NativeWeb = { search: true, fetch: true }): ClaudeRequest {
   let system = ''
   const messages: Anthropic.MessageParam[] = []
   for (const line of chain) {
     const raw = line.raw as { role: string; content: unknown }
     if (raw.role === 'system') system = String(raw.content)
-    else if (raw.role === 'assistant' && apiOf(line) !== 'anthropic') {
+    else if (raw.role === 'assistant' && (apiOf(line) !== 'anthropic' || usesMissingTool(raw, native))) {
       const reply = replyOf(line)
       const content: Anthropic.ContentBlockParam[] = [
         ...(reply.text ? [{ type: 'text' as const, text: reply.text }] : []),

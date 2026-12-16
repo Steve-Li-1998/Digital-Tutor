@@ -222,6 +222,36 @@ describe('toRequest', () => {
     const chain = conversation('anthropic')
     expect(toRequest(chain).messages[1].content).toBe((chain[2].raw as { content: unknown }).content)
   })
+
+  it("gives a reply that used the API's own web tools as text once those tools are not offered", async () => {
+    const content = [
+      { type: 'thinking', thinking: 'hm', signature: 'sig' },
+      { type: 'server_tool_use', id: 's', name: 'web_search', input: { query: 'q' } },
+      { type: 'web_search_tool_result', tool_use_id: 's', content: [{ type: 'web_search_result', url: 'https://a.example/p', title: 'A', encrypted_content: 'x' }] },
+      { type: 'text', text: '结果', citations: [{ type: 'web_search_result_location', url: 'https://a.example/p', title: 'A', cited_text: '…', encrypted_index: 'i' }] },
+      { type: 'tool_use', id: 'c', name: 'view_page', input: { page: 2 } },
+    ]
+    const chain = [line({ role: 'user', content: 'Q' }), line({ role: 'assistant', stop_reason: 'tool_use', content }, { api_type: 'anthropic' })]
+    const stored = structuredClone(chain)
+    const asText = [{ type: 'text', text: '结果 ([a.example](https://a.example/p))' }, { type: 'tool_use', id: 'c', name: 'view_page', input: { page: 2 } }]
+    // What is really sent, with what the profile offers now.
+    const sent = async (native: { search: boolean; fetch: boolean }): Promise<unknown> => {
+      let request: { messages: Array<{ content: unknown }> } | undefined
+      const stream = (params: typeof request): unknown => {
+        request = params
+        return { async *[Symbol.asyncIterator]() {}, finalMessage: async () => ({ role: 'assistant', content: [] }) }
+      }
+      await anthropicBackend({ messages: { stream } } as unknown as Anthropic).send({
+        model: 'm', effort: null, cache: { enabled: false, ttl: '5m' }, chain, tools: [], native,
+        dropStaleThinking: false, signal: new AbortController().signal, onDelta: () => {},
+      })
+      return request?.messages[1].content
+    }
+    expect(await sent({ search: false, fetch: true })).toEqual(asText)
+    // Offered (again): the reply goes back as it was written.
+    expect(await sent({ search: true, fetch: false })).toEqual(content)
+    expect(chain).toEqual(stored)
+  })
 })
 
 describe('a session that changes API on the way', () => {

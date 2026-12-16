@@ -75,7 +75,7 @@ export function anthropicBackend(client: Anthropic): Backend {
   return {
     api: 'anthropic',
     async send(args) {
-      const message = await streamReply(client, args.model, args.effort, args.cache, toRequest(args.chain), [...args.tools, ...anthropicWebTools(args.native)], args.dropStaleThinking, args.signal, args.onDelta)
+      const message = await streamReply(client, args.model, args.effort, args.cache, toRequest(args.chain, args.native), [...args.tools, ...anthropicWebTools(args.native)], args.dropStaleThinking, args.signal, args.onDelta)
       return turn('anthropic', message)
     },
     async models() {
