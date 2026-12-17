@@ -11,6 +11,27 @@ export interface Call {
   input: unknown
 }
 
+/**
+ * Thrown when a request was stopped, or failed (`cause`) after part of the reply had come. `partial` is what had arrived of the reply, as the API's own message,
+ * without the parts that cannot be sent back unfinished. Null: nothing that could be kept.
+ */
+export class Stopped extends Error {
+  constructor(readonly partial: { role: string; content?: unknown } | null, readonly cause?: unknown) {
+    super('stopped')
+  }
+}
+
+/** A request that cannot even be sent, e.g. because there is no key: what the reader is told of it. */
+export class Unsendable extends Error {
+  constructor(readonly code: 'auth' | 'error', message: string) {
+    super(message)
+  }
+}
+
+/** What to throw when a request ends early: an error before anything came of the reply stays what it was. */
+export const broken = (signal: AbortSignal, partial: { role: string; content?: unknown } | null, error: unknown): unknown =>
+  signal.aborted ? new Stopped(partial) : partial ? new Stopped(partial, error) : error
+
 /** What a stored reply holds, whichever API wrote it. */
 export interface Reply {
   /** The thinking the API gave back in readable form: a summary, or nothing. */
@@ -30,6 +51,8 @@ export interface Reply {
   sources: Source[]
   /** The thinking, the API's own web tools and the text in the order they came within the reply. */
   trail: Array<{ thinking: string } | WebAction | { text: string }>
+  /** The reply ran into the limit on its length. A tool call it ended with is only half there, and not among `calls`. */
+  cutOff: boolean
   /** The API stopped in the middle of a long turn of its own tools: sent back as it is, it goes on. */
   paused: boolean
 }
@@ -127,7 +150,7 @@ function readMessage(raw: unknown): Reply {
       cache_creation?: { ephemeral_5m_input_tokens?: number | null; ephemeral_1h_input_tokens?: number | null } | null
     } | null
   }
-  const reply: Reply = { thinking: '', text: '', calls: [], refused: message.stop_reason === 'refusal', wantsTools: false, web: [], sources: [], trail: [], paused: message.stop_reason === 'pause_turn' }
+  const reply: Reply = { thinking: '', text: '', calls: [], refused: message.stop_reason === 'refusal', wantsTools: false, web: [], sources: [], trail: [], paused: message.stop_reason === 'pause_turn', cutOff: message.stop_reason === 'max_tokens' || message.stop_reason === 'model_context_window_exceeded' }
   if (typeof message.model === 'string') reply.model = message.model
   if (typeof message.content === 'string') reply.text = message.content
   else if (Array.isArray(message.content)) {
@@ -157,6 +180,7 @@ function readMessage(raw: unknown): Reply {
       } else if (block.type === 'tool_use' && block.id && block.name) reply.calls.push({ id: block.id, name: block.name, input: block.input })
     }
   }
+  if (reply.cutOff) reply.calls = []
   reply.wantsTools = message.stop_reason === 'tool_use' && reply.calls.length > 0
   if (message.usage) {
     const write = count(message.usage.cache_creation_input_tokens)
@@ -212,8 +236,9 @@ function readChat(raw: unknown): Reply {
   const choice = completion.choices?.[0]
   const message = choice?.message
   const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+  const cutOff = choice?.finish_reason === 'length'
   const calls: Call[] = []
-  for (const call of Array.isArray(message?.tool_calls) ? message.tool_calls : []) {
+  if (!cutOff) for (const call of Array.isArray(message?.tool_calls) ? message.tool_calls : []) {
     const name = text(call.function?.name)
     if (typeof call.id === 'string' && call.id && name) calls.push({ id: call.id, name, input: parseArguments(call.function?.arguments) })
   }
@@ -226,6 +251,7 @@ function readChat(raw: unknown): Reply {
     web: [], sources: [],
     trail: [],
     paused: false,
+    cutOff,
   }
   think(reply, reply.thinking, '')
   say(reply, reply.text, '')
@@ -256,6 +282,8 @@ function cited(text: string, annotations: Array<{ type?: unknown; url?: unknown;
 function readResponse(raw: unknown): Reply {
   const response = raw as {
     model?: unknown
+    status?: unknown
+    incomplete_details?: { reason?: unknown } | null
     output?: Array<{
       type?: unknown
       id?: unknown
@@ -268,7 +296,7 @@ function readResponse(raw: unknown): Reply {
     }>
     usage?: { input_tokens?: unknown; output_tokens?: unknown; cost?: unknown; input_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown } | null } | null
   }
-  const reply: Reply = { thinking: '', text: '', calls: [], refused: false, wantsTools: false, web: [], sources: [], trail: [], paused: false }
+  const reply: Reply = { thinking: '', text: '', calls: [], refused: false, wantsTools: false, web: [], sources: [], trail: [], paused: false, cutOff: response.status === 'incomplete' && response.incomplete_details?.reason === 'max_output_tokens' }
   if (typeof response.model === 'string') reply.model = response.model
   const summaries: string[] = []
   for (const item of Array.isArray(response.output) ? response.output : []) {
@@ -308,6 +336,7 @@ function readResponse(raw: unknown): Reply {
     }
   }
   reply.thinking = summaries.join('\n\n')
+  if (reply.cutOff) reply.calls = []
   reply.wantsTools = reply.calls.length > 0
   if (response.usage) {
     reply.usage = openAiUsage(response.usage.input_tokens, response.usage.output_tokens, response.usage.input_tokens_details, response.usage)

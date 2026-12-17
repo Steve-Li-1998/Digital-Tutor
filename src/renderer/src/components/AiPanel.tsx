@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { costOf, formatCost } from '../../../shared/pricing'
-import type { ImageAttachment, PageView, QaView, ReplyUsage, ReplyView, ToolAction } from '../../../shared/types'
+import type { ImageAttachment, PageView, QaView, Question as SentQuestion, ReplyUsage, ReplyView, ToolAction } from '../../../shared/types'
 import { imageFiles, sameImages, toAttachment } from '../images'
 import { ImageStrip } from './ImageStrip'
 import { Icon } from './Icon'
@@ -18,6 +18,14 @@ export interface LiveReply extends ReplyView {
 export interface LiveQuestion extends LiveReply {
   question: string
   questionImages: ImageAttachment[]
+  /** What came before in the same run: the questions this one joined, each with what was answered by then. */
+  earlier: LiveQuestion[]
+}
+
+/** The questions waiting in the box, as far as the window has to do with them. */
+export interface WaitingQuestions {
+  /** Hands over what waits for a page, for the request about to be sent. */
+  take: (page: number) => SentQuestion[]
 }
 
 interface Props {
@@ -72,10 +80,11 @@ interface Props {
   canWrite: boolean
   /** Whether a question about a page can be asked right now. Until then it waits. */
   ready: (page: number) => boolean
-  /** Changes with the document: questions waiting for one are not asked of the next. */
-  docKey: unknown
+  /** Which document is open. Questions waiting for another wait until that is open again. */
+  docKey: string
+  waitingRef: React.RefObject<WaitingQuestions | null>
   askHint: string
-  onAsk: (page: number, text: string, images: ImageAttachment[]) => Promise<boolean>
+  onAsk: (page: number, questions: SentQuestion[]) => Promise<void>
   /** A question is being answered: the send button stops it. */
   answering: boolean
   onStop: () => void
@@ -138,7 +147,7 @@ export function AiPanel(props: Props) {
   useEffect(() => {
     const el = scrollRef.current
     if (el && follow.current) el.scrollTop = el.scrollHeight
-  }, [asking, liveHere?.text, liveHere?.thinking, qa.length])
+  }, [asking, liveHere?.text, liveHere?.thinking, liveHere?.earlier.length, qa.length])
 
   // The explanation and questions of the page, or the notes of the whole PDF.
   const [tab, setTab] = useState<'explain' | 'notes'>('explain')
@@ -238,6 +247,7 @@ export function AiPanel(props: Props) {
         canWrite={props.canWrite}
         ready={props.ready}
         docKey={props.docKey}
+        waitingRef={props.waitingRef}
         hint={props.askHint}
         onAsk={props.onAsk}
         answering={props.answering}
@@ -467,23 +477,26 @@ function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDe
               <>
                 <VersionSwitch message={message} disabled={!canEdit} onSwitch={(direction) => onSwitchVersion(message.id, direction)} />
                 <IconButton icon="redo" label={t('重新生成这个回答')} disabled={!canEdit} onClick={() => onRegenerate(message.id)} />
-                <CopyButton text={message.text} />
+                {message.text && <CopyButton text={message.text} />}
               </>
             }
+            stopped={message.stopped && (message.failed ? t('回答已中断：{message}', { message: message.failed }) : t('回答已中断'))}
             removal={message.versions && <IconButton icon="x" label={t('删除这个版本的回答')} disabled={!canEdit} onClick={() => onDeleteAnswer(message.id)} />}
           />
         ),
       )}
-      {live && (
-        <>
-          {(live.question || live.questionImages.length > 0) && (
-            <div className="question">
-              <QuestionBody text={live.question} images={live.questionImages} />
-            </div>
-          )}
-          <Reply key={`live-${page}`} reply={live} streaming />
-        </>
-      )}
+      {live &&
+        [...live.earlier, live].map((part, i) => (
+          <React.Fragment key={`live-${page}-${i}`}>
+            {(part.question || part.questionImages.length > 0) && (
+              <div className="question">
+                <QuestionBody text={part.question} images={part.questionImages} />
+              </div>
+            )}
+            {/* Of several questions sent together only the last is followed by the answer. */}
+            {(part === live || part.parts) && <Reply reply={part} streaming={part === live} unfinished />}
+          </React.Fragment>
+        ))}
       {error && <p className="error-text">{error}</p>}
     </section>
   )
@@ -824,15 +837,18 @@ function Thinking({ working, live }: { working: Working; live: boolean }) {
   )
 }
 
-/** `removal` is the button that removes the reply; it stands last, after the usage. */
-function Reply({ reply, streaming = false, actions, removal, waiting }: { reply: ReplyView; streaming?: boolean; actions?: ReactNode; removal?: ReactNode; waiting?: string }) {
+/**
+ * `removal` is the button that removes the reply; it stands last, after the usage. `unfinished`: the reply is
+ * part of what is still being written, whose sources are not known yet. `stopped`: it was broken off; says so.
+ */
+function Reply({ reply, streaming = false, unfinished = streaming, stopped, actions, removal, waiting }: { reply: ReplyView; streaming?: boolean; unfinished?: boolean; stopped?: string | false; actions?: ReactNode; removal?: ReactNode; waiting?: string }) {
   const shown = stretches(reply)
   return (
     <article className="reply">
       {shown.map((stretch, i) => {
         const last = streaming && i === shown.length - 1
         return 'text' in stretch ? (
-          <Markdown key={i} text={stretch.text} streaming={last} sources={streaming ? 'unknown' : reply.sources} />
+          <Markdown key={i} text={stretch.text} streaming={last} sources={unfinished ? 'unknown' : reply.sources} />
         ) : (
           <Thinking key={i} working={stretch.working} live={last} />
         )
@@ -843,6 +859,8 @@ function Reply({ reply, streaming = false, actions, removal, waiting }: { reply:
           <Icon name="loader" size={13} spin /> {waiting || t('正在思考…')}
         </p>
       )}
+      {reply.cutOff && <p className="muted">{t('已达到长度上限，内容不完整')}</p>}
+      {stopped && <p className="muted">{stopped}</p>}
       {!streaming && (reply.model || reply.at || actions || reply.usage) && (
         <div className="reply-foot">
           {(actions || reply.usage) && (
@@ -869,23 +887,21 @@ function Reply({ reply, streaming = false, actions, removal, waiting }: { reply:
   )
 }
 
-/** The most images one question can carry (see `questionContent`). */
+/** The most images one message can carry (see `questionContent`). */
 const MAX_IMAGES = 10
 
 /** A question that waits for the answer before it, or for the explanation of its page. */
 interface Waiting {
   id: number
   page: number
-  docKey: unknown
+  docKey: string
   question: string
   quoted: QuoteItem[]
   images: ImageAttachment[]
-  /** It was stopped or failed. It stays in the list until the reader sends it again, changes it or drops it. */
-  unanswered?: boolean
 }
 
 function Composer({
-  page, canAsk, canWrite, ready, docKey, hint, onAsk, answering, onStop, picker, cacheIndicator, quote,
+  page, canAsk, canWrite, ready, docKey, waitingRef, hint, onAsk, answering, onStop, picker, cacheIndicator, quote,
 }: {
   answering: boolean
   onStop: () => void
@@ -893,7 +909,8 @@ function Composer({
   canAsk: boolean
   canWrite: boolean
   ready: Props['ready']
-  docKey: unknown
+  docKey: string
+  waitingRef: Props['waitingRef']
   hint: string
   onAsk: Props['onAsk']
   picker: ReactNode
@@ -907,11 +924,10 @@ function Composer({
   const boxRef = useRef<HTMLTextAreaElement>(null)
   const [waiting, setWaiting] = useState<Waiting[]>([])
   const lastId = useRef(0)
-  const freeFor = useRef<number | null>(null)
-  // From sending a question until it is known whether it was answered.
+  // From sending a question until its answer is done.
   const [sending, setSending] = useState(false)
 
-  /** Puts questions back in the box, before whatever was written meanwhile. */
+  /** Puts waiting questions back in the box when the reader wants to change them, before whatever was written meanwhile. */
   const giveBack = (items: Waiting[]): void => {
     if (items.length === 0) return
     setText((current) => [...items.map((item) => item.question), current].filter((part) => part.trim()).join('\n\n'))
@@ -920,18 +936,24 @@ function Composer({
     setWaiting((all) => all.filter((each) => !items.some((item) => item.id === each.id)))
   }
 
-  const deliver = async (item: Waiting): Promise<void> => {
+  /** Takes what waits for a page off the list. */
+  const takeFor = (on: number): Waiting[] => {
+    const items = waiting.filter((item) => item.page === on && item.docKey === docKey)
+    if (items.length) setWaiting((all) => all.filter((each) => !items.some((item) => item.id === each.id)))
+    return items
+  }
+  const asSent = (item: Waiting): SentQuestion => ({ text: composeQuestion(item.quoted, item.question), images: item.images })
+
+  waitingRef.current = { take: (on) => takeFor(on).map(asSent) }
+
+  /** Asks questions of one page together, each as a message of its own. Whatever becomes of them, they stay in the thread. */
+  const deliver = async (items: Waiting[]): Promise<void> => {
     setSending(true)
-    const ok = await onAsk(item.page, composeQuestion(item.quoted, item.question), item.images)
-    // Stopped or failed: only this one, those behind it go on. It returns to the box if its page is shown and the box is free.
-    if (!ok && freeFor.current === item.page) giveBack([item])
-    else if (!ok) {
-      setWaiting((all) => {
-        const at = all.findIndex((each) => !each.unanswered)
-        return all.toSpliced(at < 0 ? all.length : at, 0, { ...item, unanswered: true })
-      })
+    try {
+      await onAsk(items[0].page, items.map(asSent))
+    } finally {
+      setSending(false)
     }
-    setSending(false)
   }
 
   const send = (more: QuoteItem[] = []): void => {
@@ -940,33 +962,22 @@ function Composer({
     setText('')
     setQuoted([])
     attachments.setImages([])
-    if (!sending && waiting.every((each) => each.unanswered) && ready(page)) void deliver(item)
-    else setWaiting((all) => [...all, item])
+    // More images than one message can carry go on in further ones.
+    const items = [{ ...item, images: item.images.slice(0, MAX_IMAGES) }]
+    for (let at = MAX_IMAGES; at < item.images.length; at += MAX_IMAGES) {
+      items.push({ ...item, id: ++lastId.current, question: '', quoted: [], images: item.images.slice(at, at + MAX_IMAGES) })
+    }
+    if (!sending && !waiting.some((each) => each.docKey === docKey) && ready(page)) void deliver(items)
+    else setWaiting((all) => [...all, ...items])
   }
 
-  // As soon as nothing else is being answered, everything waiting for a page goes out together, as one question.
+  // What no request of the answer took along goes out when the answer is done: all that waits for a page
+  // together.
   useEffect(() => {
-    const gone = waiting.filter((item) => item.docKey !== docKey)
-    if (gone.length) return giveBack(gone)
     if (sending) return
-    const first = waiting.find((item) => !item.unanswered && ready(item.page))
+    const first = waiting.find((item) => item.docKey === docKey && ready(item.page))
     if (!first) return
-    const batch: Waiting[] = []
-    let images = 0
-    for (const item of waiting) {
-      if (item.unanswered || item.page !== first.page) continue
-      images += item.images.length
-      // More images than one question can carry: the rest goes with the next.
-      if (batch.length && images > MAX_IMAGES) break
-      batch.push(item)
-    }
-    setWaiting((all) => all.filter((item) => !batch.some((sent) => sent.id === item.id)))
-    void deliver({
-      ...first,
-      question: batch.map((item) => item.question).filter(Boolean).join('\n\n'),
-      quoted: batch.flatMap((item) => item.quoted),
-      images: batch.flatMap((item) => item.images),
-    })
+    void deliver(takeFor(first.page))
   })
   const sendRef = useRef(send)
   sendRef.current = send
@@ -987,25 +998,15 @@ function Composer({
 
   const empty = !text.trim() && quoted.length === 0 && attachments.images.length === 0
   // A waiting question is shown on its own page only.
-  const here = waiting.filter((item) => item.page === page)
-  // The page whose question could go back to the box: nothing is written and nothing is listed.
-  freeFor.current = empty && here.length === 0 ? page : null
+  const here = waiting.filter((item) => item.page === page && item.docKey === docKey)
   return (
     <footer className="composer">
       {here.map((item) => (
         <div className="ask-waiting" key={item.id}>
-          <Icon name={item.unanswered ? 'alert' : 'clock'} size={14} />
+          <Icon name="clock" size={14} />
           <span className="ask-waiting-text" title={item.question}>
-            {item.unanswered && <span className="muted">{t('回答未完成')} · </span>}
             {item.question || item.quoted.map((q) => q.note || t('“{text}”', { text: inlineQuote(q.quote) })).join(' ') || t('图片')}
           </span>
-          {item.unanswered && (
-            <IconButton
-              icon="redo"
-              label={t('重新发送')}
-              onClick={() => setWaiting((all) => all.map((each) => (each.id === item.id ? { ...each, unanswered: false } : each)))}
-            />
-          )}
           <IconButton icon="pencil" label={t('放回输入框修改')} onClick={() => giveBack([item])} />
           <IconButton icon="x" label={t('取消这个问题')} onClick={() => setWaiting((all) => all.filter((each) => each.id !== item.id))} />
         </div>
@@ -1041,7 +1042,7 @@ function Composer({
                 className="send stop"
                 onClick={onStop}
                 aria-label={t('停止回答')}
-                title={t('停止回答（已输出的内容不会保存）')}
+                title={t('停止回答（已输出的内容会保留）')}
               >
                 <Icon name="stop" size={14} />
               </button>

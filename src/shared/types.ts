@@ -75,6 +75,13 @@ export interface StoreLine {
      */
     step?: boolean
     /**
+     * On the app's note that the reply was broken off here, by the reader or by an error. What had been written of it stands before the
+     * note, as steps: such a reply has no end of its own.
+     */
+    stopped?: boolean
+    /** On the same note, when it was an error: what went wrong, as the reader was told. */
+    failed?: string
+    /**
      * On a system line: the reader agreed that this segment goes on without thinking the API no longer
      * accepts. Every later request of the segment asks for such thinking to be dropped.
      */
@@ -90,6 +97,12 @@ export interface ImageAttachment {
   mediaType: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'
   /** Base64 data, without a `data:` prefix. */
   data: string
+}
+
+/** A question as it is sent. */
+export interface Question {
+  text: string
+  images: ImageAttachment[]
 }
 
 /** What one reply did with the prompt cache, and when. */
@@ -161,6 +174,8 @@ export interface ReplyView {
   cache?: CacheActivity
   /** Images attached to a question. */
   images?: ImageAttachment[]
+  /** The reply ran into the limit on its length and ends in the middle. */
+  cutOff?: boolean
 }
 
 export interface PageView extends ReplyView {
@@ -173,6 +188,10 @@ export interface QaView extends ReplyView {
   role: 'user' | 'assistant'
   /** Set when this message has other versions (a regenerated answer, an edited question): which one is shown, counting from 1. */
   versions?: { index: number; count: number }
+  /** This answer was broken off: it holds what had been written by then, possibly nothing. */
+  stopped?: boolean
+  /** What went wrong, when it was an error and not the reader that broke it off. */
+  failed?: string
 }
 
 export type OpenStatus = 'new' | 'ok' | 'pdf-changed'
@@ -210,6 +229,8 @@ export type ApiResult<T> =
        */
       code: 'auth' | 'refusal' | 'busy' | 'aborted' | 'error' | 'stale-thinking'
       message: string
+      /** The page's thread, when the question was kept in it all the same, with what there is of the answer. */
+      thread?: QaView[]
     }
 
 /** The segment the next page belongs to, or the one that has just been filled. */
@@ -392,7 +413,7 @@ export interface TutorApi {
    */
   summarizeSegment(): Promise<ApiResult<true>>
   /** Each of these returns the page's question thread as it is afterwards. */
-  ask(args: { page: number; text: string; images?: ImageAttachment[] }): Promise<ApiResult<QaView[]>>
+  ask(args: { page: number; questions: Question[] }): Promise<ApiResult<QaView[]>>
   /** Writes another answer to the same question; the earlier answer stays available as a version. */
   regenerateAnswer(args: { page: number; answerId: string }): Promise<ApiResult<QaView[]>>
   /** Asks a reworded question in place of an earlier one; the earlier wording stays available as a version. */
@@ -426,8 +447,14 @@ export interface TutorApi {
   getUsage(): Promise<UsageDay[]>
   /** Deletes the recorded usage of one model, or of all models when `model` is null. Returns what is left. */
   resetUsage(model: string | null): Promise<UsageDay[]>
-  /** Stops the answer being written; nothing of it is saved. */
+  /** Stops the answer being written. The question and what was written of the answer stay in the thread. */
   stopAnswer(): Promise<void>
+  /**
+   * Registers where questions come from that were written while an answer is being worked on. Asked each time
+   * the model has used its tools, before the request that goes on with it: what is handed over goes along,
+   * each question as a message of its own.
+   */
+  onTakeWaiting(take: (page: number) => Question[]): () => void
   /**
    * Saves the notes from the editor. `base` is the text the editor started from; when the model changed the
    * file in the meantime the two are combined if possible. Resolves with what is now on disk, and `kept: false`

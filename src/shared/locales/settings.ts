@@ -123,8 +123,8 @@ export const en: Dictionary = {
 
   // Prompts
   提示词: 'Prompts',
-  '修改只影响之后新生成的内容。已经开始生成的课件，继续沿用它开始时的系统提示词。':
-    'Changes only affect what is generated from now on. A document whose generation has already started keeps the system prompt it started with.',
+  '修改从下一次请求起生效，已经开始的课件也一样。已有的讲解不会变。':
+    'Changes apply from the next request on, also to PDFs already begun. Existing explanations stay as they are.',
   系统提示词: 'System prompt',
   恢复默认: 'Restore default',
   '用户提示词（每页随截图一起发送）': 'User prompt (sent with the screenshot of each page)',
@@ -299,8 +299,8 @@ export const de: Dictionary = {
 
   // Prompts
   提示词: 'Prompts',
-  '修改只影响之后新生成的内容。已经开始生成的课件，继续沿用它开始时的系统提示词。':
-    'Änderungen wirken sich nur auf künftig Erzeugtes aus. Ein Dokument, dessen Erzeugung bereits begonnen hat, behält den System-Prompt, mit dem es begonnen wurde.',
+  '修改从下一次请求起生效，已经开始的课件也一样。已有的讲解不会变。':
+    'Änderungen gelten ab der nächsten Anfrage, auch für bereits begonnene PDFs. Vorhandene Erklärungen bleiben, wie sie sind.',
   系统提示词: 'System-Prompt',
   恢复默认: 'Standard wiederherstellen',
   '用户提示词（每页随截图一起发送）': 'Benutzer-Prompt (wird mit dem Screenshot jeder Seite gesendet)',

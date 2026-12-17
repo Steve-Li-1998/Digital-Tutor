@@ -160,6 +160,18 @@ export function timeTag(now: Date, zone: string = Intl.DateTimeFormat().resolved
 }
 
 /** Whether a piece of message text is the time stamp, which the interface does not show. */
+/** Goes with the results of the tools when the reader wrote more while they ran. */
+export const MORE_ASKED = '（你回答的过程中，读者又发来了新的消息，内容在后面。接着往下做时一并考虑，之前的问题也要答完。）'
+
+/** Stands where the reader stopped an answer. */
+export const STOPPED_NOTE = '（读者在这里中断了回答。）'
+
+/** Stands where an error broke an answer off. */
+export const FAILED_NOTE = '（回答在这里因为出错中断了，不是读者中断的。）'
+
+/** The result of a tool the reader's stop left without one. */
+export const STOPPED_TOOL = '读者中断了回答，这个工具没有执行完。'
+
 export function isTimeTag(text: string): boolean {
   return TIME_TAG.test(text)
 }

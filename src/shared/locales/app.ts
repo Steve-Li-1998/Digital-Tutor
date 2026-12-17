@@ -37,7 +37,7 @@ export const en: Dictionary = {
     'The API refused this request: the thinking already in this part of the conversation was written with different tools (the app’s tools have been updated, or this PDF was explained before there were tools).',
   '继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。':
     'If you continue, the model can no longer read the earlier thinking of this part. The text of the explanations and answers is not affected, and the thinking can still be viewed in the interface. The choice is recorded in the PDF’s context file, and every later request of this part is handled the same way.',
-  '确认后，请重新发送刚才的问题。': 'Then send your question again.',
+  '确认后，请重新生成刚才的回答。': 'Then have the answer written again.',
   不带之前的思考继续: 'Continue without the earlier thinking',
   '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
     'Explanations will be generated anew for the whole PDF. The existing explanations and answers are kept as a renamed backup file. Continue?',
@@ -100,7 +100,7 @@ export const de: Dictionary = {
     'Die API hat diese Anfrage abgelehnt: Die Überlegungen, die in diesem Abschnitt der Unterhaltung bereits stehen, sind mit anderen Werkzeugen entstanden (die Werkzeuge des Programms wurden aktualisiert, oder dieses PDF wurde erklärt, bevor es Werkzeuge gab).',
   '继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。':
     'Wenn Sie fortfahren, kann das Modell die bisherigen Überlegungen dieses Abschnitts nicht mehr lesen. Der Text der Erklärungen und Antworten bleibt unberührt, und die Überlegungen lassen sich in der Oberfläche weiterhin ansehen. Die Entscheidung wird in der Kontextdatei des PDFs vermerkt; alle späteren Anfragen dieses Abschnitts werden ebenso behandelt.',
-  '确认后，请重新发送刚才的问题。': 'Senden Sie Ihre Frage danach erneut.',
+  '确认后，请重新生成刚才的回答。': 'Lassen Sie die Antwort danach neu erstellen.',
   不带之前的思考继续: 'Ohne die bisherigen Überlegungen fortfahren',
   '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
     'Die Erklärungen werden für das gesamte PDF neu erstellt. Die bisherigen Erklärungen und Antworten bleiben als umbenannte Sicherungsdatei erhalten. Möchten Sie fortfahren?',

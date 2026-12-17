@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Delta, Effort,
-  ApiResult, DocState, ImageAttachment, PageView, QaView, SettingsView,
+  ApiResult, DocState, ImageAttachment, PageView, QaView, Question, SettingsView,
 } from '../../shared/types'
-import { AiPanel, type LiveQuestion, type LiveReply } from './components/AiPanel'
+import { AiPanel, type LiveQuestion, type LiveReply, type WaitingQuestions } from './components/AiPanel'
+
+/** Questions just sent, as they are shown: only the last one is being answered. */
+function sent(page: number, questions: Question[], earlier: LiveQuestion[] = []): LiveQuestion {
+  const all = questions.map((q): LiveQuestion => ({ page, question: q.text, questionImages: q.images, thinking: '', text: '', earlier: [] }))
+  const last = all.pop() ?? { page, question: '', questionImages: [], thinking: '', text: '', earlier: [] }
+  return { ...last, earlier: [...earlier, ...all] }
+}
 
 /**
  * A reply being written, with more of its thinking or its text, or a tool it uses. The parts keep the order
@@ -152,7 +159,11 @@ export function App() {
     setSkipped(skippedNow.current)
   }
 
+  // Counts the states shown, to tell whether an answer still belongs to the one it was asked in.
+  const docSeq = useRef(0)
+
   const applyState = (state: DocState): void => {
+    docSeq.current += 1
     gen.current.token += 1
     gen.current.failed = false
     trunkReach.current = state.trunk.at(-1)?.page ?? 0
@@ -390,42 +401,60 @@ export function App() {
     setPaused(false)
   }
 
+  // The questions written while an answer is being worked on. What the model's next request takes along is shown
+  // where it joined: after what there was of the answer by then.
+  const waiting = useRef<WaitingQuestions | null>(null)
+  useEffect(
+    () =>
+      window.tutor.onTakeWaiting((on) => {
+        const taken = waiting.current?.take(on) ?? []
+        if (taken.length) {
+          setLiveQuestion((prev) => (prev && prev.page === on ? sent(on, taken, [...prev.earlier, { ...prev, earlier: [] }]) : prev))
+        }
+        return taken
+      }),
+    [],
+  )
+
   /**
    * Runs one change to the question thread of a page, the current one unless another is named. While the model
-   * answers, the thread shows `shown` plus the streaming reply; if the request
-   * fails, the thread goes back to what it was.
+   * answers, the thread shows `shown` plus the streaming reply. Afterwards it is what the main process kept;
+   * when that is nothing, because another answer to a question came to nothing, it goes back to what it was.
    */
   const runThread = async (
     shown: QaView[],
-    question: string,
-    questionImages: ImageAttachment[],
+    questions: Question[],
     call: (target: number) => Promise<ApiResult<QaView[]>>,
     target = page,
-  ): Promise<boolean> => {
+  ): Promise<void> => {
     const before = branches[target] ?? []
+    const opened = docSeq.current
     setAskError(null)
     setStaleThinking((s) => (s === 'question' ? null : s))
     setBranches((b) => ({ ...b, [target]: shown }))
-    setLiveQuestion({ page: target, question, questionImages, thinking: '', text: '' })
+    setLiveQuestion(sent(target, questions))
     const result = await call(target)
+    // Another document is shown by now. What was kept is in the file of this one.
+    if (opened !== docSeq.current) return
     setLiveQuestion(null)
+    const kept = result.ok ? result.value : result.thread
     if (!result.ok) {
       if (result.code === 'auth') setNeedKey(true)
       // Stopped by the reader: not an error to report.
       if (result.code === 'stale-thinking') setStaleThinking('question')
-      else if (result.code !== 'aborted') setAskError(result.message)
-      setBranches((b) => ({ ...b, [target]: before }))
-      return false
+      // An answer that failed says itself what went wrong.
+      else if (!kept?.at(-1)?.failed && result.code !== 'aborted') setAskError(result.message)
     }
-    setBranches((b) => ({ ...b, [target]: result.value }))
-    return true
+    // Not even taken in by the main process: what was asked stays in view all the same.
+    const asked = questions.map((q, i): QaView => ({ id: `unsent-${i}`, role: 'user', thinking: '', text: q.text, images: q.images }))
+    setBranches((b) => ({ ...b, [target]: kept ?? (asked.length ? [...shown, ...asked] : before) }))
   }
 
   const thread = branches[page] ?? []
 
   // A question that had to wait is asked on the page it was written for, which need not be the one shown.
-  const ask = (on: number, text: string, images: ImageAttachment[]): Promise<boolean> =>
-    runThread(branches[on] ?? [], text, images, (target) => window.tutor.ask({ page: target, text, images }), on)
+  const ask = (on: number, questions: Question[]): Promise<void> =>
+    runThread(branches[on] ?? [], questions, (target) => window.tutor.ask({ page: target, questions }), on)
 
   // Whether a question can be written for this page: it is sent at once, or as soon as what it waits for is done.
   const canAsk = !readonly && (explained.has(page) || liveTrunk?.page === page)
@@ -433,13 +462,13 @@ export function App() {
   const regenerate = (answerId: string): void => {
     const index = thread.findIndex((m) => m.id === answerId)
     if (index < 0) return
-    void runThread(thread.slice(0, index), '', [], (target) => window.tutor.regenerateAnswer({ page: target, answerId }))
+    void runThread(thread.slice(0, index), [], (target) => window.tutor.regenerateAnswer({ page: target, answerId }))
   }
 
   const editQuestion = (questionId: string, text: string, images: ImageAttachment[]): void => {
     const index = thread.findIndex((m) => m.id === questionId)
     if (index < 0) return
-    void runThread(thread.slice(0, index), text, images, (target) =>
+    void runThread(thread.slice(0, index), [{ text, images }], (target) =>
       window.tutor.editQuestion({ page: target, questionId, text, images }),
     )
   }
@@ -699,7 +728,7 @@ export function App() {
           <div>
             <p>{t('接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。')}</p>
             <p>{t('继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。')}</p>
-            {staleThinking === 'question' && <p>{t('确认后，请重新发送刚才的问题。')}</p>}
+            {staleThinking === 'question' && <p>{t('确认后，请重新生成刚才的回答。')}</p>}
             <button className="secondary" onClick={() => void dropStaleThinking()}>
               {t('不带之前的思考继续')}
             </button>
@@ -817,7 +846,8 @@ export function App() {
           canAsk={canAsk}
           canWrite={!readonly}
           ready={(on) => !readonly && !opening && !liveQuestion && explained.has(on)}
-          docKey={pdf}
+          docKey={doc.pdfPath}
+          waitingRef={waiting}
           askHint={askHint}
           onAsk={ask}
           answering={liveQuestion !== null}

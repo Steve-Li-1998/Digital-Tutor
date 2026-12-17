@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { Entry } from '@napi-rs/keyring'
 import type {
   Effort,
-  ApiResult, DocState, SegmentState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, SettingsDraft, SettingsView, StreamEvent, UsageDay,
+  ApiResult, DocState, SegmentState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
-import { envKey, makeBackend, type Backend } from './backend'
+import { envKey, makeBackend, type Backend, unusable } from './backend'
 import { classifyError, noKey } from './claude'
 import { opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS } from './config'
@@ -188,16 +188,42 @@ function renderPage(pane: Pane, page: number): Promise<string | null> {
   if (pane.window.isDestroyed()) return Promise.resolve(null)
   const id = ++renderSeq
   return new Promise((resolve) => {
+    const gone = (): void => done(null)
     const done = (data: string | null): void => {
+      if (!pane.window.isDestroyed()) pane.window.removeListener('closed', gone)
       if (renders.delete(id)) resolve(data)
     }
     renders.set(id, done)
+    pane.window.once('closed', gone)
     send(pane, 'renderPage', { id, page })
     setTimeout(() => done(null), 20000)
   })
 }
 
+// Questions written while an answer is being worked on wait in the interface, which hands them over.
+const takes = new Map<number, (questions: Question[]) => void>()
+let takeSeq = 0
+
+function takeWaiting(pane: Pane, page: number): Promise<Question[]> {
+  if (pane.window.isDestroyed()) return Promise.resolve([])
+  const id = ++takeSeq
+  return new Promise((resolve) => {
+    const gone = (): void => done([])
+    const done = (questions: Question[]): void => {
+      takes.delete(id)
+      if (!pane.window.isDestroyed()) pane.window.removeListener('closed', gone)
+      resolve(questions)
+    }
+    takes.set(id, done)
+    pane.window.once('closed', gone)
+    send(pane, 'takeWaiting', { id, page })
+  })
+}
+
 function registerIpc(): void {
+  ipcMain.on('waitingTaken', (_e, args: { id: number; questions: Question[] }) => takes.get(args.id)?.(args.questions))
+
+
   ipcMain.on('pageRendered', (_e, args: { id: number; data: string | null }) => {
     renders.get(args.id)?.(typeof args.data === 'string' ? args.data : null)
   })
@@ -231,7 +257,7 @@ function registerIpc(): void {
     return pdf
   })
 
-  ipcMain.handle('openDocument', (e, pdfPath: string): ApiResult<OpenResult> => {
+  ipcMain.handle('openDocument', async (e, pdfPath: string): Promise<ApiResult<OpenResult>> => {
     const pane = paneOf(e)
     if (!pane) return noSession()
     // Two windows writing one context file would not know of each other: the window that has it comes forward.
@@ -241,13 +267,15 @@ function registerIpc(): void {
       return { ok: false, code: 'error', message: t('这份课件已经在另一个窗口打开，已切换到那个窗口。') }
     }
     try {
-      pane.session?.close()
+      // An answer being written is kept as far as it got, before the file is read: it can be the same one.
+      await pane.session?.close()
       const opened = Session.open(
         pdfPath,
         () => runConfig(pane),
         (model, usage) => usageLog.add(recordOf(model, usage)),
         (page) => renderPage(pane, page),
         (text) => send(pane, 'notesChanged', text),
+        (page) => takeWaiting(pane, page),
       )
       pane.session = opened.session
       const paused = opensPaused(opened.result.state.trunk.length, settings.get().generation.autoStart)
@@ -344,15 +372,16 @@ function registerIpc(): void {
     ipcMain.handle(channel, async (e, args: A): Promise<ApiResult<QaView[]>> => {
       const pane = paneOf(e)
       if (!pane?.session) return noSession()
-      if (!hasKey(pane)) return noKey()
+      const { session } = pane
       try {
-        return (await noModel(pane)) ?? (await run(pane.session, getClient(pane), args, emitTo(pane)))
+        const problem = hasKey(pane) ? await noModel(pane) : noKey()
+        return await run(session, problem ? unusable(profileOf(pane).apiType, problem) : getClient(pane), args, emitTo(pane))
       } catch (error) {
         return { ok: false, ...classifyError(error) }
       }
     })
   }
-  threadCall<{ page: number; text: string; images?: ImageAttachment[] }>('ask', (s, c, args, emit) => s.ask(c, args, emit))
+  threadCall<{ page: number; questions: Question[] }>('ask', (s, c, args, emit) => s.ask(c, args, emit))
   threadCall<{ page: number; answerId: string }>('regenerateAnswer', (s, c, args, emit) => s.regenerateAnswer(c, args, emit))
   threadCall<{ page: number; questionId: string; text: string; images?: ImageAttachment[] }>('editQuestion', (s, c, args, emit) => s.editQuestion(c, args, emit))
 
@@ -442,6 +471,9 @@ function registerIpc(): void {
  */
 const TOP_BAR_HEIGHT = 56
 
+/** The sessions of closed windows that still have to write down what there was of an answer. */
+const closing = new Set<Promise<void>>()
+
 /** Opens a window, for `pdf` when one is given. A PDF that is already open brings its window forward instead. */
 function createWindow(pdf: string | null): void {
   const showing = pdf && paneShowing(pdf)
@@ -488,7 +520,10 @@ function createWindow(pdf: string | null): void {
   panes.set(id, pane)
   window.on('closed', () => {
     // Whatever this window was writing stops with it; the other windows go on.
-    pane.session?.close()
+    if (pane.session) {
+      const closed = pane.session.close().finally(() => closing.delete(closed))
+      closing.add(closed)
+    }
     panes.delete(id)
   })
 
@@ -520,5 +555,10 @@ void app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  if (process.platform === 'darwin') return
+  const limit = new Promise((resolve) => setTimeout(resolve, 3000))
+  void Promise.race([Promise.allSettled([...closing]), limit]).then(() => {
+    // Opened again meanwhile.
+    if (panes.size === 0) app.quit()
+  })
 })

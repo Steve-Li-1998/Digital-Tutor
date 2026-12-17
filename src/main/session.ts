@@ -4,16 +4,16 @@ import { basename } from 'node:path'
 import type Anthropic from '@anthropic-ai/sdk'
 import type {
   Effort, ReplyUsage,
-  ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, Source, StoreHeader, StoreLine, StreamEvent,
+  ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, Question, Source, StoreHeader, StoreLine, StreamEvent,
   SegmentState, SummarySettings,
 } from '../shared/types'
 import { hasNativeFetch, hasNativeSearch, type Backend } from './backend'
-import { actionOf, classifyError, isAssistant, isStaleThinking, questionContent, toDisplay } from './claude'
+import { actionOf, classifyError, isAssistant, isStaleThinking, keepable, questionContent, toDisplay, type FailureCode } from './claude'
 import { t } from './i18n'
-import { apiOf, replyOf } from './replies'
+import { Stopped, apiOf, replyOf } from './replies'
 import {
   NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
-  MAX_TOOL_ROUNDS, REQUEST, SUMMARY_INTRO, isFetchTool, isSearchTool, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
+  FAILED_NOTE, MORE_ASKED, STOPPED_NOTE, STOPPED_TOOL, MAX_TOOL_ROUNDS, REQUEST, SUMMARY_INTRO, isFetchTool, isSearchTool, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { urlKey } from '../shared/citations'
 import { formatHits, formatPage, sourcesIn, type SearchHit } from './sources'
@@ -27,6 +27,12 @@ type Emit = (event: StreamEvent) => void
 
 /** Renders a page of the open PDF as a JPEG (base64), or resolves with null when it cannot. */
 export type PageRenderer = (page: number) => Promise<string | null>
+
+/** Hands over what the reader wrote for a page while its answer is being worked on. It is then no longer waiting. */
+export type TakeWaiting = (page: number) => Promise<Question[]>
+
+/** Whether a line is a question of the reader's. Every other line of a thread is part of a reply. */
+const isQuestion = (line: StoreLine): boolean => roleOf(line) === 'user' && !line.meta.step
 
 /** Where a page goes that is explained again: the message it follows, and the one that is to follow it. */
 type Place = { after: StoreLine; next: StoreLine | null }
@@ -109,6 +115,10 @@ export class Session {
   /** Pages the reader wants left out of generation. One that is explained after all is taken off. */
   private skipped = new Set<number>()
   private asking = false
+  /** Settles when the question being answered is done with. */
+  private answering: Promise<unknown> = Promise.resolve()
+  /** The file could not be written: it lacks messages that are here, and is written whole next time. */
+  private behind = false
   private readonly aborter = new AbortController()
   /** Stops only the page being explained right now; questions are not affected. */
   /** The segment (by its system line) whose last request the API refused over stale thinking, until the reader decides. */
@@ -127,6 +137,7 @@ export class Session {
     private readonly renderPage: PageRenderer,
     /** Told the new text whenever the model changed the notes. */
     private readonly onNotes: (text: string) => void,
+    private readonly takeWaiting: TakeWaiting,
   ) {}
 
   /** The time messages are stamped with. */
@@ -144,10 +155,11 @@ export class Session {
     onUsage: UsageSink = () => {},
     renderPage: PageRenderer = async () => null,
     onNotes: (text: string) => void = () => {},
+    takeWaiting: TakeWaiting = async () => [],
   ): { session: Session; result: OpenResult } {
     const data = readFileSync(pdfPath)
     const sha256 = createHash('sha256').update(data).digest('hex')
-    const session = new Session(pdfPath, storePathFor(pdfPath), sha256, config, onUsage, renderPage, onNotes)
+    const session = new Session(pdfPath, storePathFor(pdfPath), sha256, config, onUsage, renderPage, onNotes, takeWaiting)
     session.load()
     return { session, result: { state: session.state(), pdfData: new Uint8Array(data), paused: false, notes: readNotes(session.notesPath) } }
   }
@@ -190,10 +202,17 @@ export class Session {
 
   /** The page's question thread as the interface shows it. */
   private thread(page: number): QaView[] {
-    // An answer during which the model looked at pages is several messages; it is shown as its last one.
-    const shown = threadOf(this.lines, this.heads.get(page)).filter((l) => !l.meta.step)
-    return shown.map((line) => {
-      const view: QaView = { id: line.id, role: isAssistant(line) ? 'assistant' : 'user', ...this.display(line) }
+    // An answer during which the model used tools is several messages, shown as one. It need not have an end:
+    // the reader can have stopped it, or asked more while it was being worked on.
+    const thread = threadOf(this.lines, this.heads.get(page))
+    const shown = thread.filter((l, i) => isQuestion(l) || i === thread.length - 1 || isQuestion(thread[i + 1]))
+    return shown.map((last) => {
+      const line = isQuestion(last) ? last : this.replyEnd(this.replyStart(last))
+      const view: QaView = isQuestion(line) || isAssistant(line)
+        ? { id: line.id, role: isAssistant(line) ? 'assistant' : 'user', ...this.display(line) }
+        : { id: line.id, role: 'assistant', thinking: '', text: '', at: line.at }
+      if (last.meta.stopped) view.stopped = true
+      if (last.meta.failed) view.failed = last.meta.failed
       const versions = this.versionsOf(line)
       if (versions.length > 1) view.versions = { index: versions.indexOf(line) + 1, count: versions.length }
       return view
@@ -206,14 +225,8 @@ export class Session {
    */
   private versionsOf(line: StoreLine): StoreLine[] {
     const first = this.replyStart(line)
-    const role = roleOf(line)
     return this.lines
-      .filter(
-        (l) =>
-          l.parent === first.parent && l.meta.lane === 'branch' && l.meta.page === line.meta.page && roleOf(l) === role &&
-          // A page handed back to the model is a user message too, but not a question.
-          (role === 'assistant' || !l.meta.step),
-      )
+      .filter((l) => l.parent === first.parent && l.meta.lane === 'branch' && l.meta.page === line.meta.page && isQuestion(l) === isQuestion(line))
       .map((l) => this.replyEnd(l))
   }
 
@@ -259,20 +272,24 @@ export class Session {
     return this.online.sources
   }
 
-  /** The first message of the reply that ends at `line`. */
+  /** The first message of the reply `line` is part of. */
   private replyStart(line: StoreLine): StoreLine {
+    // A question can follow on the tools of a reply that was still being worked on. It is not part of it.
+    if (isQuestion(line)) return line
     return stepsBefore(this.lines, line)[0] ?? line
   }
 
-  /** The last message of the reply that starts at `line`. */
+  /** The last message of the model's in the reply that starts at `line`: the one the reply is shown as. */
   private replyEnd(line: StoreLine): StoreLine {
     let current = line
+    let said = line
     while (current.meta.step) {
-      const next = this.lines.find((l) => l.parent === current.id)
+      const next = this.lines.find((l) => l.parent === current.id && !isQuestion(l))
       if (!next) break
       current = next
+      if (isAssistant(next)) said = next
     }
-    return current
+    return said
   }
 
   /** Where the thread ends when it goes through `line`: follows the newest continuation down to its last message. */
@@ -285,13 +302,15 @@ export class Session {
     }
   }
 
-  close(): void {
+  /** Ends whatever is being written. Resolves once an answer is stored as far as it got. */
+  async close(): Promise<void> {
     this.aborter.abort()
+    await this.answering
   }
 
   /**
-   * Stops the answer being written. Like a page stopped half way, nothing of it is saved: the thread stays
-   * as it was before the question was sent.
+   * Stops the answer being written. The question and what there is of the answer are kept, so that what is
+   * asked next can refer to them.
    */
   stopAnswer(): void {
     this.askAborter.abort()
@@ -319,11 +338,15 @@ export class Session {
     return { header, system: this.systemLine(1) }
   }
 
+  /** The system prompt as the settings have it now, filled in: the file holds it as it is sent. */
+  private systemMessage(): { role: 'system'; content: string } {
+    const { systemPrompt, language } = this.config()
+    return { role: 'system', content: fillSystemPrompt(systemPrompt, language ?? DEFAULT_LANGUAGE) }
+  }
+
   /** The line that starts a segment. */
   private systemLine(segment: number): StoreLine {
-    const { systemPrompt, language } = this.config()
-    // Filled in here, so the file holds the prompt as it is sent, and a segment keeps the language it began in.
-    const line = newLine(null, 'system', null, { role: 'system', content: fillSystemPrompt(systemPrompt, language ?? DEFAULT_LANGUAGE) })
+    const line = newLine(null, 'system', null, this.systemMessage())
     if (segment > 1) line.meta.segment = segment
     return line
   }
@@ -413,9 +436,8 @@ export class Session {
       }
       throw new Error('这个工具现在不可用。')
     } catch (error) {
-      // Stopping the request is not a tool failure.
-      if (signal.aborted) throw error
-      const message = error instanceof Error ? error.message : String(error)
+      // Stopped by the reader: the call still needs a result, or the conversation could not go on from here.
+      const message = signal.aborted ? STOPPED_TOOL : error instanceof Error ? error.message : String(error)
       return { type: 'tool_result', tool_use_id: call.id, is_error: true, content: message }
     }
   }
@@ -687,7 +709,7 @@ export class Session {
         const before = chainTo(this.lines, place.after.id)
         const user = newLine(place.after.id, 'trunk', args.page, { role: 'user', content })
         if (place.next) copySummaries(place.next, user)
-        const reply = await this.complete(client, [...before, user], 'trunk', args.page, emit, null, true, place)
+        const reply = await this.complete(client, [...before, user], 'trunk', args.page, emit, null, place)
         return reply.ok ? { ok: true, value: { page: args.page, ...this.display(reply.value) } } : reply
       }
       let start: Start | null = null
@@ -727,15 +749,15 @@ export class Session {
     }
   }
 
-  /** Adds a question to the end of one page's thread. The thread only sees the trunk up to that page. */
+  /** Adds a question, or several written one after the other, to the end of one page's thread. The thread only sees the trunk up to that page. */
   async ask(
     client: Backend,
-    args: { page: number; text: string; images?: ImageAttachment[] },
+    args: { page: number; questions: Question[] },
     emit: Emit,
   ): Promise<ApiResult<QaView[]>> {
     return this.inThread(args.page, async (explanation) => {
       const parent = this.heads.get(args.page) ?? explanation.id
-      return this.question(client, parent, args.page, args.text, args.images, emit)
+      return this.question(client, parent, args.page, args.questions, emit)
     })
   }
 
@@ -749,7 +771,7 @@ export class Session {
       const answer = this.find(args.page, args.answerId, 'assistant')
       const question = answer && this.lines.find((l) => l.id === this.replyStart(answer).parent)
       if (!question) return { ok: false, code: 'error', message: t('找不到这个回答。') }
-      const reply = await this.complete(client, chainTo(this.lines, question.id), 'branch', args.page, emit, null, false)
+      const reply = await this.complete(client, chainTo(this.lines, question.id), 'branch', args.page, emit)
       return reply.ok ? { ok: true, value: this.thread(args.page) } : reply
     })
   }
@@ -763,7 +785,7 @@ export class Session {
     return this.inThread(args.page, async () => {
       const question = this.find(args.page, args.questionId, 'user')
       if (!question?.parent) return { ok: false, code: 'error', message: t('找不到这个问题。') }
-      return this.question(client, question.parent, args.page, args.text, args.images, emit)
+      return this.question(client, question.parent, args.page, [{ text: args.text, images: args.images ?? [] }], emit)
     })
   }
 
@@ -829,30 +851,41 @@ export class Session {
     return { ok: true, value: this.thread(args.page) }
   }
 
-  /** A message on the page's current thread, by id and role. */
+  /** A message on the page's current thread, by id and whose it is. */
   private find(page: number, id: string, role: 'user' | 'assistant'): StoreLine | undefined {
-    return threadOf(this.lines, this.heads.get(page)).find((l) => l.id === id && roleOf(l) === role)
+    return threadOf(this.lines, this.heads.get(page)).find((l) => l.id === id && isQuestion(l) === (role === 'user'))
   }
 
-  /** Sends a new question after `parent` and returns the thread with it and its answer at the end. */
+  /** A question as it is sent and stored. Throws when an image is not one the API accepts. */
+  private questionLine(parent: string, page: number, { text, images }: Question): StoreLine {
+    const asked = questionContent(text, images)
+    // Every question says when it was asked: see `timeTag`.
+    const content = [{ type: 'text' as const, text: timeTag(this.now()) }, ...(typeof asked === 'string' ? [{ type: 'text' as const, text: asked }] : asked)]
+    return newLine(parent, 'branch', page, { role: 'user', content })
+  }
+
+  /** Questions that follow on one another, each a message of its own, the first after `parent`. */
+  private questionLines(parent: string, page: number, questions: Question[]): StoreLine[] {
+    const lines: StoreLine[] = []
+    for (const question of questions) lines.push(this.questionLine(lines.at(-1)?.id ?? parent, page, question))
+    return lines
+  }
+
+  /** Sends new questions after `parent` and returns the thread with them and their answer at the end. */
   private async question(
     client: Backend,
     parent: string,
     page: number,
-    text: string,
-    images: ImageAttachment[] | undefined,
+    questions: Question[],
     emit: Emit,
   ): Promise<ApiResult<QaView[]>> {
-    let content: Anthropic.ContentBlockParam[]
+    let asked: StoreLine[]
     try {
-      const asked = questionContent(text, images)
-      // Every question says when it was asked: see `timeTag`.
-      content = [{ type: 'text', text: timeTag(this.now()) }, ...(typeof asked === 'string' ? [{ type: 'text' as const, text: asked }] : asked)]
+      asked = this.questionLines(parent, page, questions)
     } catch (error) {
       return { ok: false, code: 'error', message: error instanceof Error ? error.message : String(error) }
     }
-    const user = newLine(parent, 'branch', page, { role: 'user', content })
-    const reply = await this.complete(client, [...chainTo(this.lines, parent), user], 'branch', page, emit)
+    const reply = await this.complete(client, [...chainTo(this.lines, parent), ...asked], 'branch', page, emit)
     return reply.ok ? { ok: true, value: this.thread(page) } : reply
   }
 
@@ -868,40 +901,61 @@ export class Session {
     this.asking = true
     this.askAborter = new AbortController()
     try {
-      return await run(explanation)
+      const running = run(explanation)
+      this.answering = running.catch(() => {})
+      return await running
     } finally {
       this.asking = false
     }
   }
 
   /**
-   * Sends `chain` (whose last line is the user message to answer) and, on
-   * success, appends the reply, together with that user message when it is new
+   * Sends `chain` (which ends with the user messages to answer) and, on
+   * success, appends the reply, together with those user messages that are new
    * and preceded by `start` when the reply opens a new file or segment. While
    * the model asks to look at pages, the pages are handed to it and the request
    * is repeated; those in-between messages are stored as steps of the reply.
-   * Nothing is written for a failed or refused request, so the file never holds
-   * an unanswered message and a failed regeneration changes nothing.
+   * Nothing is written for a page or a summary that failed. A question is kept
+   * whatever became of it, since another model may well answer it: an answer
+   * that was stopped, refused or failed is written as far as it got, ending
+   * with a note that says so. Only another answer to a question that has one
+   * leaves no trace when nothing came of it.
+   *
+   * Questions the reader writes in the meantime join the next request there is:
+   * they follow the results of the tools the model has just used.
+   *
+   * A segment that began with another system prompt than the settings have now is sent with the new one, and
+   * keeps it once the request succeeded.
    */
   private async complete(
     client: Backend,
-    chain: StoreLine[],
+    asStored: StoreLine[],
     lane: 'trunk' | 'branch' | 'summary',
     page: number,
     emit: Emit,
     start: Start | null = null,
-    userIsNew = true,
     /** Set when the reply does not go to the end of the file. */
     place: Place | null = null,
   ): Promise<ApiResult<StoreLine>> {
-    const user = chain[chain.length - 1]
+    const user = asStored[asStored.length - 1]
+    const stored = asStored[0]
+    // None when a question is answered again.
+    const fresh = asStored.filter((l) => l.meta.lane === lane && !this.lines.includes(l))
+    const system = this.systemMessage()
+    const promptChanged = this.lines.includes(stored) && (stored.raw as Content).content !== system.content
+    // Thinking written under the prompt before is no longer accepted by Anthropic: it is asked to leave it out.
+    const added: StoreLine[] = []
+    // What went wrong with an answer that is kept as far as it got.
+    let failed: { code: FailureCode | 'refusal' | 'stale-thinking'; message: string } | null = null
+    const chain = promptChanged
+      ? [{ ...stored, raw: system, meta: { ...stored.meta, ...(asStored.some((l) => isAssistant(l) && apiOf(l) === 'anthropic') ? { dropStaleThinking: true } : {}) } }, ...asStored.slice(1)]
+      : asStored
     try {
       const { profile, model, effort, cache, web } = this.config()
       // Set once the reader agreed to go on without thinking the API no longer accepts in this segment.
       const dropStale = chain[0].meta.dropStaleThinking === true
       // An answer can be stopped by the reader; a page, once asked for, is always finished.
       const signal = lane === 'branch' ? AbortSignal.any([this.aborter.signal, this.askAborter.signal]) : this.aborter.signal
-      const added: StoreLine[] = []
       for (let round = 0; ; round++) {
         // Worked out for every request: a tool the model has just called must be defined in the next one.
         const sent = [...chain, ...added]
@@ -909,25 +963,74 @@ export class Session {
         // reader of its own keeps the app's; one without a search of its own has none.
         const native = { search: web.native === true && hasNativeSearch(client.api), fetch: web.native === true && web.fetch !== null && hasNativeFetch(client.api) }
         const tools = toolsFor({ search: web.search !== null && !web.native, fetch: web.fetch !== null && !native.fetch, clock: usesTool(sent, TIME_TOOL) })
+        const breakOff = (): void => {
+          const note = newLine((added.at(-1) ?? user).id, lane, page, { role: 'user', content: failed ? FAILED_NOTE : STOPPED_NOTE })
+          note.meta.step = true
+          note.meta.stopped = true
+          if (failed) note.meta.failed = failed.message
+          added.push(note)
+        }
+        const written = (raw: unknown): StoreLine => {
+          const line = newLine((added.at(-1) ?? user).id, lane, page, raw)
+          // The reply has the shape of the API that wrote it, and says which.
+          line.meta.api_type = client.api
+          line.meta.by = effort ? { profile, model, effort } : { profile, model }
+          added.push(line)
+          return line
+        }
         const turn = await client.send({
           model, effort, cache, chain: sent, tools, native, dropStaleThinking: dropStale, signal,
           onDelta: (d) => {
             if (lane !== 'summary') emit({ lane, page, ...d })
           },
+        }).catch((error: unknown) => {
+          if (lane !== 'branch') throw error
+          return error instanceof Stopped ? error : new Stopped(null, error)
         })
+        if (turn instanceof Stopped) {
+          // A turn the API had broken off is not resumed any more: what it left open cannot be sent back.
+          const open = added.at(-1)
+          if (open && isAssistant(open)) {
+            const content = keepable((open.raw as Content).content, turn.partial?.content)
+            if (content.length) open.raw = { ...(open.raw as object), content }
+            else added.pop()
+          }
+          if (turn.partial) {
+            const line = written(turn.partial)
+            line.meta.step = true
+            const { usage } = replyOf(line)
+            if (usage) this.onUsage(model, usage)
+          }
+          // Another answer to a question that has one already, stopped before it began: nothing to keep.
+          if (added.length === 0 && fresh.length === 0) throw turn.cause ?? turn
+          if (turn.cause) failed = this.failureOf(turn.cause, chain[0])
+          breakOff()
+          break
+        }
         // A refused request was still billed, so it counts too.
         if (turn.usage) this.onUsage(model, turn.usage)
         if (turn.refused) {
-          return { ok: false, code: 'refusal', message: t('模型拒绝了这次请求，没有保存任何内容。') }
+          if (lane !== 'branch' || (added.length === 0 && fresh.length === 0)) return { ok: false, code: 'refusal', message: t('模型拒绝了这次请求，没有保存任何内容。') }
+          failed = { code: 'refusal', message: t('模型拒绝了这次请求。') }
+          breakOff()
+          break
         }
-        const line = newLine((added.at(-1) ?? user).id, lane, page, turn.raw)
-        // The reply has the shape of the API that wrote it, and says which.
-        line.meta.api_type = client.api
-        line.meta.by = effort ? { profile, model, effort } : { profile, model }
-        added.push(line)
+        const line = written(turn.raw)
         const calls = turn.calls
         if (calls.length === 0 && !turn.paused) break
         if (round >= MAX_TOOL_ROUNDS) {
+          if (lane === 'branch') {
+            failed = { code: 'error', message: t('模型连续使用工具的次数过多，已停止。') }
+            line.meta.step = true
+            // The calls it ended with still need a result, or the conversation could not go on from here.
+            if (calls.length) {
+              const unanswered = newLine(line.id, lane, page, { role: 'user', content: calls.map((call) => ({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: failed?.message })) })
+              unanswered.meta.step = true
+              added.push(unanswered)
+            }
+            breakOff()
+            break
+          }
           return { ok: false, code: 'error', message: t('模型连续查看页面的次数过多，已停止，没有保存任何内容。') }
         }
         line.meta.step = true
@@ -942,41 +1045,67 @@ export class Session {
         }
         // The model can ask for several things in one reply; they run side by side and go back together, in its order.
         const results = await Promise.all(calls.map((call) => this.runTool(call, chain, web, signal)))
-        const handed = newLine(line.id, lane, page, { role: 'user', content: results })
+        // What the reader wrote meanwhile goes along with the results.
+        const more = lane === 'branch' && !signal.aborted ? await this.takeWaiting(page) : []
+        const handed = newLine(line.id, lane, page, { role: 'user', content: more.length ? [...results, { type: 'text', text: MORE_ASKED }] : results })
         handed.meta.step = true
         added.push(handed)
+        added.push(...this.questionLines(handed.id, page, more))
       }
       const reply = added[added.length - 1]
+      // Only a prompt some reply was written under is kept.
+      const keepPrompt = promptChanged && added.some(isAssistant)
+      if (keepPrompt) {
+        stored.raw = system
+        this.prefixChanged(stored, stored)
+      }
       // Explained after all: no longer a page to leave out.
       const unskipped = lane === 'trunk' && this.skipped.delete(page)
       if (place && this.header) {
-        this.insert(this.header, [user, ...added], place)
+        this.insert(this.header, [...fresh, ...added], place)
         return { ok: true, value: reply }
       }
-      const written = [...(start ? [start.system, ...(start.carried ?? [])] : []), ...(userIsNew ? [user] : []), ...added]
+      const records = [...(start ? [start.system, ...(start.carried ?? [])] : []), ...fresh, ...added]
       // A page marked to be left out meanwhile may have begun the file already.
       const header = this.header ? null : start?.header
-      appendRecords(this.storePath, [...(header ? [header] : []), ...written, ...(unskipped ? [skipsRecord(this.skipped)] : [])])
+      const whole = (keepPrompt || this.behind) && this.header
+      const write = (): void => {
+        if (whole) rewriteStore(this.storePath, whole, [...this.lines, ...records], new Map([...this.heads, ...(lane === 'branch' ? [[page, reply.id] as const] : [])]), this.skipped)
+        else appendRecords(this.storePath, [...(header ? [header] : []), ...records, ...(unskipped ? [skipsRecord(this.skipped)] : [])])
+        this.behind = false
+      }
+      let unwritten: string | null = null
+      try {
+        write()
+      } catch (error) {
+        if (lane !== 'branch') throw error
+        // A question is not lost for that: it stays here, and goes into the file with the next one.
+        this.behind = true
+        unwritten = error instanceof Error ? error.message : String(error)
+      }
       if (header) {
         this.header = header
         this.status = 'ok'
       }
-      this.lines.push(...written)
+      this.lines.push(...records)
       if (lane === 'branch') this.heads.set(page, reply.id)
+      if (unwritten !== null) return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: unwritten }), thread: this.thread(page) }
+      if (failed) return { ok: false, ...failed, thread: this.thread(page) }
       return { ok: true, value: reply }
     } catch (error) {
-      // The tools are whatever the app has now. When they differ from what this segment's thinking was
-      // written under, the API refuses. Going on means losing that thinking, so the reader is asked first.
-      if (isStaleThinking(error) && chain[0].meta.dropStaleThinking !== true && this.lines.includes(chain[0])) {
-        this.refusedSegment = chain[0].id
-        return {
-          ok: false,
-          code: 'stale-thinking',
-          message: t('接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。'),
-        }
-      }
-      return { ok: false, ...classifyError(error) }
+      return { ok: false, ...this.failureOf(error instanceof Stopped ? (error.cause ?? error) : error, chain[0]) }
     }
+  }
+
+  /** What to tell of a request that failed. `system`: the line its segment begins with, as it was sent. */
+  private failureOf(error: unknown, system: StoreLine): { code: FailureCode | 'stale-thinking'; message: string } {
+    // The tools are whatever the app has now. When they differ from what this segment's thinking was
+    // written under, the API refuses. Going on means losing that thinking, so the reader is asked first.
+    if (isStaleThinking(error) && system.meta.dropStaleThinking !== true && this.lines.some((l) => l.id === system.id)) {
+      this.refusedSegment = system.id
+      return { code: 'stale-thinking', message: t('接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。') }
+    }
+    return classifyError(error)
   }
 
   /** Puts the messages of a page between those already there, in memory and in the file. */

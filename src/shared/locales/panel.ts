@@ -8,8 +8,6 @@ export const en: Dictionary = {
   '第 {page} 页': 'Page {page}',
   放回输入框修改: 'Put back in the box to edit',
   取消这个问题: 'Cancel this question',
-  回答未完成: 'Answer not finished',
-  重新发送: 'Send again',
   '排队，轮到时自动发送': 'Queue: sent once the answer is done',
   笔记: 'Notes',
   '正在讲第 {page} 页': 'Explaining page {page}',
@@ -117,7 +115,10 @@ export const en: Dictionary = {
   收起: 'Hide',
   提问: 'Ask',
   停止回答: 'Stop answering',
-  '停止回答（已输出的内容不会保存）': 'Stop answering (what has been written so far is not saved)',
+  '停止回答（已输出的内容会保留）': 'Stop answering (what has been written so far is kept)',
+  回答已中断: 'Answer stopped',
+  '已达到长度上限，内容不完整': 'Reached the length limit; the text is incomplete',
+  '回答已中断：{message}': 'Answer broken off: {message}',
   发送: 'Send',
 
   // The configuration and model switch.
@@ -206,8 +207,6 @@ export const de: Dictionary = {
   '第 {page} 页': 'Seite {page}',
   放回输入框修改: 'Zum Bearbeiten zurück ins Feld',
   取消这个问题: 'Diese Frage verwerfen',
-  回答未完成: 'Antwort unvollständig',
-  重新发送: 'Erneut senden',
   '排队，轮到时自动发送': 'Einreihen: wird nach der laufenden Antwort gesendet',
   笔记: 'Notizen',
   '正在讲第 {page} 页': 'Seite {page} wird erklärt',
@@ -318,7 +317,10 @@ export const de: Dictionary = {
   收起: 'Ausblenden',
   提问: 'Fragen',
   停止回答: 'Antwort stoppen',
-  '停止回答（已输出的内容不会保存）': 'Antwort stoppen (bereits Ausgegebenes wird nicht gespeichert)',
+  '停止回答（已输出的内容会保留）': 'Antwort stoppen (bereits Ausgegebenes bleibt erhalten)',
+  回答已中断: 'Antwort abgebrochen',
+  '已达到长度上限，内容不完整': 'Längengrenze erreicht, der Text ist unvollständig',
+  '回答已中断：{message}': 'Antwort abgebrochen: {message}',
   发送: 'Senden',
 
   // The configuration and model switch.

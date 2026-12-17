@@ -48,6 +48,9 @@ export const en: Dictionary = {
   '上一个问题还在回答中。': 'The previous question is still being answered.',
   '这一页的讲解还没有生成。': 'The explanation of this page has not been generated yet.',
   '模型拒绝了这次请求，没有保存任何内容。': 'The model refused this request. Nothing was saved.',
+  '没能写入课件的记录文件：{detail}': 'The record file of this PDF could not be written: {detail}',
+  '模型拒绝了这次请求。': 'The model refused this request.',
+  '模型连续使用工具的次数过多，已停止。': 'The model used its tools too many times in a row and was stopped.',
   '模型连续查看页面的次数过多，已停止，没有保存任何内容。':
     'The model used its tools too many times in a row and was stopped. Nothing was saved.',
   '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。':
@@ -118,6 +121,9 @@ export const de: Dictionary = {
   '上一个问题还在回答中。': 'Die vorherige Frage wird noch beantwortet.',
   '这一页的讲解还没有生成。': 'Die Erklärung dieser Seite wurde noch nicht erstellt.',
   '模型拒绝了这次请求，没有保存任何内容。': 'Das Modell hat diese Anfrage abgelehnt. Es wurde nichts gespeichert.',
+  '没能写入课件的记录文件：{detail}': 'Die Aufzeichnungsdatei zu dieser PDF konnte nicht geschrieben werden: {detail}',
+  '模型拒绝了这次请求。': 'Das Modell hat diese Anfrage abgelehnt.',
+  '模型连续使用工具的次数过多，已停止。': 'Das Modell hat zu oft hintereinander Werkzeuge aufgerufen und wurde angehalten.',
   '模型连续查看页面的次数过多，已停止，没有保存任何内容。':
     'Das Modell hat zu oft hintereinander Werkzeuge aufgerufen und wurde angehalten. Es wurde nichts gespeichert.',
   '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。':

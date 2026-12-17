@@ -48,6 +48,12 @@ const api: TutorApi = {
     ipcRenderer.on('renderPage', handler)
     return () => ipcRenderer.removeListener('renderPage', handler)
   },
+  onTakeWaiting: (take) => {
+    const handler = (_event: unknown, request: { id: number; page: number }): void =>
+      ipcRenderer.send('waitingTaken', { id: request.id, questions: take(request.page) })
+    ipcRenderer.on('takeWaiting', handler)
+    return () => ipcRenderer.removeListener('takeWaiting', handler)
+  },
   onStream: (listener) => {
     const handler = (_event: unknown, payload: StreamEvent): void => listener(payload)
     ipcRenderer.on('stream', handler)

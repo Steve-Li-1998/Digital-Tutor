@@ -611,7 +611,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
         <section className="settings-section">
           <h2>{t('提示词')}</h2>
           <p className="muted">
-            {t('修改只影响之后新生成的内容。已经开始生成的课件，继续沿用它开始时的系统提示词。')}
+            {t('修改从下一次请求起生效，已经开始的课件也一样。已有的讲解不会变。')}
           </p>
           <div className="field">
             <div className="field-head">

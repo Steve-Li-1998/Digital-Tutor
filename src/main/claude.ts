@@ -4,7 +4,7 @@ import type { CacheSettings, Delta, Effort, ImageAttachment, ReplyPart, ReplyUsa
 import type { NativeWeb } from './backend'
 import { NOTES_TOOL, REQUEST, TIME_TOOL, VIEW_PAGE_TOOL, isFetchTool, isSearchTool, isTimeTag } from './config'
 import { t } from './i18n'
-import { apiOf, citation, readReply, replyOf, type Call } from './replies'
+import { Stopped, Unsendable, apiOf, broken, citation, readReply, replyOf, type Call } from './replies'
 import { roleOf } from './store'
 
 // Adapter between the provider-neutral tree in the store and the Claude API.
@@ -72,8 +72,10 @@ export function toRequest(chain: StoreLine[], native: NativeWeb = { search: true
       // A message cannot be empty.
       messages.push({ role: 'assistant', content: content.length ? content : [{ type: 'text', text: '（无内容）' }] })
     } else if (raw.role === 'assistant') {
-      // Stored as the full API response; only role + content go back.
-      messages.push({ role: 'assistant', content: raw.content as Anthropic.ContentBlockParam[] })
+      // Stored as the full API response; only role + content go back. One that ran into the limit on its length
+      // goes without what it left half done.
+      const content = replyOf(line).cutOff ? keepable(raw.content) : raw.content
+      messages.push({ role: 'assistant', content: Array.isArray(content) && content.length === 0 ? [{ type: 'text', text: '（无内容）' }] : (content as Anthropic.ContentBlockParam[]) })
     } else messages.push({ role: 'user', content: raw.content as Anthropic.MessageParam['content'] })
   }
   return { system, messages }
@@ -114,8 +116,9 @@ export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
       else if ('text' in entry) last && 'text' in last ? (last.text += `\n\n${entry.text}`) : shown.push({ text: entry.text })
       else add(entry.kind, entry.detail.trim())
     }
-    // The tools the app answers come after everything else in the request. The last request has none.
-    for (const call of step === line ? [] : reply.calls) {
+    // The tools the app answers come after everything else in the request. The request a reply ends with has none,
+    // unless the reply was left there: the reader asked more, or stopped it.
+    for (const call of step === line && !step.meta.step ? [] : reply.calls) {
       const action = actionOf(call)
       if (action) add(action.kind, action.detail)
     }
@@ -144,6 +147,7 @@ function lineDisplay(line: StoreLine): ReplyView {
     // A reply has the shape of the API that wrote it.
     const reply = replyOf(line)
     const view: ReplyView = { thinking: reply.thinking, text: reply.text, at: line.at }
+    if (reply.cutOff) view.cutOff = true
     // Prefer what the app asked for: some gateways answer under a different model name.
     if (line.meta.by) {
       view.model = line.meta.by.model
@@ -225,7 +229,30 @@ function ownActions(call: { name: string; json: string }): ToolAction[] {
   }
 }
 
-/** Streams one reply and resolves with the complete API message. */
+/**
+ * The blocks of a reply broken off that can be sent back: not a call nobody answered, nor thinking without its
+ * signature, and no thinking at the end, where the API does not take it. `later`: what the same turn went on with.
+ */
+export function keepable(content: unknown, later: unknown = []): unknown[] {
+  type Block = { type?: string; id?: string; tool_use_id?: string; text?: string; signature?: string }
+  const own = Array.isArray(content) ? (content as Block[]) : []
+  const after = Array.isArray(later) ? (later as Block[]) : []
+  const answered = new Set([...own, ...after].flatMap((b) => (b.tool_use_id ? [b.tool_use_id] : [])))
+  const kept = own.filter((b) => {
+    if (b.type === 'tool_use') return false
+    if (b.type === 'server_tool_use') return answered.has(b.id ?? '')
+    if (b.type === 'text') return Boolean(b.text?.trim())
+    return b.type !== 'thinking' || Boolean(b.signature)
+  })
+  while (after.length === 0 && /thinking$/.test(kept.at(-1)?.type ?? '')) kept.pop()
+  return kept
+}
+
+/** The SDK's own words for a stream that closed before its end mean nothing to the reader. */
+const ended = (error: unknown): unknown =>
+  error instanceof Anthropic.AnthropicError && !(error instanceof Anthropic.APIError) ? new Error(t('接口的回复没有正常结束。')) : error
+
+/** Streams one reply and resolves with the complete API message. Rejects with `Stopped` when it is broken off. */
 export async function streamReply(
   client: Anthropic,
   model: string,
@@ -271,22 +298,31 @@ export async function streamReply(
   const cited = new Set<string>()
   // One of the API's own tools being called: what it is given arrives in pieces.
   let own: { name: string; json: string } | null = null
-  for await (const event of stream) {
-    if (event.type === 'content_block_start' && event.content_block.type === 'server_tool_use') own = { name: event.content_block.name, json: '' }
-    if (event.type === 'content_block_stop') {
-      if (cited.size) onDelta({ kind: 'text', delta: [...cited].map(citation).join('') })
-      cited.clear()
-      if (own) for (const action of ownActions(own)) onDelta({ kind: 'action', action })
-      own = null
+  // What has come so far. The SDK lets go of it when the connection closes early.
+  let arrived: { role: string; content: unknown } | undefined
+  try {
+    for await (const event of stream) {
+      arrived = stream.currentMessage ?? arrived
+      if (event.type === 'content_block_start' && event.content_block.type === 'server_tool_use') own = { name: event.content_block.name, json: '' }
+      if (event.type === 'content_block_stop') {
+        if (cited.size) onDelta({ kind: 'text', delta: [...cited].map(citation).join('') })
+        cited.clear()
+        if (own) for (const action of ownActions(own)) onDelta({ kind: 'action', action })
+        own = null
+      }
+      if (event.type !== 'content_block_delta') continue
+      if (event.delta.type === 'input_json_delta' && own) own.json += event.delta.partial_json
+      if (event.delta.type === 'citations_delta' && event.delta.citation.type === 'web_search_result_location') cited.add(event.delta.citation.url)
+      if (event.delta.type === 'thinking_delta') onDelta({ kind: 'thinking', delta: event.delta.thinking })
+      else if (event.delta.type === 'text_delta') onDelta({ kind: 'text', delta: event.delta.text })
     }
-    if (event.type !== 'content_block_delta') continue
-    if (event.delta.type === 'input_json_delta' && own) own.json += event.delta.partial_json
-    if (event.delta.type === 'citations_delta' && event.delta.citation.type === 'web_search_result_location') cited.add(event.delta.citation.url)
-    if (event.delta.type === 'thinking_delta') onDelta({ kind: 'thinking', delta: event.delta.thinking })
-    else if (event.delta.type === 'text_delta') onDelta({ kind: 'text', delta: event.delta.text })
+    // Stored as it came back either way; the beta response only adds fields.
+    return (await stream.finalMessage()) as Anthropic.Message
+  } catch (error) {
+    const message = arrived
+    const content = keepable(message?.content)
+    throw broken(signal, message && content.length ? { ...message, content } : null, ended(error))
   }
-  // Stored as it came back either way; the beta response only adds fields.
-  return (await stream.finalMessage()) as Anthropic.Message
 }
 
 /**
@@ -316,6 +352,8 @@ const withDetail = (message: string, detail: string): string => (detail ? t('{me
  * which, and quotes the API's own words where there are any.
  */
 export function classifyError(error: unknown): { code: FailureCode; message: string } {
+  if (error instanceof Unsendable) return { code: error.code, message: error.message }
+  if (error instanceof Stopped) return error.cause ? classifyError(error.cause) : { code: 'aborted', message: t('已取消') }
   if (error instanceof OpenAI.APIError) return classifyOpenAi(error)
   if (error instanceof Anthropic.APIUserAbortError) return { code: 'aborted', message: t('已取消') }
   if (error instanceof Anthropic.AuthenticationError) {
@@ -331,6 +369,8 @@ export function classifyError(error: unknown): { code: FailureCode; message: str
   if (error instanceof Anthropic.RateLimitError) return { code: 'error', message: withDetail(t('请求过于频繁或额度不足（429）'), apiDetail(error)) }
   if (error instanceof Anthropic.APIConnectionError) return { code: 'error', message: t('网络连接失败，请检查网络和接口地址后重试。') }
   if (error instanceof Anthropic.APIError) return { code: 'error', message: withDetail(t('接口错误 {status}', { status: error.status ?? '' }), apiDetail(error)) }
+  // What fetch says when the connection is lost in the middle of a reply.
+  if (error instanceof TypeError && error.message === 'terminated') return { code: 'error', message: t('网络连接失败，请检查网络和接口地址后重试。') }
   return { code: 'error', message: error instanceof Error ? error.message : String(error) }
 }
 

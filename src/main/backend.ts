@@ -3,7 +3,7 @@ import type OpenAI from 'openai'
 import type { ApiType, CacheSettings, Delta, Effort, ModelInfo, ReplyUsage, StoreLine } from '../shared/types'
 import { makeClient, streamReply, toRequest, type ToolDefinition } from './claude'
 import { makeOpenAI, streamChat, streamResponse } from './openai'
-import { readReply, type Call } from './replies'
+import { Unsendable, readReply, type Call } from './replies'
 
 /** One request for a reply to the conversation in `chain`. */
 export interface SendArgs {
@@ -105,6 +105,12 @@ export function openAiBackend(client: OpenAI, api: 'openai' | 'openai-responses'
 export function makeBackend(profile: { apiType: ApiType; urlMode: 'base' | 'full'; url: string }, apiKey: string | null): Backend {
   if (profile.apiType === 'openai' || profile.apiType === 'openai-responses') return openAiBackend(makeOpenAI(profile, apiKey), profile.apiType)
   return anthropicBackend(makeClient(profile, apiKey))
+}
+
+/** Stands in for a backend that cannot be used. Every request fails with `problem`, so a question is kept like any other that failed. */
+export function unusable(api: ApiType, problem: { code: 'auth' | 'error'; message: string }): Backend {
+  const refuse = (): Promise<never> => Promise.reject(new Unsendable(problem.code, problem.message))
+  return { api, send: refuse, models: refuse }
 }
 
 /** The environment variables a profile's key can come from when none is saved. */

@@ -1,6 +1,6 @@
 import OpenAI, { type ClientOptions } from 'openai'
 import type { CacheSettings, Delta, Effort, StoreLine } from '../shared/types'
-import { apiOf, readReply, replyOf, type Reply } from './replies'
+import { Stopped, apiOf, broken, readReply, replyOf, type Reply } from './replies'
 import type { ToolDefinition } from './claude'
 import { CITATIONS } from './config'
 import { t } from './i18n'
@@ -87,7 +87,8 @@ export function toChatMessages(chain: StoreLine[], model: string): ChatMessage[]
       const reply = replyOf(line)
       messages.push({
         role: 'assistant',
-        content: reply.text || null,
+        // Null only goes with tool calls.
+        content: reply.text || (reply.calls.length ? null : '（无内容）'),
         ...ownReasoning(line, model),
         ...(reply.calls.length
           ? { tool_calls: reply.calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } })) }
@@ -136,9 +137,18 @@ export interface OpenAiArgs {
   onDelta: (delta: Delta) => void
 }
 
+/** Waits for a request to begin. One stopped before it did has brought nothing. */
+async function whileWanted<T>(signal: AbortSignal, begun: Promise<T>): Promise<T> {
+  try {
+    return await begun
+  } catch (error) {
+    throw signal.aborted ? new Stopped(null) : error
+  }
+}
+
 /** Streams one reply through Chat Completions and resolves with the completion put together from the stream. */
 export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ raw: unknown; reply: Reply }> {
-  const stream = await client.chat.completions.create(
+  const stream = await whileWanted(args.signal, client.chat.completions.create(
     {
       model: args.model,
       messages: toChatMessages(args.chain, args.model),
@@ -149,44 +159,55 @@ export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ ra
       ...(args.effort ? { reasoning_effort: args.effort } : {}),
     },
     { signal: args.signal },
-  )
+  ))
   const message: { role: 'assistant'; content: string | null; refusal?: string; reasoning_content?: string; reasoning?: string; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> } = {
     role: 'assistant',
     content: null,
   }
   const completion: { id?: string; object: string; created?: number; model?: string; usage?: unknown; finish_reason: string | null } = { object: 'chat.completion', finish_reason: null }
-  for await (const chunk of stream) {
-    completion.id ??= chunk.id
-    completion.created ??= chunk.created
-    completion.model ??= chunk.model
-    if (chunk.usage) completion.usage = chunk.usage
-    const choice = chunk.choices?.[0]
-    if (!choice) continue
-    if (choice.finish_reason) completion.finish_reason = choice.finish_reason
-    // The reasoning is not part of the API: providers that show it send it under one of these names.
-    const delta = choice.delta as typeof choice.delta & { reasoning_content?: unknown; reasoning?: unknown }
-    // It is kept under the name it came with, since that is the name it has to go back under.
-    const named = typeof delta.reasoning_content === 'string' ? 'reasoning_content' : typeof delta.reasoning === 'string' ? 'reasoning' : null
-    const thinking = named ? (delta[named] as string) : ''
-    if (named && thinking) {
-      message[named] = (message[named] ?? '') + thinking
-      args.onDelta({ kind: 'thinking', delta: thinking })
+  let failure: { error: unknown } | null = null
+  try {
+    for await (const chunk of stream) {
+      completion.id ??= chunk.id
+      completion.created ??= chunk.created
+      completion.model ??= chunk.model
+      if (chunk.usage) completion.usage = chunk.usage
+      const choice = chunk.choices?.[0]
+      if (!choice) continue
+      if (choice.finish_reason) completion.finish_reason = choice.finish_reason
+      // The reasoning is not part of the API: providers that show it send it under one of these names.
+      const delta = choice.delta as typeof choice.delta & { reasoning_content?: unknown; reasoning?: unknown }
+      // It is kept under the name it came with, since that is the name it has to go back under.
+      const named = typeof delta.reasoning_content === 'string' ? 'reasoning_content' : typeof delta.reasoning === 'string' ? 'reasoning' : null
+      const thinking = named ? (delta[named] as string) : ''
+      if (named && thinking) {
+        message[named] = (message[named] ?? '') + thinking
+        args.onDelta({ kind: 'thinking', delta: thinking })
+      }
+      if (delta.content) {
+        message.content = (message.content ?? '') + delta.content
+        args.onDelta({ kind: 'text', delta: delta.content })
+      }
+      if (delta.refusal) message.refusal = (message.refusal ?? '') + delta.refusal
+      for (const part of delta.tool_calls ?? []) {
+        const calls = (message.tool_calls ??= [])
+        const call = (calls[part.index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } })
+        if (part.id) call.id = part.id
+        if (part.function?.name) call.function.name += part.function.name
+        if (part.function?.arguments) call.function.arguments += part.function.arguments
+      }
     }
-    if (delta.content) {
-      message.content = (message.content ?? '') + delta.content
-      args.onDelta({ kind: 'text', delta: delta.content })
-    }
-    if (delta.refusal) message.refusal = (message.refusal ?? '') + delta.refusal
-    for (const part of delta.tool_calls ?? []) {
-      const calls = (message.tool_calls ??= [])
-      const call = (calls[part.index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } })
-      if (part.id) call.id = part.id
-      if (part.function?.name) call.function.name += part.function.name
-      if (part.function?.arguments) call.function.arguments += part.function.arguments
-    }
+  } catch (error) {
+    failure = { error }
+  }
+  const { finish_reason, ...rest } = completion
+  // The SDK ends the stream without a word when it is stopped. A call that came half way cannot be sent back.
+  // So does a connection that closes early. Some endpoints never give a reason, but then the usage, which comes last.
+  if (failure || (finish_reason === null && (args.signal.aborted || !completion.usage))) {
+    const { tool_calls: _calls, ...said } = message
+    throw broken(args.signal, said.content?.trim() ? { role: 'assistant', ...rest, choices: [{ index: 0, finish_reason, message: said }] } as { role: string } : null, (failure as { error: unknown } | null)?.error ?? new Error(t('接口的回复没有正常结束。')))
   }
   if (message.tool_calls) message.tool_calls = message.tool_calls.filter(Boolean)
-  const { finish_reason, ...rest } = completion
   // `role` is how the store tells a reply from the other lines.
   const raw = { role: 'assistant', ...rest, choices: [{ index: 0, finish_reason, message }] }
   return { raw, reply: readReply('openai', raw) }
@@ -237,7 +258,13 @@ export function toResponseInput(chain: StoreLine[], model: string): { instructio
         // Its own items go back as they came. The reasoning among them only means something to the model
         // that wrote it, so another model gets the rest.
         const same = line.meta.by?.model === model
-        input.push(...(raw.output as InputItem[]).filter((item) => same || (item as { type?: string }).type !== 'reasoning').map(withoutSources))
+        let output = raw.output as InputItem[]
+        if (replyOf(line).cutOff) {
+          // It ran into the limit on its length: what it left half done stays out.
+          output = output.filter((item) => (item as { type?: string }).type !== 'function_call')
+          while ((output.at(-1) as { type?: string } | undefined)?.type === 'reasoning') output = output.slice(0, -1)
+        }
+        input.push(...output.filter((item) => same || (item as { type?: string }).type !== 'reasoning').map(withoutSources))
         continue
       }
       const reply = replyOf(line)
@@ -288,31 +315,58 @@ export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<
   // The pages a search came across are asked for, to tell the links that come from it. Not every endpoint
   // that speaks this API knows the question: one that refuses the request is asked again without it.
   const searchSources = args.native?.search === true && !withoutSearchSources.has(client)
-  const stream = await create(searchSources).catch(async (error: unknown) => {
+  const stream = await whileWanted(args.signal, create(searchSources).catch(async (error: unknown) => {
     const status = (error as { status?: unknown } | null)?.status
     if (!searchSources || (status !== 400 && status !== 422)) throw error
     const second = await create(false)
     withoutSearchSources.add(client)
     return second
-  })
+  }))
   let response: unknown = null
+  // What has come so far, in case the reply is broken off: the finished items, and the message being written.
+  let failure: { error: unknown } | null = null
+  let begun: object = {}
+  const items: Array<{ type?: string }> = []
+  let writing: { item: object; text: string } | null = null
   let summaries = 0
-  for await (const event of stream) {
-    if (event.type === 'response.output_text.delta') args.onDelta({ kind: 'text', delta: event.delta })
-    else if (event.type === 'response.reasoning_summary_part.added') {
-      // A summary comes in parts: a blank line between them, as they are stored.
-      if (summaries++ > 0) args.onDelta({ kind: 'thinking', delta: '\n\n' })
-    } else if (event.type === 'response.reasoning_summary_text.delta') args.onDelta({ kind: 'thinking', delta: event.delta })
-    // The reasoning itself, where a provider sends that and no summary of it (DeepSeek).
-    else if (event.type === 'response.reasoning_text.delta') args.onDelta({ kind: 'thinking', delta: event.delta })
-    // A search is told of when it is done, ahead of the answer written from it.
-    else if (event.type === 'response.output_item.done' && event.item.type === 'web_search_call') {
-      for (const action of readReply('openai-responses', { output: [event.item] }).web) args.onDelta({ kind: 'action', action })
-    } else if (event.type === 'response.completed' || event.type === 'response.incomplete') response = event.response
-    else if (event.type === 'response.failed') throw new Error(event.response.error?.message || t('接口报告这次生成失败，没有说明原因。'))
-    else if (event.type === 'error') throw new Error(event.message || t('接口返回了错误。'))
+  try {
+    for await (const event of stream) {
+      if (event.type === 'response.created') begun = event.response
+      else if (event.type === 'response.output_item.added' && event.item.type === 'message') writing = { item: event.item, text: '' }
+      else if (event.type === 'response.output_item.done') {
+        items.push(event.item)
+        if (event.item.type === 'message') writing = null
+      }
+      if (event.type === 'response.output_text.delta') {
+        if (writing) writing.text += event.delta
+        args.onDelta({ kind: 'text', delta: event.delta })
+      }
+      else if (event.type === 'response.reasoning_summary_part.added') {
+        // A summary comes in parts: a blank line between them, as they are stored.
+        if (summaries++ > 0) args.onDelta({ kind: 'thinking', delta: '\n\n' })
+      } else if (event.type === 'response.reasoning_summary_text.delta') args.onDelta({ kind: 'thinking', delta: event.delta })
+      // The reasoning itself, where a provider sends that and no summary of it (DeepSeek).
+      else if (event.type === 'response.reasoning_text.delta') args.onDelta({ kind: 'thinking', delta: event.delta })
+      // A search is told of when it is done, ahead of the answer written from it.
+      else if (event.type === 'response.output_item.done' && event.item.type === 'web_search_call') {
+        for (const action of readReply('openai-responses', { output: [event.item] }).web) args.onDelta({ kind: 'action', action })
+      } else if (event.type === 'response.completed' || event.type === 'response.incomplete') response = event.response
+      else if (event.type === 'response.failed') throw new Error(event.response.error?.message || t('接口报告这次生成失败，没有说明原因。'))
+      else if (event.type === 'error') throw new Error(event.message || t('接口返回了错误。'))
+    }
+  } catch (error) {
+    failure = { error }
   }
-  if (!response) throw new Error(t('接口的回复没有正常结束。'))
+  if (!response) {
+    const output = items.filter((item) => item.type !== 'function_call')
+    // Assigned in the loop above, which the compiler does not follow.
+    const open = writing as { item: object; text: string } | null
+    if (open?.text.trim()) output.push({ ...open.item, content: [{ type: 'output_text', text: open.text, annotations: [] }] } as { type?: string })
+    // Reasoning is only taken back together with what followed it.
+    while (output.at(-1)?.type === 'reasoning') output.pop()
+    const error = (failure as { error: unknown } | null)?.error ?? new Error(t('接口的回复没有正常结束。'))
+    throw broken(args.signal, output.length ? { role: 'assistant', ...begun, output } as { role: string } : null, error)
+  }
   // `role` is how the store tells a reply from the other lines.
   const raw = { role: 'assistant', ...(response as object) }
   return { raw, reply: readReply('openai-responses', raw) }
