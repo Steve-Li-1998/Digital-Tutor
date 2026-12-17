@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeMath, splitLooseStrong, splitUnfinishedMath, withoutUnfinishedLink } from './markdown'
+import { mermaidMath, normalizeMath,splitLooseStrong, splitUnfinishedMath, withoutUnfinishedLink } from './markdown'
 
 describe('normalizeMath', () => {
   it('converts bracket delimiters to dollar delimiters', () => {
@@ -10,6 +10,30 @@ describe('normalizeMath', () => {
   })
   it('leaves an unclosed display formula untouched', () => {
     expect(normalizeMath('前 $$a$$ 中 $$\\frac{')).toBe('前 \n\n$$\na\n$$\n\n 中 $$\\frac{')
+  })
+  it('leaves code as it was written', () => {
+    for (const code of [
+      '```mermaid\nflowchart LR\n  A["$$\\dot{q}$$"]\n```',
+      '```js\nconst r = /\\((.*?)\\)/, s = /\\[a\\]/\n```\n',
+      '~~~\n$$a$$\n```\n$$b$$\n~~~',
+      '- 例子\n  ```\n  $$a$$\n  ```\n',
+      '```\n$$a$$ 还在写',
+      '写成 `$$a$$` 或 ``\\(b\\)`` 都行',
+    ]) expect(normalizeMath(code)).toBe(code)
+  })
+  it('still finds the formulas around code', () => {
+    expect(normalizeMath('\\(a\\)\n```\n\\(b\\)\n```\n\\(c\\) `\\(d\\)` \\(e\\)')).toBe('$a$\n```\n\\(b\\)\n```\n$c$ `\\(d\\)` $e$')
+    expect(normalizeMath('$$\\text{``引用\'\'}$$')).toBe('\n\n$$\n\\text{``引用\'\'}\n$$\n\n')
+  })
+})
+
+describe('mermaidMath', () => {
+  it('gives formulas in single dollars the form Mermaid draws, and nothing else', () => {
+    expect(mermaidMath('A["速度 $\\dot{q}$ 和 $x_1$"] --> B["$$y^2$$"]')).toBe('A["速度 $$\\dot{q}$$ 和 $$x_1$$"] --> B["$$y^2$$"]')
+    expect(mermaidMath('A["$5 到 $10"]')).toBe('A["$5 到 $10"]')
+  })
+  it('ends the rows of a matrix in a way Mermaid leaves alone', () => {
+    expect(mermaidMath('A["a\\\\b $$1 \\\\ 2$$"]')).toBe('A["a\\\\b $$1 \\cr  2$$"]')
   })
 })
 
@@ -22,6 +46,10 @@ describe('splitUnfinishedMath', () => {
       ready: '前文 $$a$$ 然后 ',
       pending: '$$\\frac{1}{',
     })
+  })
+  it('does not take dollars in code for a formula', () => {
+    for (const text of ['`$$` 是公式的标记', '```\n$$a', '```\necho $$\n```\n后文']) expect(splitUnfinishedMath(text)).toEqual({ ready: text, pending: '' })
+    expect(splitUnfinishedMath('```\n$$\n```\n然后 $$x')).toEqual({ ready: '```\n$$\n```\n然后 ', pending: '$$x' })
   })
 })
 

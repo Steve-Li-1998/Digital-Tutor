@@ -1,14 +1,56 @@
+/** Cuts Markdown into its fenced code blocks and what stands between them. A block still being written goes to the end. */
+function splitFences(text: string): Array<{ code: boolean; text: string }> {
+  const parts: Array<{ code: boolean; text: string }> = []
+  const add = (code: boolean, line: string): void => {
+    const last = parts.at(-1)
+    if (last && last.code === code) last.text += line
+    else parts.push({ code, text: line })
+  }
+  let fence = ''
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    if (fence) {
+      add(true, line)
+      const mark = /^[ \t>]*(`{3,}|~{3,})\s*$/.exec(line)?.[1]
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = ''
+      continue
+    }
+    // A block can stand in a quote or a list item.
+    fence = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1] ?? ''
+    add(fence !== '', line)
+  }
+  return parts
+}
+
+/** A formula in one of the forms models write, or code inside a line: whichever begins first. */
+const MATH_OR_CODE = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<!`)(`+)(?!`)[^\n]*?[^`\n]\4(?!`)/g
+
 /**
  * Brings the math a model writes into the form the Markdown math parser reads:
  * - `\[...\]` and `\(...\)` become `$$...$$` and `$...$`;
  * - every `$$...$$` is put on its own lines, because the parser treats
  *   `$$x$$` written inside a line as inline math, not a display formula.
+ * Code is left as it was written.
  */
 export function normalizeMath(text: string): string {
-  return text
-    .replace(/\\\[([\s\S]+?)\\\]/g, (_m, body: string) => `$$${body}$$`)
-    .replace(/\\\(([\s\S]+?)\\\)/g, (_m, body: string) => `$${body}$`)
-    .replace(/\$\$([\s\S]+?)\$\$/g, (_m, body: string) => `\n\n$$\n${body.trim()}\n$$\n\n`)
+  const inProse = (whole: string, dollars?: string, brackets?: string, inline?: string): string => {
+    if (inline !== undefined) return `$${inline}$`
+    const body = dollars ?? brackets
+    return body === undefined ? whole : `\n\n$$\n${body.trim()}\n$$\n\n`
+  }
+  return splitFences(text)
+    .map((part) => (part.code ? part.text : part.text.replace(MATH_OR_CODE, inProse)))
+    .join('')
+}
+
+/**
+ * A Mermaid diagram with its formulas in the one form Mermaid draws, `$$...$$`. Models also write `$...$`. That
+ * is taken for a formula only when it looks like one: two prices in a label are none. Mermaid also turns the `\\`
+ * that ends a row of a matrix into a single backslash, so rows are ended with `\cr`, which means the same.
+ */
+export function mermaidMath(code: string): string {
+  return code
+    .replace(/(?<![\\$])\$(?!\$)([^$\n]*[\\^_][^$\n]*)\$(?!\$)/g, (_whole, body: string) => `$$${body.trim()}$$`)
+    .replace(/\$\$.+?\$\$/g, (formula) => formula.replace(/\\\\/g, '\\cr '))
 }
 
 /**
@@ -17,9 +59,12 @@ export function normalizeMath(text: string): string {
  * the unfinished tail, which is shown as plain text until it closes.
  */
 export function splitUnfinishedMath(text: string): { ready: string; pending: string } {
-  const marks = text.split('$$').length - 1
-  if (marks % 2 === 0) return { ready: text, pending: '' }
-  const cut = text.lastIndexOf('$$')
+  const last = splitFences(text).at(-1)
+  if (!last || last.code) return { ready: text, pending: '' }
+  // What is complete is blanked out, so that a `$$` still found opens something.
+  const at = last.text.replace(MATH_OR_CODE, (whole) => ' '.repeat(whole.length)).indexOf('$$')
+  if (at < 0) return { ready: text, pending: '' }
+  const cut = text.length - last.text.length + at
   return { ready: text.slice(0, cut), pending: text.slice(cut) }
 }
 

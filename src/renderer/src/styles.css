@@ -629,6 +629,13 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 /* A drawn Mermaid diagram. */
 .mermaid-diagram { margin: 0 0 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow-x: auto; text-align: center; }
 .mermaid-diagram svg { max-width: 100%; height: auto; }
+/* A label with a formula. Mermaid sets it as a row of boxes, which loses the spaces around the formula and the line
+   breaks; set as text it keeps both. `#katex-temp` is where Mermaid measures some of these labels. */
+foreignObject div:has(> .katex-display), #katex-temp > div:has(> .katex-display) { display: block !important; white-space: pre !important; text-align: center; }
+:is(foreignObject, #katex-temp) .katex-display { display: inline; margin: 0; }
+:is(foreignObject, #katex-temp) .katex-display > .katex { display: inline-block; }
+/* The line a label stands on does not run through it. Mermaid sees to that only for labels without a formula. */
+foreignObject .edgeLabel div:has(> .katex-display) { background: var(--surface); }
 .mermaid-error, .figure-error { margin: -4px 0 10px; font-size: 12px; }
 /* A page written in a reply, run in a frame of its own. */
 .html-demo { margin: 0 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }

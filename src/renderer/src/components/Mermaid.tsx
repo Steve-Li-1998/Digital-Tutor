@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { t } from '../i18n'
+import { mermaidMath } from '../markdown'
 
 type Mermaid = (typeof import('mermaid'))['default']
 let loading: Promise<Mermaid> | null = null
@@ -15,10 +16,26 @@ function loadMermaid(): Promise<Mermaid> {
       // A diagram that does not parse is shown as its source here, not as the library's error picture.
       suppressErrorRendering: true,
       fontFamily: 'inherit',
+      // Formulas are set by KaTeX with its own fonts, like those in the text around the diagram. (Not only where
+      // MathML is missing, as the name has it: MathML needs a font for formulas that not every computer has.)
+      forceLegacyMathML: true,
     })
     return mermaid
   })
   return loading
+}
+
+/** Waits for KaTeX's fonts: Mermaid makes its boxes as large as the labels are at that moment. */
+async function formulaFonts(code: string): Promise<void> {
+  if (!code.includes('$$')) return
+  await Promise.allSettled([...document.fonts].filter((font) => font.family.includes('KaTeX')).map((font) => font.load()))
+}
+
+async function draw(id: string, code: string): Promise<string> {
+  const mermaid = await loadMermaid()
+  const text = mermaidMath(code)
+  await formulaFonts(text)
+  return (await mermaid.render(id, text)).svg
 }
 
 /**
@@ -35,12 +52,10 @@ export function MermaidDiagram({ code, fallback }: { code: string; fallback: Rea
     setFailed(false)
     // Wait for the text to stop changing: while a reply streams in, every half-written diagram would fail.
     const timer = window.setTimeout(() => {
-      void loadMermaid()
-        .then((mermaid) => mermaid.render(id, code))
-        .then(
-          ({ svg }) => current && setDrawn({ code, svg }),
-          () => current && setFailed(true),
-        )
+      void draw(id, code).then(
+        (svg) => current && setDrawn({ code, svg }),
+        () => current && setFailed(true),
+      )
     }, 400)
     return () => {
       current = false
