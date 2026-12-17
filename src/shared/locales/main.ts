@@ -53,8 +53,8 @@ export const en: Dictionary = {
   '模型连续使用工具的次数过多，已停止。': 'The model used its tools too many times in a row and was stopped.',
   '模型连续查看页面的次数过多，已停止，没有保存任何内容。':
     'The model used its tools too many times in a row and was stopped. Nothing was saved.',
-  '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。':
-    'The API refused this request: the thinking already in this part of the conversation was written with different tools.',
+  '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的系统提示词或工具设置下生成的。':
+    'The API refused this request: the thinking already in this part of the conversation was written with a different system prompt or different tools.',
   '没有需要处理的请求。': 'There is no request to deal with.',
 
   // Saving the settings
@@ -126,8 +126,8 @@ export const de: Dictionary = {
   '模型连续使用工具的次数过多，已停止。': 'Das Modell hat zu oft hintereinander Werkzeuge aufgerufen und wurde angehalten.',
   '模型连续查看页面的次数过多，已停止，没有保存任何内容。':
     'Das Modell hat zu oft hintereinander Werkzeuge aufgerufen und wurde angehalten. Es wurde nichts gespeichert.',
-  '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。':
-    'Die API hat diese Anfrage abgelehnt: Die Überlegungen, die in diesem Abschnitt der Unterhaltung bereits stehen, sind mit anderen Werkzeugen entstanden.',
+  '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的系统提示词或工具设置下生成的。':
+    'Die API hat diese Anfrage abgelehnt: Die Überlegungen, die in diesem Abschnitt der Unterhaltung bereits stehen, sind mit einem anderen System-Prompt oder anderen Werkzeugen entstanden.',
   '没有需要处理的请求。': 'Es gibt keine Anfrage, die zu behandeln wäre.',
 
   // Saving the settings

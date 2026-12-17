@@ -65,7 +65,7 @@ export function App() {
   const [liveQuestion, setLiveQuestion] = useState<LiveQuestion | null>(null)
   const [genError, setGenError] = useState<string | null>(null)
   const [askError, setAskError] = useState<string | null>(null)
-  // The API refused thinking written under different tools, in generation or in a question; the reader decides in the notice.
+  // The API refused thinking written under another system prompt or other tools, in generation or in a question; the reader decides in the notice.
   const [staleThinking, setStaleThinking] = useState<'generation' | 'question' | null>(null)
   const [needKey, setNeedKey] = useState(false)
   const [run, setRun] = useState(0)
@@ -416,7 +416,7 @@ export function App() {
   }, [pdf, readonly, run, paused, behind, stopAtSegment])
 
   /**
-   * The reader's yes in the notice after the API refused thinking written under different tools: it is recorded,
+   * The reader's yes in the notice after the API refused thinking written under another system prompt or other tools: it is recorded,
    * and generation goes on. A refused question is for the reader to send again.
    */
   const dropStaleThinking = async (): Promise<void> => {
@@ -780,7 +780,7 @@ export function App() {
         <div className="notice error">
           <Icon name="alert" size={16} />
           <div>
-            <p>{t('接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。')}</p>
+            <p>{t('接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的系统提示词或工具设置下生成的（可能改过提示词或联网工具的设置，也可能是程序更新了工具）。')}</p>
             <p>{t('继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。')}</p>
             {staleThinking === 'question' && <p>{t('确认后，请重新生成刚才的回答。')}</p>}
             <button className="secondary" onClick={() => void dropStaleThinking()}>

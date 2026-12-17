@@ -144,7 +144,7 @@ describe('Session', () => {
     expect(Session.open(pdf, config()).result.state.trunk.map((p) => p.text)).toEqual(['E1', 'E2'])
   })
 
-  it('writes header, system prompt, page and reply together on the first success', async () => {
+  it('writes header, segment start, page and reply together on the first success', async () => {
     const pdf = tmpPdf()
     const seen: SeenRequest[] = []
     const events: StreamEvent[] = []
@@ -166,12 +166,12 @@ describe('Session', () => {
     expect(stored.header).toMatchObject({ type: 'header', pdf: { pages: 2 } })
     // The file as a whole names no API: each reply says its own.
     expect(stored.header).not.toHaveProperty('provider')
-    expect(stored.lines.filter((l) => (l.raw as { role: string }).role === 'assistant').map((l) => l.meta.api_type)).toEqual(['anthropic'])
-    expect(stored.lines.filter((l) => (l.raw as { role: string }).role !== 'assistant').every((l) => l.meta.api_type === undefined)).toBe(true)
+    expect(stored.lines.filter((l) => (l.raw as { role: string } | null)?.role === 'assistant').map((l) => l.meta.api_type)).toEqual(['anthropic'])
+    expect(stored.lines.filter((l) => (l.raw as { role: string } | null)?.role !== 'assistant').every((l) => l.meta.api_type === undefined)).toBe(true)
     expect(stored.header).not.toHaveProperty('model')
     expect(stored.lines[2].meta.by).toEqual({ profile: 'Profile A', model: 'model-a', effort: 'medium' })
-    expect(stored.lines.map((l) => [l.meta.lane, (l.raw as { role: string }).role])).toEqual([
-      ['system', 'system'],
+    expect(stored.lines.map((l) => [l.meta.lane, (l.raw as { role: string } | null)?.role])).toEqual([
+      ['system', undefined],
       ['trunk', 'user'],
       ['trunk', 'assistant'],
     ])
@@ -468,39 +468,24 @@ describe('Session', () => {
     expect(JSON.stringify(seen[0].messages[2].content)).toContain('new 2')
   })
 
-  it('sends a changed system prompt with the next request, and stores it once that succeeded', async () => {
+  it('sends the system prompt as it is now with every request, and keeps none in the file', async () => {
     const pdf = tmpPdf()
     const seen: SeenRequest[] = []
     const now = { systemPrompt: 'SYSTEM in {language}', language: 'English' }
     const { session } = Session.open(pdf, () => config(now)())
-    const system = (): { text: unknown; drop: unknown } => {
-      const { raw, meta } = loadStore(storePathFor(pdf)).lines[0]
-      return { text: (raw as { content: unknown }).content, drop: meta.dropStaleThinking }
-    }
-    const binding = (request: SeenRequest): unknown => (request as { thinking?: { block_binding?: unknown } }).thinking?.block_binding
+    const start = () => loadStore(storePathFor(pdf)).lines[0]
     await session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
-    expect(system()).toEqual({ text: 'SYSTEM in English', drop: undefined })
+    const before = start()
+    expect(before).toMatchObject({ meta: { lane: 'system' }, raw: null })
 
-    // A request that fails leaves the prompt as it was.
     now.systemPrompt = 'CHANGED in {language}'
-    expect((await session.ask(fakeClient(['fail'], seen), { page: 1, questions: [q('Q')] }, noEmit)).ok).toBe(false)
-    expect(seen[1].system).toBe('CHANGED in English')
-    expect(system()).toEqual({ text: 'SYSTEM in English', drop: undefined })
-
-    // Thinking from before the change is left out by the API rather than refused.
     expect((await session.ask(fakeClient(['A'], seen), { page: 1, questions: [q('Q')] }, noEmit)).ok).toBe(true)
-    expect(seen[2].system).toBe('CHANGED in English')
-    expect(binding(seen[0])).toBeUndefined()
-    expect(binding(seen[2])).toEqual({ prefix_mismatch_behavior: 'drop_block' })
-    expect(system()).toEqual({ text: 'CHANGED in English', drop: true })
-
-    // The language is part of the prompt. Nothing else in the file changes.
+    // The language is part of the prompt.
     now.language = 'Deutsch'
     await session.generatePage(fakeClient(['E2'], seen), page(2), noEmit)
-    expect(seen[3].system).toBe('CHANGED in Deutsch')
-    const reopened = Session.open(pdf, config(now)).result.state
-    expect(reopened.trunk.map((p) => p.text)).toEqual(['E1', 'E2'])
-    expect(reopened.branches[1].map((m) => m.text)).toEqual(['Q', '', 'Q', 'A'])
+    expect(seen.map((r) => r.system)).toEqual(['SYSTEM in English', 'CHANGED in English', 'CHANGED in Deutsch'])
+    expect(start()).toEqual(before)
+    expect(readFileSync(storePathFor(pdf), 'utf8')).not.toMatch(/SYSTEM|CHANGED/)
   })
 
   it('continues the same file when the model changes, recording who wrote each reply', async () => {
@@ -556,7 +541,7 @@ describe('Session', () => {
     // The chosen effort is what the API is asked for.
     expect(seen.map((r) => r.output_config?.effort)).toEqual(['high', 'high'])
     // Questions and page screenshots carry no such record.
-    expect(stored.filter((l) => (l.raw as { role: string }).role !== 'assistant').every((l) => !l.meta.by)).toBe(true)
+    expect(stored.filter((l) => (l.raw as { role: string } | null)?.role !== 'assistant').every((l) => !l.meta.by)).toBe(true)
 
     // Reopened under yet another configuration, each reply still says who wrote it.
     const state = Session.open(pdf, config({ profile: 'Later', model: 'model-c' })).result.state
@@ -913,7 +898,7 @@ describe('Session', () => {
       expect(seen.at(-1)?.messages).toHaveLength(5)
 
       // Every summary written is in the file and in use: one per closed segment.
-      const kept = loadStore(storePathFor(pdf)).lines.filter((l) => l.meta.lane === 'summary' && (l.raw as { role: string }).role === 'assistant')
+      const kept = loadStore(storePathFor(pdf)).lines.filter((l) => l.meta.lane === 'summary' && (l.raw as { role: string } | null)?.role === 'assistant')
       expect(kept.map((l) => l.meta.page)).toEqual([2, 6, 9, 11])
       expect(session.state().trunk).toHaveLength(14)
       expect(Session.open(pdf, config()).result.state.trunk).toHaveLength(14)

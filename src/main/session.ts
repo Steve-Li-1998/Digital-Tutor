@@ -354,15 +354,15 @@ export class Session {
     return { header, system: this.systemLine(1) }
   }
 
-  /** The system prompt as the settings have it now, filled in: the file holds it as it is sent. */
+  /** The system prompt as the settings have it now, filled in. Like the tools, it is part of every request and of no file. */
   private systemMessage(): { role: 'system'; content: string } {
     const { systemPrompt, language } = this.config()
     return { role: 'system', content: fillSystemPrompt(systemPrompt, language ?? DEFAULT_LANGUAGE) }
   }
 
-  /** The line that starts a segment. */
+  /** The line that starts a segment. It only marks the place: what is sent there is worked out for each request. */
   private systemLine(segment: number): StoreLine {
-    const line = newLine(null, 'system', null, this.systemMessage())
+    const line = newLine(null, 'system', null, null)
     if (segment > 1) line.meta.segment = segment
     return line
   }
@@ -947,9 +947,6 @@ export class Session {
    *
    * Questions the reader writes in the meantime join the next request there is:
    * they follow the results of the tools the model has just used.
-   *
-   * A segment that began with another system prompt than the settings have now is sent with the new one, and
-   * keeps it once the request succeeded.
    */
   private async complete(
     client: Backend,
@@ -965,19 +962,14 @@ export class Session {
     const stored = asStored[0]
     // None when a question is answered again.
     const fresh = asStored.filter((l) => l.meta.lane === lane && !this.lines.includes(l))
-    const system = this.systemMessage()
-    const promptChanged = this.lines.includes(stored) && (stored.raw as Content).content !== system.content
-    // Thinking written under the prompt before is no longer accepted by Anthropic: it is asked to leave it out.
     const added: StoreLine[] = []
     // What went wrong with an answer that is kept as far as it got.
     let failed: { code: FailureCode | 'refusal' | 'stale-thinking'; message: string } | null = null
-    const chain = promptChanged
-      ? [{ ...stored, raw: system, meta: { ...stored.meta, ...(asStored.some((l) => isAssistant(l) && apiOf(l) === 'anthropic') ? { dropStaleThinking: true } : {}) } }, ...asStored.slice(1)]
-      : asStored
+    const chain = [{ ...stored, raw: this.systemMessage() }, ...asStored.slice(1)]
     try {
       const { profile, model, effort, cache, web } = this.config()
       // Set once the reader agreed to go on without thinking the API no longer accepts in this segment.
-      const dropStale = chain[0].meta.dropStaleThinking === true
+      const dropStale = stored.meta.dropStaleThinking === true
       // An answer can be stopped by the reader; a page, once asked for, is always finished.
       const signal = lane === 'branch' ? AbortSignal.any([this.aborter.signal, this.askAborter.signal]) : this.aborter.signal
       for (let round = 0; ; round++) {
@@ -1027,7 +1019,7 @@ export class Session {
           }
           // Another answer to a question that has one already, stopped before it began: nothing to keep.
           if (added.length === 0 && fresh.length === 0) throw turn.cause ?? turn
-          if (turn.cause) failed = this.failureOf(turn.cause, chain[0])
+          if (turn.cause) failed = this.failureOf(turn.cause, stored)
           breakOff()
           break
         }
@@ -1092,12 +1084,6 @@ export class Session {
         added.push(...this.questionLines(handed.id, page, more))
       }
       const reply = added[added.length - 1]
-      // Only a prompt some reply was written under is kept.
-      const keepPrompt = promptChanged && added.some(isAssistant)
-      if (keepPrompt) {
-        stored.raw = system
-        this.prefixChanged(stored, stored)
-      }
       // Explained after all: no longer a page to leave out.
       const unskipped = lane === 'trunk' && this.skipped.delete(page)
       if (place && this.header) {
@@ -1107,7 +1093,7 @@ export class Session {
       const records = [...(start ? [start.system, ...(start.carried ?? [])] : []), ...fresh, ...added]
       // A page marked to be left out meanwhile may have begun the file already.
       const header = this.header ? null : start?.header
-      const whole = (keepPrompt || this.behind) && this.header
+      const whole = this.behind && this.header
       const write = (): void => {
         if (whole) rewriteStore(this.storePath, whole, [...this.lines, ...records], new Map([...this.heads, ...(lane === 'branch' ? [[page, reply.id] as const] : [])]), this.skipped)
         else appendRecords(this.storePath, [...(header ? [header] : []), ...records, ...(unskipped ? [skipsRecord(this.skipped)] : [])])
@@ -1132,17 +1118,17 @@ export class Session {
       if (failed) return { ok: false, ...failed, thread: this.thread(page) }
       return { ok: true, value: reply }
     } catch (error) {
-      return { ok: false, ...this.failureOf(error instanceof Stopped ? (error.cause ?? error) : error, chain[0]) }
+      return { ok: false, ...this.failureOf(error instanceof Stopped ? (error.cause ?? error) : error, stored) }
     }
   }
 
-  /** What to tell of a request that failed. `system`: the line its segment begins with, as it was sent. */
+  /** What to tell of a request that failed. `system`: the line its segment begins with. */
   private failureOf(error: unknown, system: StoreLine): { code: FailureCode | 'stale-thinking'; message: string } {
-    // The tools are whatever the app has now. When they differ from what this segment's thinking was
+    // The prompt and the tools are whatever the app has now. When they differ from what this segment's thinking was
     // written under, the API refuses. Going on means losing that thinking, so the reader is asked first.
     if (isStaleThinking(error) && system.meta.dropStaleThinking !== true && this.lines.some((l) => l.id === system.id)) {
       this.refusedSegment = system.id
-      return { code: 'stale-thinking', message: t('接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的工具设置下生成的。') }
+      return { code: 'stale-thinking', message: t('接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的系统提示词或工具设置下生成的。') }
     }
     return classifyError(error)
   }

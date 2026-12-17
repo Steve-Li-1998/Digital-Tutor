@@ -311,7 +311,7 @@ describe('a session that changes API on the way', () => {
     ])
 
     // In the file every reply says which API's shape it has; and it reads back the same.
-    const marks = loadStore(storePathFor(pdf)).lines.filter((l) => (l.raw as { role: string }).role === 'assistant').map((l) => l.meta.api_type)
+    const marks = loadStore(storePathFor(pdf)).lines.filter((l) => (l.raw as { role: string } | null)?.role === 'assistant').map((l) => l.meta.api_type)
     expect(marks).toEqual(['openai', 'openai', 'openai-responses', 'anthropic'])
     const again = Session.open(pdf, config).result.state.trunk
     expect(again.map((p) => p.text)).toEqual(['看一下\n\nE1', 'E2', 'E3'])

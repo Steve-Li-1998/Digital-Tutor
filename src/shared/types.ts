@@ -43,7 +43,7 @@ export interface StoreSkips {
 }
 
 /**
- * `system`: the system prompt that starts a segment. `trunk`: page screenshots
+ * `system`: the start of a segment. It holds nothing (`raw` is null): the system prompt is not kept. `trunk`: page screenshots
  * and their explanations. `branch`: questions and answers of one page.
  * `summary`: the request for a segment's per-page summary and its reply.
  * `carried`: a page of the segment before, repeated at the start of a segment: its screenshot and the text of
@@ -245,7 +245,7 @@ export type ApiResult<T> =
       ok: false
       /**
        * `stale-thinking`: the API refused because the thinking already in this part of the conversation was
-       * written under different tools. The reader decides whether to go on without it (`dropStaleThinking`).
+       * written under another system prompt or other tools. The reader decides whether to go on without it (`dropStaleThinking`).
        */
       code: 'auth' | 'refusal' | 'busy' | 'aborted' | 'error' | 'stale-thinking'
       message: string
