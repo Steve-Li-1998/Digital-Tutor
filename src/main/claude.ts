@@ -84,9 +84,10 @@ export function toRequest(chain: StoreLine[], native: NativeWeb = { search: true
 /**
  * What the interface shows for a reply. A reply during which the model looked
  * at pages is stored as several messages: `steps` are the ones before its
- * last, and their thinking and text are shown as part of the one reply.
+ * last, and their thinking and text are shown as part of the one reply. `results`: what the tools of its last
+ * message came to, when the reply was left there.
  */
-export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
+export function toDisplay(line: StoreLine, steps: StoreLine[] = [], results?: StoreLine): ReplyView {
   const view = lineDisplay(line)
   if (!isAssistant(line)) return view
   const parts = steps.filter(isAssistant).map(lineDisplay)
@@ -99,8 +100,10 @@ export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
   // side, think again and go on; the tools the app answers come at the end of a request.
   const shown: ReplyPart[] = []
   const actions: ToolAction[] = []
-  for (const step of [...steps, line]) {
+  for (const [i, step] of [...steps, line].entries()) {
     if (!isAssistant(step)) continue
+    // What its tools came to stands in the message after it. Ids are not compared beyond that: some endpoints use one again.
+    const failed = failedCalls(step === line ? results : steps[i + 1])
     const reply = replyOf(step)
     const add = (kind: ToolAction['kind'], detail: string): void => {
       if (!detail) return
@@ -119,7 +122,7 @@ export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
     // The tools the app answers come after everything else in the request. The request a reply ends with has none,
     // unless the reply was left there: the reader asked more, or stopped it.
     for (const call of step === line && !step.meta.step ? [] : reply.calls) {
-      const action = actionOf(call)
+      const action = actionOf(call, failed.includes(call.id))
       if (action) add(action.kind, action.detail)
     }
   }
@@ -129,15 +132,27 @@ export function toDisplay(line: StoreLine, steps: StoreLine[] = []): ReplyView {
   return view
 }
 
-/** A call of one of the app's tools as the reader is told of it. Null when it names nothing that can be shown. */
-export function actionOf(call: Call): ToolAction | null {
+/** The calls a message answers with an error. */
+function failedCalls(line: StoreLine | undefined): string[] {
+  const content = (line?.raw as { content?: unknown } | undefined)?.content
+  if (!Array.isArray(content)) return []
+  return (content as Array<{ type?: string; tool_use_id?: string; is_error?: boolean }>).flatMap((block) =>
+    block.type === 'tool_result' && block.is_error && block.tool_use_id ? [block.tool_use_id] : [],
+  )
+}
+
+/**
+ * A call of one of the app's tools as the reader is told of it. Null when it names nothing that can be shown.
+ * `failed`: it was answered with an error, or the reader said no.
+ */
+export function actionOf(call: Call, failed = false): ToolAction | null {
   const input = (call.input ?? {}) as { page?: unknown; query?: unknown; url?: unknown; action?: unknown }
   const named = (kind: ToolAction['kind'], detail: string): ToolAction | null => (detail ? { kind, detail } : null)
   if (call.name === VIEW_PAGE_TOOL) return Number.isInteger(Number(input.page)) ? named('page', String(input.page)) : null
   if (isSearchTool(call.name)) return named('search', String(input.query ?? '').trim())
   if (isFetchTool(call.name)) return named('fetch', String(input.url ?? '').trim())
   if (call.name === TIME_TOOL) return named('time', ' ')
-  if (call.name === NOTES_TOOL) return named(input.action === 'read' ? 'notes-read' : 'notes-write', ' ')
+  if (call.name === NOTES_TOOL) return named(input.action === 'read' ? 'notes-read' : failed ? 'notes-kept' : 'notes-write', ' ')
   return null
 }
 

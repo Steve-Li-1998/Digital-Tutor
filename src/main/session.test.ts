@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { describe, expect, it } from 'vitest'
-import type { ImageAttachment, Question, StreamEvent } from '../shared/types'
+import type { ImageAttachment, NotesChange, Question, StreamEvent } from '../shared/types'
 import { anthropicBackend, unusable, type Backend } from './backend'
-import { Session, type RunConfig } from './session'
+import { Session, type ApproveNotes, type RunConfig } from './session'
 import { notesPathFor } from './notes'
 import { Stopped } from './replies'
 import { loadStore, storePathFor } from './store'
@@ -122,6 +122,26 @@ describe('Session', () => {
     const reopened = Session.open(pdf, config({ model: 'model-b' }))
     expect(reopened.result.state.status).toBe('new')
     expect(reopened.result.state.model).toBe('model-b')
+  })
+
+  it('says which format the file has, and goes on with a file of format 2 as it is', async () => {
+    const pdf = tmpPdf()
+    const file = storePathFor(pdf)
+    const header = () => JSON.parse(readFileSync(file, 'utf8').split('\n')[0])
+    const { session } = Session.open(pdf, config())
+    await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+    expect(header().version).toBe(3)
+
+    const now = header()
+    const [, ...lines] = readFileSync(file, 'utf8').split('\n')
+    const old = [JSON.stringify({ ...now, version: 2 }), ...lines].join('\n')
+    writeFileSync(file, old)
+    const again = Session.open(pdf, config()).session
+    expect(readFileSync(file, 'utf8')).toBe(old)
+    await again.generatePage(fakeClient(['E2'], []), page(2), noEmit)
+    expect(header()).toEqual({ ...now, version: 2 })
+    expect(readFileSync(file, 'utf8').split('\n').slice(1, lines.length)).toEqual(lines.slice(0, -1))
+    expect(Session.open(pdf, config()).result.state.trunk.map((p) => p.text)).toEqual(['E1', 'E2'])
   })
 
   it('writes header, system prompt, page and reply together on the first success', async () => {
@@ -1251,13 +1271,19 @@ describe('Session', () => {
     it('lets the model read, add to and change the notes, and tells the interface', async () => {
       const pdf = tmpPdf()
       const told: string[] = []
-      const { session } = Session.open(pdf, config(), () => {}, async () => null, (text) => told.push(text))
+      const asked: Array<{ page: number; change: NotesChange }> = []
+      const { session } = Session.open(pdf, config(), () => {}, async () => null, (text) => told.push(text), async () => [], async (on, change) => {
+        // Nothing is written before the reader has said yes.
+        expect(told.length).toBe(asked.length)
+        asked.push({ page: on, change })
+        return true
+      })
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
       const seen: SeenRequest[] = []
       const script = [
         use('notes', { action: 'read' }),
         use('notes', { action: 'append', text: '学习率是 0.1。' }),
-        use('notes', { action: 'edit', old_text: '0.1', new_text: '0.01' }),
+        use('notes', { action: 'edit', patch: '@@\n-学习率是 0.1。\n+学习率是 0.01。' }),
         use('notes', { action: 'read' }),
         'A1',
       ]
@@ -1266,6 +1292,9 @@ describe('Session', () => {
       expect(lastResults(seen[4])[0].content).toBe('学习率是 0.01。\n')
       expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('学习率是 0.01。\n')
       expect(told).toEqual(['学习率是 0.1。\n', '学习率是 0.01。\n'])
+      // The model sees what its edit came to, without reading the notes again.
+      expect(lastResults(seen[3])[0].content).toContain('学习率是 0.01。')
+      expect(asked.map((a) => [a.page, a.change.action])).toEqual([[1, 'append'], [1, 'edit']])
       if (!answered.ok) throw new Error(answered.message)
       expect(answered.value[1].actions?.map((a) => a.kind)).toEqual(['notes-read', 'notes-write'])
       // In order: every request thought first ('summary' in the fake), then used its tool; the last only thought.
@@ -1282,7 +1311,7 @@ describe('Session', () => {
       const { session } = Session.open(pdf, config())
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
       const seen: SeenRequest[] = []
-      await session.ask(fakeClient([use('notes', { action: 'edit', old_text: '不存在', new_text: 'x' }), 'A1'], seen), { page: 1, questions: [q('Q')] }, noEmit)
+      await session.ask(fakeClient([use('notes', { action: 'edit', patch: '@@\n-不存在\n+x' }), 'A1'], seen), { page: 1, questions: [q('Q')] }, noEmit)
       expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true })
       expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('原来的内容\n')
     })
@@ -1322,6 +1351,96 @@ describe('Session', () => {
       expect((seen[2].tools ?? []).map((t) => t.name)).not.toContain('current_time')
     })
 
+    const approving = (pdf: string, approve: ApproveNotes) => Session.open(pdf, config(), () => {}, async () => null, () => {}, async () => [], approve).session
+
+    it('leaves the notes alone when the reader says no, tells the model, and shows it', async () => {
+      const pdf = tmpPdf()
+      writeFileSync(notesPathFor(pdf), '原来的内容\n')
+      const session = approving(pdf, async () => false)
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const seen: SeenRequest[] = []
+      const live: string[] = []
+      const answered = await session.ask(fakeClient([use('notes', { action: 'append', text: 'x' }), 'A1'], seen), { page: 1, questions: [q('Q')] }, (e) => {
+        if (e.kind === 'action') live.push(e.action.kind)
+      })
+      expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('没有批准') })
+      expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('原来的内容\n')
+      expect(live).toEqual(['notes-kept'])
+      if (!answered.ok) throw new Error(answered.message)
+      expect(answered.value[1].actions?.map((a) => a.kind)).toEqual(['notes-kept'])
+    })
+
+    it('asks about several changes one after the other, each on what the one before left', async () => {
+      const pdf = tmpPdf()
+      writeFileSync(notesPathFor(pdf), '甲\n')
+      let open = 0
+      const session = approving(pdf, async (_page, change) => {
+        expect(++open).toBe(1)
+        await new Promise((done) => setTimeout(done, 5))
+        open--
+        return change.hunks[0].lines.every((line) => line.text !== '不要')
+      })
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const both = { many: [{ action: 'append', text: '乙' }, { action: 'append', text: '不要' }, { action: 'edit', patch: '@@\n-乙\n+丙' }].map((input) => ({ name: 'notes', input })) }
+      await session.ask(fakeClient([both, 'A1'], []), { page: 1, questions: [q('Q')] }, noEmit)
+      expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('甲\n\n丙\n')
+    })
+
+    it('counts stopping the answer as a no', async () => {
+      const pdf = tmpPdf()
+      const session: Session = approving(pdf, (_page, _change, signal) => new Promise((resolve) => {
+        signal.addEventListener('abort', () => resolve(false))
+        setTimeout(() => session.stopAnswer(), 0)
+      }))
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const stopped = await session.ask(fakeClient([use('notes', { action: 'append', text: 'x' }), 'A1'], []), { page: 1, questions: [q('Q')] }, noEmit)
+      expect(existsSync(notesPathFor(pdf))).toBe(false)
+      if (!stopped.ok) throw new Error(stopped.message)
+      expect(stopped.value[1]).toMatchObject({ actions: [{ kind: 'notes-kept' }] })
+    })
+
+    it('says the notes were not changed also where a further question cut the reply off', async () => {
+      const pdf = tmpPdf()
+      const waiting = [[q('换个写法')], []]
+      const { session } = Session.open(pdf, config(), () => {}, async () => null, () => {}, async () => waiting.shift() ?? [], async () => false)
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const answered = await session.ask(fakeClient([use('notes', { action: 'append', text: 'x' }), 'A1'], []), { page: 1, questions: [q('Q')] }, noEmit)
+      if (!answered.ok) throw new Error(answered.message)
+      expect(answered.value.map((m) => m.actions?.map((a) => a.kind) ?? m.text)).toEqual(['Q', ['notes-kept'], '换个写法', 'A1'])
+    })
+
+    it('applies an approved change to the notes as they are by then, or not at all', async () => {
+      const pdf = tmpPdf()
+      writeFileSync(notesPathFor(pdf), '甲\n乙\n')
+      const meanwhile = ['新\n甲\n乙\n', '全都换了\n']
+      const session = approving(pdf, async () => {
+        writeFileSync(notesPathFor(pdf), meanwhile.shift() ?? '')
+        return true
+      })
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      const edit = (to: string, from: string) => use('notes', { action: 'edit', patch: `@@\n-${from}\n+${to}` })
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient([edit('丙', '乙'), 'A1'], seen), { page: 1, questions: [q('Q')] }, noEmit)
+      expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('新\n甲\n丙\n')
+      await session.ask(fakeClient([edit('丁', '丙'), 'A2'], seen), { page: 1, questions: [q('Q')] }, noEmit)
+      expect(lastResults(seen[3])[0]).toMatchObject({ is_error: true })
+      expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('全都换了\n')
+    })
+
+    it('lets the notes be read but not changed while a page is explained', async () => {
+      const pdf = tmpPdf()
+      writeFileSync(notesPathFor(pdf), '原来的内容\n')
+      const session = approving(pdf, async () => {
+        throw new Error('asked')
+      })
+      const seen: SeenRequest[] = []
+      const made = await session.generatePage(fakeClient([use('notes', { action: 'read' }), use('notes', { action: 'append', text: 'x' }), 'E1'], seen), page(1), noEmit)
+      expect(made.ok).toBe(true)
+      expect(lastResults(seen[1])[0].content).toBe('原来的内容\n')
+      expect(lastResults(seen[2])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('讲解课件时不能') })
+      expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('原来的内容\n')
+    })
+
     it('rejects a call without a known action', async () => {
       const pdf = tmpPdf()
       const { session } = Session.open(pdf, config())
@@ -1334,7 +1453,7 @@ describe('Session', () => {
 
     it('saves the reader\'s edits, keeping what the model appended meanwhile', async () => {
       const pdf = tmpPdf()
-      const { session } = Session.open(pdf, config())
+      const { session } = { session: approving(pdf, async () => true) }
       expect(session.saveNotes({ text: '我写的', base: '' })).toEqual({ ok: true, value: { text: '我写的', kept: true } })
       // The model appends while the editor still holds the earlier text plus new typing.
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
@@ -1591,6 +1710,30 @@ describe('Session', () => {
     const changed = Session.open(pdf, config())
     expect(changed.result.state.status).toBe('pdf-changed')
     expect(await changed.session.generatePage(fakeClient(['x'], []), page(2), noEmit)).toMatchObject({ ok: false })
+  })
+
+  it('only reads a file of a later format, and never writes to it', async () => {
+    const pdf = tmpPdf()
+    const file = storePathFor(pdf)
+    const first = Session.open(pdf, config()).session
+    await first.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+    await first.ask(fakeClient(['A1'], []), { page: 1, questions: [q('Q1')] }, noEmit)
+    const later = readFileSync(file, 'utf8').replace('"version":3', '"version":4') + '{"type":"something-new"}\n'
+    writeFileSync(file, later)
+
+    const { session, result } = Session.open(pdf, config())
+    expect(result.state).toMatchObject({ status: 'newer', trunk: [{ text: 'E1' }], branches: { 1: [{ text: 'Q1' }, { text: 'A1' }] } })
+    const seen: SeenRequest[] = []
+    const tried = [
+      await session.generatePage(fakeClient(['x'], seen), page(2), noEmit),
+      await session.ask(fakeClient(['x'], seen), { page: 1, questions: [q('Q')] }, noEmit),
+      session.deleteQuestion({ page: 1, questionId: result.state.branches[1][0].id }),
+      session.removeExplanation({ page: 1, following: false }),
+      session.skipPage({ page: 2, skip: true, total: 2 }),
+    ]
+    expect(tried.map((r) => r.ok)).toEqual([false, false, false, false, false])
+    expect(seen).toEqual([])
+    expect(readFileSync(file, 'utf8')).toBe(later)
   })
 
   it('archives the old file on reset and starts fresh', async () => {

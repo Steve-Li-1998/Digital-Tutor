@@ -68,6 +68,8 @@ const PATHS: Record<string, ReactElement> = {
       <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" />
     </>
   ),
+  'undo-step': <><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></>,
+  'redo-step': <><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></>,
   x: <><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>,
   settings: (
     <>

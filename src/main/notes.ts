@@ -27,23 +27,6 @@ export function writeNotes(path: string, text: string): void {
   renameSync(temp, path)
 }
 
-/** The notes with `addition` put at the end as a block of its own. */
-export function appendTo(current: string, addition: string): string {
-  const added = addition.trim()
-  if (!added) throw new Error('要追加的内容是空的。')
-  const before = current.trimEnd()
-  return `${before}${before ? '\n\n' : ''}${added}\n`
-}
-
-/** The notes with the one place that reads `oldText` changed to `newText`. Throws when that place is not exactly one. */
-export function replaceIn(current: string, oldText: string, newText: string): string {
-  if (!oldText) throw new Error('没有给出要替换的原文。')
-  const first = current.indexOf(oldText)
-  if (first < 0) throw new Error('笔记里找不到这段原文。请先读取笔记，按其中的原样文字给出要替换的部分。')
-  if (current.indexOf(oldText, first + 1) >= 0) throw new Error('这段原文在笔记里出现了不止一次。请多带一些上下文，使它只匹配一处。')
-  return current.slice(0, first) + newText + current.slice(first + oldText.length)
-}
-
 /**
  * What to save when the reader's editor sends `mine`, having started from
  * `base`, while the file now holds `disk`. Usually `disk` is still `base`.

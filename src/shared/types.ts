@@ -8,8 +8,11 @@ import type { LocaleSetting } from './i18n'
  */
 export interface StoreHeader {
   type: 'header'
-  /** 2: files that may hold segments, summaries and tool rounds. */
-  version: 1 | 2
+  /**
+   * The format of the file, see `STORE_VERSION`. 2: may hold segments, summaries and tool rounds. 3: also pages
+   * left out, replies that were broken off, and questions that joined a reply while it was being written.
+   */
+  version: number
   /** Written by earlier versions, when every reply came from Anthropic. Each reply now says its own API (`meta.api_type`). */
   provider?: 'anthropic'
   /** Request parameters that shape the output; reused when the file is continued. */
@@ -123,9 +126,22 @@ export interface Source {
   quotes?: string[]
 }
 
-/** One use of a tool, as the interface names it. */
+/** One place in the notes the model wants to change, with the lines around it. */
+export interface NotesHunk {
+  /** The heading it stands under, when that is not among the lines. */
+  heading: string | null
+  lines: Array<{ op: ' ' | '-' | '+'; text: string }>
+}
+
+/** A change of the notes the reader is asked to approve. */
+export interface NotesChange {
+  action: 'append' | 'edit'
+  hunks: NotesHunk[]
+}
+
+/** One use of a tool, as the interface names it. `notes-kept`: a change of the notes that was not made. */
 export interface ToolAction {
-  kind: 'page' | 'search' | 'fetch' | 'notes-read' | 'notes-write' | 'time'
+  kind: 'page' | 'search' | 'fetch' | 'notes-read' | 'notes-write' | 'notes-kept' | 'time'
   /** The page number, the search words, or the address; empty for the notes and the clock. */
   detail: string
 }
@@ -194,7 +210,11 @@ export interface QaView extends ReplyView {
   failed?: string
 }
 
-export type OpenStatus = 'new' | 'ok' | 'pdf-changed'
+/**
+ * `newer`: written by a later version of the app than this one, which may not understand all of it.
+ * `older`: of an earlier format, and converting it did not work.
+ */
+export type OpenStatus = 'new' | 'ok' | 'pdf-changed' | 'newer' | 'older'
 
 export interface DocState {
   pdfPath: string
@@ -461,6 +481,11 @@ export interface TutorApi {
    * when the editor's text could not be combined and was not saved.
    */
   saveNotes(args: { text: string; base: string }): Promise<ApiResult<{ text: string; kept: boolean }>>
+  /**
+   * Registers how the reader is asked about a change the model wants to make to the notes, while it answers a
+   * question of `page`. Nothing is written unless this resolves with true. Stopping the answer counts as a no.
+   */
+  onApproveNotes(ask: (page: number, change: NotesChange) => Promise<boolean>): () => void
   /** Called when the model changed the notes. */
   onNotesChanged(listener: (text: string) => void): () => void
   /** After a `stale-thinking` refusal: records that the refused part of the conversation goes on without that thinking. */

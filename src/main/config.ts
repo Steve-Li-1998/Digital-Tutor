@@ -73,14 +73,17 @@ const NOTES_RULE = '只在学生明确要求时才写入或修改笔记（例如
 
 const NOTES = {
   name: NOTES_TOOL,
-  description: `学生为这份课件记的笔记（一个 Markdown 文件）。学生也会直接编辑它，所以修改前先用 read 读取最新内容。action 决定做什么：read 读取全文；append 把 text 追加到末尾；edit 把 old_text 这段原文替换成 new_text，用于修改、删除（new_text 留空）或在中间插入（new_text 写成原文加上要插入的内容）。不能整篇重写。公式用 $...$ 和 $$...$$。${NOTES_LINKS}${NOTES_RULE}`,
+  description: `学生为这份课件记的笔记（一个 Markdown 文件）。学生也会直接编辑它，所以修改前先用 read 读取最新内容。action 决定做什么：read 读取全文；append 把 text 追加到末尾；edit 按 patch 修改、删除或在中间插入，一次可以改多处。append 和 edit 会先把改动给学生看，学生批准后才写入，结果会说明是否批准；所以直接调用，不用先在回答里征求同意。同一次要做的修改放在一个 patch 里。公式用 $...$ 和 $$...$$。${NOTES_LINKS}${NOTES_RULE}`,
   input_schema: {
     type: 'object' as const,
     properties: {
       action: { type: 'string' as const, enum: ['read', 'append', 'edit'], description: '要做的事。' },
       text: { type: 'string' as const, description: 'append 时：要追加的 Markdown 内容。' },
-      old_text: { type: 'string' as const, description: 'edit 时：笔记里要被替换的原文，逐字一致，并且只出现一次。' },
-      new_text: { type: 'string' as const, description: 'edit 时：替换成的内容；留空表示删除这段原文。' },
+      patch: {
+        type: 'string' as const,
+        description:
+          'edit 时：要做的改动。每处改动以单独一行 @@ 开头，其余每行的第一个字符说明这一行：空格是不变的行，- 是删除的行，+ 是新增的行，后面紧跟原文（列表项“- 甲”不变时写成“ - 甲”，删除时写成“-- 甲”）。不写行号，靠不变的行和删除的行定位：它们要与笔记逐字一致、前后相连，并且在笔记里只出现一次；有重复时多带几行，或在 @@ 后面写上所在的标题，只在那一节里找。例如：\n@@ ## 学习率\n 常用的取值：\n-0.1\n+0.01',
+      },
     },
     required: ['action'],
   },
@@ -168,6 +171,11 @@ export const STOPPED_NOTE = '（读者在这里中断了回答。）'
 
 /** Stands where an error broke an answer off. */
 export const FAILED_NOTE = '（回答在这里因为出错中断了，不是读者中断的。）'
+
+/** Tells the model that the reader did not want a change of the notes. */
+export const NOTES_REFUSED = '学生没有批准这次修改，笔记没有变。不要原样再提交一次；请继续回答，不清楚学生想怎么改时就问。'
+/** Tells the model that notes are not written while the pages are explained: nobody is there to approve it. */
+export const NOTES_CLOSED = '讲解课件时不能修改笔记，笔记没有变。请继续讲解这一页。'
 
 /** The result of a tool the reader's stop left without one. */
 export const STOPPED_TOOL = '读者中断了回答，这个工具没有执行完。'

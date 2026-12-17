@@ -1,11 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { costOf, formatCost } from '../../../shared/pricing'
-import type { ImageAttachment, PageView, QaView, Question as SentQuestion, ReplyUsage, ReplyView, ToolAction } from '../../../shared/types'
+import type { ImageAttachment, NotesChange, PageView, QaView, Question as SentQuestion, ReplyUsage, ReplyView, ToolAction } from '../../../shared/types'
 import { imageFiles, sameImages, toAttachment } from '../images'
 import { ImageStrip } from './ImageStrip'
 import { Icon } from './Icon'
 import { composeQuestion, inlineQuote, parseQuestion, selectionToText, type QuoteItem } from '../quote'
 import { Markdown } from './Markdown'
+import { NotesApproval } from './NotesApproval'
 import { t } from '../i18n'
 import { SelectionToolbar } from './SelectionToolbar'
 
@@ -20,6 +21,8 @@ export interface LiveQuestion extends LiveReply {
   questionImages: ImageAttachment[]
   /** What came before in the same run: the questions this one joined, each with what was answered by then. */
   earlier: LiveQuestion[]
+  /** A change of the notes the answer waits for. */
+  approval?: { change: NotesChange; decide: (approved: boolean) => void }
 }
 
 /** The questions waiting in the box, as far as the window has to do with them. */
@@ -147,7 +150,7 @@ export function AiPanel(props: Props) {
   useEffect(() => {
     const el = scrollRef.current
     if (el && follow.current) el.scrollTop = el.scrollHeight
-  }, [asking, liveHere?.text, liveHere?.thinking, liveHere?.earlier.length, qa.length])
+  }, [asking, liveHere?.text, liveHere?.thinking, liveHere?.earlier.length, liveHere?.approval, qa.length])
 
   // The explanation and questions of the page, or the notes of the whole PDF.
   const [tab, setTab] = useState<'explain' | 'notes'>('explain')
@@ -240,6 +243,8 @@ export function AiPanel(props: Props) {
       </div>
 
       <SelectionToolbar containerRef={scrollRef} scope=".markdown" canAsk={props.canAsk} onAsk={props.onQuote} />
+
+      {liveQuestion?.approval && <NotesApproval page={liveQuestion.page} change={liveQuestion.approval.change} onDecide={liveQuestion.approval.decide} />}
 
       <Composer
         page={page}
@@ -494,7 +499,7 @@ function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDe
               </div>
             )}
             {/* Of several questions sent together only the last is followed by the answer. */}
-            {(part === live || part.parts) && <Reply reply={part} streaming={part === live} unfinished />}
+            {(part === live || part.parts) && <Reply reply={part} streaming={part === live && !part.approval} unfinished />}
           </React.Fragment>
         ))}
       {error && <p className="error-text">{error}</p>}
@@ -757,6 +762,7 @@ function actionNotes(actions: ToolAction[]): Array<{ icon: string; text: string;
     if (action.kind === 'time') notes.push({ icon: 'clock', text: t('查询了当前时间') })
     if (action.kind === 'notes-read') notes.push({ icon: 'pencil', text: t('读取了笔记') })
     if (action.kind === 'notes-write') notes.push({ icon: 'pencil', text: t('修改了笔记') })
+    if (action.kind === 'notes-kept') notes.push({ icon: 'pencil', text: t('笔记没有修改') })
     if (action.kind === 'search') notes.push({ icon: 'search', text: t('搜索了“{query}”', { query: action.detail }) })
     if (action.kind === 'fetch') {
       let host = action.detail

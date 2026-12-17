@@ -17,6 +17,10 @@ export const en: Dictionary = {
   '{label}（拖动调整，双击恢复默认）': '{label} (drag to resize, double-click to reset)',
 
   // Notices
+  '这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。':
+    'These explanations were written by a newer version of Digital Tutor. To avoid damage they are read-only for now; update the app to go on.',
+  '这份讲解是旧格式，没能转换成新格式。文件没有改动，目前为只读。':
+    'These explanations are in an older format and could not be converted. The file has not been changed; it is read-only for now.',
   '课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。':
     'The PDF was changed after its explanations were written, so they may no longer match it. It is read-only for now.',
   重新生成: 'Regenerate',
@@ -29,8 +33,8 @@ export const en: Dictionary = {
   '这一页的讲解生成后才能提问': 'Questions can be asked once this page has been explained',
   '第 {p} 页渲染失败：{msg}': 'Page {p} could not be rendered: {msg}',
   '笔记没有保存：{message}': 'The notes were not saved: {message}',
-  'AI 刚刚修改了笔记，已载入它修改后的内容；你最后输入的几个字没有保存。':
-    'The AI has just changed the notes, and its version has been loaded. The last few characters you typed were not saved.',
+  '笔记在别处被修改过，已载入文件里的最新内容。你刚才的改动没有保存，点撤销可以找回。':
+    'The notes were changed elsewhere, and what is in the file now has been loaded. Your latest change was not saved; Undo brings it back.',
 
   // Questions before something is done
   '接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。':
@@ -80,6 +84,10 @@ export const de: Dictionary = {
   '{label}（拖动调整，双击恢复默认）': '{label} (ziehen zum Anpassen, Doppelklick setzt zurück)',
 
   // Notices
+  '这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。':
+    'Diese Erklärungen stammen aus einer neueren Version von Digital Tutor. Damit nichts beschädigt wird, sind sie vorerst schreibgeschützt; nach einem Update der App geht es weiter.',
+  '这份讲解是旧格式，没能转换成新格式。文件没有改动，目前为只读。':
+    'Diese Erklärungen haben ein älteres Format und konnten nicht umgewandelt werden. Die Datei wurde nicht verändert; sie ist vorerst schreibgeschützt.',
   '课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。':
     'Das PDF wurde geändert, nachdem die Erklärungen erstellt wurden; sie passen möglicherweise nicht mehr dazu. Es ist vorerst schreibgeschützt.',
   重新生成: 'Neu erstellen',
@@ -92,8 +100,8 @@ export const de: Dictionary = {
   '这一页的讲解生成后才能提问': 'Fragen sind möglich, sobald diese Seite erklärt ist',
   '第 {p} 页渲染失败：{msg}': 'Seite {p} konnte nicht dargestellt werden: {msg}',
   '笔记没有保存：{message}': 'Die Notizen wurden nicht gespeichert: {message}',
-  'AI 刚刚修改了笔记，已载入它修改后的内容；你最后输入的几个字没有保存。':
-    'Die KI hat die Notizen soeben geändert; ihre Fassung wurde geladen. Die letzten von Ihnen eingegebenen Zeichen wurden nicht gespeichert.',
+  '笔记在别处被修改过，已载入文件里的最新内容。你刚才的改动没有保存，点撤销可以找回。':
+    'Die Notizen wurden an anderer Stelle geändert; der aktuelle Inhalt der Datei wurde geladen. Ihre letzte Änderung wurde nicht gespeichert; mit „Rückgängig“ holen Sie sie zurück.',
 
   // Questions before something is done
   '接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的工具设置下生成的（程序的工具更新过，或这份课件生成于加入工具之前）。':

@@ -103,6 +103,14 @@ export const en: Dictionary = {
   查询了当前时间: 'Checked the current time',
   读取了笔记: 'Read the notes',
   修改了笔记: 'Changed the notes',
+  笔记没有修改: 'The notes were not changed',
+  批准笔记的修改: 'Approve a change to the notes',
+  'AI 想在笔记末尾添加内容': 'The AI wants to add to the end of the notes',
+  'AI 想修改笔记': 'The AI wants to change the notes',
+  '第 {page} 页的回答': 'Answer on page {page}',
+  '想说明怎么改，先在下面发送，再点拒绝。': 'To say what you want instead, send it below first, then decline.',
+  拒绝: 'Decline',
+  批准: 'Approve',
   '搜索了“{query}”': 'Searched for “{query}”',
   '读取了 {host}': 'Read {host}',
   '正在思考…': 'Thinking…',
@@ -155,6 +163,8 @@ export const en: Dictionary = {
   对选中的文字: 'For the selected text',
 
   // Notes.
+  撤销: 'Undo',
+  重做: 'Redo',
   笔记的显示方式: 'How the notes are shown',
   预览: 'Preview',
   编辑: 'Edit',
@@ -170,8 +180,6 @@ export const en: Dictionary = {
   '还没有笔记。': 'No notes yet.',
   '点“编辑”自己写，或者在下面的提问框里让 AI 帮你记，例如“把这一页的要点记到笔记里”。':
     'Click “Edit” to write them yourself, or ask the AI in the question box below to take notes for you, for example “Write the key points of this page into the notes”.',
-  'AI 正在回答，可能会修改笔记，回答结束后才能继续编辑。':
-    'The AI is answering and may change the notes; you can go on editing once the answer is finished.',
 
   // The prompt-cache clock.
   '这里上次的请求从缓存读取 {read} tokens，写入 {write}。':
@@ -305,6 +313,14 @@ export const de: Dictionary = {
   查询了当前时间: 'Aktuelle Uhrzeit abgefragt',
   读取了笔记: 'Notizen gelesen',
   修改了笔记: 'Notizen geändert',
+  笔记没有修改: 'Notizen nicht geändert',
+  批准笔记的修改: 'Änderung der Notizen genehmigen',
+  'AI 想在笔记末尾添加内容': 'Die KI möchte etwas an die Notizen anhängen',
+  'AI 想修改笔记': 'Die KI möchte die Notizen ändern',
+  '第 {page} 页的回答': 'Antwort auf Seite {page}',
+  '想说明怎么改，先在下面发送，再点拒绝。': 'Was anders sein soll, erst unten senden, dann ablehnen.',
+  拒绝: 'Ablehnen',
+  批准: 'Genehmigen',
   '搜索了“{query}”': 'Nach „{query}“ gesucht',
   '读取了 {host}': '{host} gelesen',
   '正在思考…': 'Denkt nach …',
@@ -358,6 +374,8 @@ export const de: Dictionary = {
   对选中的文字: 'Für den markierten Text',
 
   // Notes.
+  撤销: 'Rückgängig',
+  重做: 'Wiederholen',
   笔记的显示方式: 'Darstellung der Notizen',
   预览: 'Vorschau',
   编辑: 'Bearbeiten',
@@ -373,8 +391,6 @@ export const de: Dictionary = {
   '还没有笔记。': 'Noch keine Notizen.',
   '点“编辑”自己写，或者在下面的提问框里让 AI 帮你记，例如“把这一页的要点记到笔记里”。':
     'Klicken Sie auf „Bearbeiten“, um selbst zu schreiben, oder bitten Sie die KI unten im Fragefeld, für Sie mitzuschreiben, zum Beispiel: „Schreib die Kernpunkte dieser Seite in die Notizen“.',
-  'AI 正在回答，可能会修改笔记，回答结束后才能继续编辑。':
-    'Die KI antwortet gerade und ändert möglicherweise die Notizen; Sie können erst weiterbearbeiten, wenn die Antwort abgeschlossen ist.',
 
   // The prompt-cache clock.
   '这里上次的请求从缓存读取 {read} tokens，写入 {write}。':

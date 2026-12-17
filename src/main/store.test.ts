@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, appendFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { StoreHeader } from '../shared/types'
 import {
-  appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, storePathFor, threadOf, trunkReplies,
+  STORE_VERSION, UPGRADES, appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, storePathFor, threadOf, trunkReplies, upgradeStore, type StoreRecord,
 } from './store'
 
 const header: StoreHeader = {
@@ -150,5 +150,61 @@ describe('tree queries', () => {
   it('a trunk chain never contains branch messages', () => {
     const s = sample()
     expect(chainTo(s.all, s.a2.id)).toEqual([s.sys, s.u1, s.a1, s.u2, s.a2])
+  })
+})
+
+describe('upgradeStore', () => {
+  const write = (version: number): { path: string; text: string } => {
+    const path = tmpFile()
+    const text = [{ ...header, version }, { type: 'kind', old: 1 }, { type: 'kind', old: 2 }].map((r) => JSON.stringify(r) + '\n').join('')
+    writeFileSync(path, text)
+    return { path, text }
+  }
+  const files = (path: string): string[] => readdirSync(dirname(path)).sort()
+  const read = (path: string): StoreRecord[] => readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as StoreRecord)
+  const steps = {
+    3: (records: StoreRecord[]) => records.map(({ old, ...rest }) => (old ? { ...rest, middle: old } : rest)),
+    4: (records: StoreRecord[]) => records.map(({ middle, ...rest }) => (middle ? { ...rest, now: middle } : rest)),
+  }
+
+  it('has a step for every format since 3', () => {
+    for (let version = 3; version < STORE_VERSION; version++) expect(UPGRADES[version]).toBeTypeOf('function')
+  })
+  it('converts step by step and keeps the file as it was in a folder of its own', () => {
+    const { path, text } = write(3)
+    expect(upgradeStore(path, 5, steps)).toBe(true)
+    expect(read(path)).toEqual([{ ...header, version: 5 }, { type: 'kind', now: 1 }, { type: 'kind', now: 2 }])
+    const old = join(dirname(path), '.old')
+    expect(files(path)).toEqual(['.old', 'lecture.tutor.jsonl'])
+    expect(readdirSync(old)).toEqual(['lecture.v3.tutor.jsonl'])
+    expect(readFileSync(join(old, 'lecture.v3.tutor.jsonl'), 'utf8')).toBe(text)
+    // Done once.
+    expect(upgradeStore(path, 5, steps)).toBe(false)
+    expect(readdirSync(old)).toHaveLength(1)
+    // One that is there already is not written over.
+    const other = text.replace('"old":1', '"old":9')
+    writeFileSync(path, other)
+    expect(upgradeStore(path, 5, steps)).toBe(true)
+    expect(readdirSync(old)).toHaveLength(2)
+    expect(readdirSync(old).map((name) => readFileSync(join(old, name), 'utf8')).sort()).toEqual([text, other].sort())
+  })
+  it('leaves files of formats 1 and 2, of this format and of later ones alone', () => {
+    for (const version of [1, 2, 5, 6]) {
+      const { path, text } = write(version)
+      expect(upgradeStore(path, 5, steps)).toBe(false)
+      expect(readFileSync(path, 'utf8')).toBe(text)
+      expect(files(path)).toHaveLength(1)
+    }
+    expect(upgradeStore(tmpFile(), 5, steps)).toBe(false)
+  })
+  it('changes nothing when a step fails or is missing', () => {
+    const broken = { 3: steps[3], 4: (): StoreRecord[] => { throw new Error('broken') } }
+    const unfit: Array<typeof UPGRADES> = [broken, { 3: steps[3] }, { 3: () => [], 4: steps[4] }]
+    for (const upgrades of unfit) {
+      const { path, text } = write(3)
+      expect(() => upgradeStore(path, 5, upgrades)).toThrow()
+      expect(readFileSync(path, 'utf8')).toBe(text)
+      expect(files(path)).toHaveLength(1)
+    }
   })
 })

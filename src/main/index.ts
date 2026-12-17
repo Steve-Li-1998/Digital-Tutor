@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Entry } from '@napi-rs/keyring'
 import type {
   Effort,
-  ApiResult, DocState, SegmentState, ImageAttachment, ModelInfo, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
+  ApiResult, DocState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
 import { envKey, makeBackend, type Backend, unusable } from './backend'
 import { classifyError, noKey } from './claude'
@@ -220,7 +220,30 @@ function takeWaiting(pane: Pane, page: number): Promise<Question[]> {
   })
 }
 
+// A change of the notes waits for the reader, for as long as it takes.
+const approvals = new Map<number, (approved: boolean) => void>()
+let approvalSeq = 0
+
+function approveNotes(pane: Pane, page: number, change: NotesChange, signal: AbortSignal): Promise<boolean> {
+  if (pane.window.isDestroyed() || signal.aborted) return Promise.resolve(false)
+  const id = ++approvalSeq
+  return new Promise((resolve) => {
+    const no = (): void => done(false)
+    const done = (approved: boolean): void => {
+      approvals.delete(id)
+      signal.removeEventListener('abort', no)
+      if (!pane.window.isDestroyed()) pane.window.removeListener('closed', no)
+      resolve(approved)
+    }
+    approvals.set(id, done)
+    signal.addEventListener('abort', no)
+    pane.window.once('closed', no)
+    send(pane, 'approveNotes', { id, page, change })
+  })
+}
+
 function registerIpc(): void {
+  ipcMain.on('notesApproved', (_e, args: { id: number; approved: boolean }) => approvals.get(args.id)?.(args.approved === true))
   ipcMain.on('waitingTaken', (_e, args: { id: number; questions: Question[] }) => takes.get(args.id)?.(args.questions))
 
 
@@ -276,6 +299,7 @@ function registerIpc(): void {
         (page) => renderPage(pane, page),
         (text) => send(pane, 'notesChanged', text),
         (page) => takeWaiting(pane, page),
+        (page, change, signal) => approveNotes(pane, page, change, signal),
       )
       pane.session = opened.session
       const paused = opensPaused(opened.result.state.trunk.length, settings.get().generation.autoStart)

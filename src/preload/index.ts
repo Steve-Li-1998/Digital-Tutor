@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { SettingsView, StreamEvent, TutorApi } from '../shared/types'
+import type { NotesChange, SettingsView, StreamEvent, TutorApi } from '../shared/types'
 
 const api: TutorApi = {
   chooseModel: () => ipcRenderer.invoke('chooseModel'),
@@ -32,6 +32,15 @@ const api: TutorApi = {
     const handler = (_event: unknown, text: string): void => listener(text)
     ipcRenderer.on('notesChanged', handler)
     return () => ipcRenderer.removeListener('notesChanged', handler)
+  },
+  onApproveNotes: (ask) => {
+    const handler = (_event: unknown, request: { id: number; page: number; change: NotesChange }): void => {
+      void ask(request.page, request.change)
+        .catch(() => false)
+        .then((approved) => ipcRenderer.send('notesApproved', { id: request.id, approved }))
+    }
+    ipcRenderer.on('approveNotes', handler)
+    return () => ipcRenderer.removeListener('approveNotes', handler)
   },
   onSettingsChanged: (listener) => {
     const handler = (_event: unknown, view: SettingsView): void => listener(view)

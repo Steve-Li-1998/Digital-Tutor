@@ -1,5 +1,6 @@
-import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { basename, dirname, join } from 'node:path'
 import type { Lane, StoreHead, StoreSkips, StoreHeader, StoreLine } from '../shared/types'
 
 /** `lecture.pdf` -> `lecture.tutor.jsonl`, next to the PDF. */
@@ -15,6 +16,61 @@ export interface LoadedStore {
   /** The pages generation leaves out. */
   skipped: Set<number>
 }
+
+/**
+ * The format this app writes. Raised only when an app that knows the format before would misread a file or
+ * lose something of it: such an app opens the file read-only. With every raise goes an entry in `UPGRADES`.
+ */
+export const STORE_VERSION = 3
+
+/** A line of a file as it was parsed, whatever format it has. */
+export type StoreRecord = Record<string, unknown>
+
+/**
+ * How a file gets from one format to the next: the entry under 3 turns the lines of a file of format 3 into
+ * those of format 4. The number in the header is changed by `upgradeStore`. Formats 1 and 2 are not converted;
+ * their files are read, and added to, as they are.
+ */
+export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => StoreRecord[]>> = {}
+
+/**
+ * Brings a file of an earlier format to the one this app writes, step by step. The file as it was goes to the
+ * folder `.old` beside it, as `lecture.v3.tutor.jsonl`. Returns whether it was converted; throws when that does not work, and the file is then
+ * as it was.
+ */
+export function upgradeStore(path: string, target: number = STORE_VERSION, upgrades = UPGRADES): boolean {
+  if (!existsSync(path)) return false
+  const text = readFileSync(path, 'utf8')
+  let records: StoreRecord[] = []
+  for (const line of text.split('\n')) {
+    try {
+      if (line.trim()) records.push(JSON.parse(line) as StoreRecord)
+    } catch {
+      // A write that was cut off: see `loadStore`.
+    }
+  }
+  const from = (records as unknown[]).find(isHeader)?.version
+  if (from === undefined || from < 3 || from >= target) return false
+  for (let version = from; version < target; version++) {
+    const upgrade = upgrades[version]
+    if (!upgrade) throw new Error(`No upgrade from format ${version}.`)
+    records = upgrade(records).map((record) => (isHeader(record) ? { ...record, version: version + 1 } : record))
+  }
+  if (!records.some(isHeader)) throw new Error('The upgrade lost the header.')
+  const temp = `${path}.tmp`
+  writeFileSync(temp, records.map((record) => JSON.stringify(record) + '\n').join(''), 'utf8')
+  // Copied, not moved: at no moment is there no file in its place.
+  const folder = join(dirname(path), '.old')
+  mkdirSync(folder, { recursive: true })
+  const name = basename(path).replace(/\.tutor\.jsonl$/, '')
+  const kept = join(folder, `${name}.v${from}.tutor.jsonl`)
+  copyFileSync(path, existsSync(kept) ? join(folder, `${name}.v${from}.${stamp()}.tutor.jsonl`) : kept, constants.COPYFILE_EXCL)
+  renameSync(temp, path)
+  return true
+}
+
+/** The time as it stands in the name of a backup. */
+const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-')
 
 /**
  * Reads a context file. A line that does not parse is skipped: the only way
@@ -93,7 +149,7 @@ export function newLine(parent: string | null, lane: Lane, page: number | null, 
 /** Moves a context file out of the way instead of deleting it. Returns the backup path. */
 export function archiveStore(path: string): string | null {
   if (!existsSync(path)) return null
-  const backup = `${path}.${new Date().toISOString().replace(/[:.]/g, '-')}.bak`
+  const backup = `${path}.${stamp()}.bak`
   renameSync(path, backup)
   return backup
 }

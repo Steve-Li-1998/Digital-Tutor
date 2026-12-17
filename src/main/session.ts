@@ -5,21 +5,22 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type {
   Effort, ReplyUsage,
   ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, Question, Source, StoreHeader, StoreLine, StreamEvent,
-  SegmentState, SummarySettings,
+  NotesChange, SegmentState, SummarySettings,
 } from '../shared/types'
 import { hasNativeFetch, hasNativeSearch, type Backend } from './backend'
 import { actionOf, classifyError, isAssistant, isStaleThinking, keepable, questionContent, toDisplay, type FailureCode } from './claude'
 import { t } from './i18n'
 import { Stopped, apiOf, replyOf } from './replies'
 import {
-  NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
+  NOTES_CLOSED, NOTES_REFUSED, NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
   FAILED_NOTE, MORE_ASKED, STOPPED_NOTE, STOPPED_TOOL, MAX_TOOL_ROUNDS, REQUEST, SUMMARY_INTRO, isFetchTool, isSearchTool, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { urlKey } from '../shared/citations'
 import { formatHits, formatPage, sourcesIn, type SearchHit } from './sources'
-import { MAX_NOTES_READ, appendTo, mergeSave, notesPathFor, readNotes, replaceIn, writeNotes } from './notes'
+import { MAX_NOTES_READ, mergeSave, notesPathFor, readNotes, writeNotes } from './notes'
+import { appendTo, applyPatch } from './notesPatch'
 import {
-  appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, skipsRecord, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf,
+  STORE_VERSION, appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, skipsRecord, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf, upgradeStore,
   pagesIn, trunkReplies, type Segment,
 } from './store'
 
@@ -30,6 +31,9 @@ export type PageRenderer = (page: number) => Promise<string | null>
 
 /** Hands over what the reader wrote for a page while its answer is being worked on. It is then no longer waiting. */
 export type TakeWaiting = (page: number) => Promise<Question[]>
+
+/** Asks the reader whether the model may change the notes. Resolves with false once `signal` aborts. */
+export type ApproveNotes = (page: number, change: NotesChange, signal: AbortSignal) => Promise<boolean>
 
 /** Whether a line is a question of the reader's. Every other line of a thread is part of a reply. */
 const isQuestion = (line: StoreLine): boolean => roleOf(line) === 'user' && !line.meta.step
@@ -117,7 +121,7 @@ export class Session {
   private asking = false
   /** Settles when the question being answered is done with. */
   private answering: Promise<unknown> = Promise.resolve()
-  /** The file could not be written: it lacks messages that are here, and is written whole next time. */
+  /** The file is written whole next time: it could not be written and lacks messages that are here. */
   private behind = false
   private readonly aborter = new AbortController()
   /** Stops only the page being explained right now; questions are not affected. */
@@ -138,6 +142,7 @@ export class Session {
     /** Told the new text whenever the model changed the notes. */
     private readonly onNotes: (text: string) => void,
     private readonly takeWaiting: TakeWaiting,
+    private readonly approveNotes: ApproveNotes,
   ) {}
 
   /** The time messages are stamped with. */
@@ -156,15 +161,23 @@ export class Session {
     renderPage: PageRenderer = async () => null,
     onNotes: (text: string) => void = () => {},
     takeWaiting: TakeWaiting = async () => [],
+    approveNotes: ApproveNotes = async () => false,
   ): { session: Session; result: OpenResult } {
     const data = readFileSync(pdfPath)
     const sha256 = createHash('sha256').update(data).digest('hex')
-    const session = new Session(pdfPath, storePathFor(pdfPath), sha256, config, onUsage, renderPage, onNotes, takeWaiting)
+    const session = new Session(pdfPath, storePathFor(pdfPath), sha256, config, onUsage, renderPage, onNotes, takeWaiting, approveNotes)
     session.load()
     return { session, result: { state: session.state(), pdfData: new Uint8Array(data), paused: false, notes: readNotes(session.notesPath) } }
   }
 
   private load(): void {
+    let converted = true
+    try {
+      upgradeStore(this.storePath)
+    } catch (error) {
+      console.error('The context file could not be converted:', error)
+      converted = false
+    }
     const { header, lines, heads, skipped } = loadStore(this.storePath)
     this.skipped = skipped
     this.header = header
@@ -172,13 +185,15 @@ export class Session {
     this.heads = heads
     this.totalPages = header?.pdf.pages ?? 0
     if (!header) this.status = 'new'
+    else if (header.version > STORE_VERSION) this.status = 'newer'
+    else if (!converted) this.status = 'older'
     else if (header.pdf.sha256 !== this.sha256) this.status = 'pdf-changed'
     else this.status = 'ok'
   }
 
-  /** A context made for another version of the PDF can be read but not continued. */
+  /** A context made for another version of the PDF, or by a later version of the app, can be read but not continued. */
   private get readonly(): boolean {
-    return this.status === 'pdf-changed'
+    return this.status === 'pdf-changed' || this.status === 'newer' || this.status === 'older'
   }
 
   state(): DocState {
@@ -232,7 +247,8 @@ export class Session {
 
   /** A reply as the interface shows it: its last message, with the page-viewing messages before it folded in. */
   private display(line: StoreLine): ReturnType<typeof toDisplay> {
-    const view = toDisplay(line, stepsBefore(this.lines, line))
+    const results = line.meta.step ? this.lines.find((l) => l.parent === line.id && l.meta.step && !isAssistant(l)) : undefined
+    const view = toDisplay(line, stepsBefore(this.lines, line), results)
     // A cache entry lives from the start of the request that used it, not from the end of the reply: the time
     // of the message the request ended with (the page or question, or what the tools handed back).
     if (view.cache) view.cache.at = this.lines.find((l) => l.id === line.parent)?.at ?? view.cache.at
@@ -330,7 +346,7 @@ export class Session {
   private startRecords(pages: number): Start {
     const header: StoreHeader = {
       type: 'header',
-      version: 2,
+      version: STORE_VERSION,
       request: REQUEST,
       pdf: { sha256: this.sha256, pages },
       createdAt: new Date().toISOString(),
@@ -418,9 +434,11 @@ export class Session {
     visible: StoreLine[],
     web: WebTools,
     signal: AbortSignal,
+    /** The page whose question is being answered; null while pages are explained. */
+    asked: number | null,
   ): Promise<Anthropic.ToolResultBlockParam> {
     if (call.name === VIEW_PAGE_TOOL) return this.viewPage(call, visible)
-    if (call.name === NOTES_TOOL) return this.useNotes(call)
+    if (call.name === NOTES_TOOL) return this.useNotes(call, asked, signal)
     if (call.name === TIME_TOOL) return { type: 'tool_result', tool_use_id: call.id, content: describeTime(new Date()) }
     const input = (call.input ?? {}) as { query?: unknown; count?: unknown; url?: unknown }
     const count = Number.isFinite(Number(input.count)) && input.count != null ? Math.round(Number(input.count)) : null
@@ -442,9 +460,9 @@ export class Session {
     }
   }
 
-  /** Answers a call of the notes tool. Reading and writing happen in one go, so calls cannot interleave. */
-  private useNotes(call: { id: string; name: string; input: unknown }): Anthropic.ToolResultBlockParam {
-    const input = (call.input ?? {}) as { action?: unknown; text?: unknown; old_text?: unknown; new_text?: unknown }
+  /** Answers a call of the notes tool. A change is shown to the reader first, and written only with their yes. */
+  private async useNotes(call: { id: string; input: unknown }, asked: number | null, signal: AbortSignal): Promise<Anthropic.ToolResultBlockParam> {
+    const input = (call.input ?? {}) as { action?: unknown; text?: unknown; patch?: unknown }
     const action = input.action
     const text = (value: unknown): string => (typeof value === 'string' ? value : '')
     try {
@@ -454,10 +472,16 @@ export class Session {
         const shown = current.length > MAX_NOTES_READ ? `${current.slice(0, MAX_NOTES_READ)}\n\n（笔记较长，后面的内容已省略。）` : current
         return { type: 'tool_result', tool_use_id: call.id, content: current.trim() ? shown : '笔记还是空的。' }
       }
-      const next = action === 'append' ? appendTo(current, text(input.text)) : replaceIn(current, text(input.old_text), text(input.new_text))
+      if (asked === null) throw new Error(NOTES_CLOSED)
+      const work = (notes: string) => (action === 'append' ? appendTo(notes, text(input.text)) : applyPatch(notes, text(input.patch)))
+      const approved = await this.approveNotes(asked, work(current).change, signal)
+      if (signal.aborted) throw new Error(STOPPED_TOOL)
+      if (!approved) throw new Error(NOTES_REFUSED)
+      // The file can have been changed in another editor while the reader was deciding.
+      const { text: next, places } = work(readNotes(this.notesPath))
       writeNotes(this.notesPath, next)
       this.onNotes(next)
-      return { type: 'tool_result', tool_use_id: call.id, content: action === 'append' ? '已追加到笔记末尾。' : '已修改笔记。' }
+      return { type: 'tool_result', tool_use_id: call.id, content: action === 'append' ? '已追加到笔记末尾。' : `已修改笔记。改动的地方现在是这样，请核对，不对就再改：\n\n${places}` }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       return { type: 'tool_result', tool_use_id: call.id, is_error: true, content: message }
@@ -1040,11 +1064,26 @@ export class Session {
         if (lane !== 'summary') {
           for (const call of calls) {
             const action = actionOf(call)
-            if (action) emit({ lane, page, kind: 'action', action })
+            // Whether the notes are changed is only known once the reader has decided.
+            if (action && action.kind !== 'notes-write') emit({ lane, page, kind: 'action', action })
           }
         }
         // The model can ask for several things in one reply; they run side by side and go back together, in its order.
-        const results = await Promise.all(calls.map((call) => this.runTool(call, chain, web, signal)))
+        // Only the uses of the notes wait for one another: each change is made to what the one before it left.
+        let notes: Promise<unknown> = Promise.resolve()
+        const results = await Promise.all(
+          calls.map((call) => {
+            const run = () => this.runTool(call, chain, web, signal, lane === 'branch' ? page : null)
+            if (call.name !== NOTES_TOOL) return run()
+            const used = notes.then(run).then((result) => {
+              const action = actionOf(call, result.is_error === true)
+              if (lane !== 'summary' && action && action.kind !== 'notes-read') emit({ lane, page, kind: 'action', action })
+              return result
+            })
+            notes = used
+            return used
+          }),
+        )
         // What the reader wrote meanwhile goes along with the results.
         const more = lane === 'branch' && !signal.aborted ? await this.takeWaiting(page) : []
         const handed = newLine(line.id, lane, page, { role: 'user', content: more.length ? [...results, { type: 'text', text: MORE_ASKED }] : results })

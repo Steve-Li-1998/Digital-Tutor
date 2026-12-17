@@ -41,6 +41,7 @@ import { SettingsPage } from './components/SettingsPage'
 import { Thumbnails } from './components/Thumbnails'
 import { Viewer } from './components/Viewer'
 import { NotesPanel } from './components/NotesPanel'
+import { changed, redone, startHistory, undone, type NotesHistory } from './notesHistory'
 import { Splitter } from './components/Splitter'
 import { AI_RANGE, DEFAULT_LAYOUT, THUMBS_RANGE, fitLayout, type Layout } from './layout'
 import { PageLinkContext } from './pageLink'
@@ -95,53 +96,93 @@ export function App() {
   const changeLayout = (change: Partial<Layout>): void => setLayout((current) => ({ ...current, ...change }))
   const clampTo = (value: number, [low, high]: readonly [number, number]): number => Math.min(high, Math.max(low, Math.round(value)))
 
-  // The notes of the open PDF. `base` is what the file held when the editor last agreed with it.
-  const [notes, setNotes] = useState('')
+  // The notes are saved by one request after the other: each says what it took the file to hold (`base`).
+  const [notes, setNotes] = useState(() => startHistory(''))
   const [notesNotice, setNotesNotice] = useState<string | null>(null)
-  const notesState = useRef({ base: '', text: '', timer: 0 as number | undefined })
+  const notesState = useRef({ base: '', history: notes, timer: undefined as number | undefined, saving: Promise.resolve() })
 
   const loadNotes = (text: string): void => {
     window.clearTimeout(notesState.current.timer)
-    notesState.current = { base: text, text, timer: undefined }
-    setNotes(text)
+    notesState.current = { base: text, history: startHistory(text), timer: undefined, saving: Promise.resolve() }
+    setNotes(notesState.current.history)
   }
 
-  // Typing is saved shortly after it stops. If the model changed the file meanwhile, see saveNotes in the main process.
-  const editNotes = (text: string): void => {
+  const showNotes = (history: NotesHistory): void => {
+    notesState.current.history = history
+    setNotes(history)
+  }
+
+  /** Writes to the file what is not in it yet. If it was changed there meanwhile, see saveNotes in the main process. */
+  const saveNotes = (): Promise<void> => {
     const state = notesState.current
-    state.text = text
-    setNotes(text)
+    window.clearTimeout(state.timer)
+    state.timer = undefined
+    state.saving = state.saving.then(async () => {
+      const text = state.history.now
+      if (text === state.base) return
+      const result = await window.tutor.saveNotes({ text, base: state.base })
+      // Another document is shown by now.
+      if (state !== notesState.current) return
+      if (!result.ok) return setNotesNotice(t('笔记没有保存：{message}', { message: result.message }))
+      state.base = result.value.text
+      // Typed more since: the next save carries it. Otherwise show what is on disk now.
+      if (state.history.now !== text) return
+      if (!result.value.kept) setNotesNotice(t('笔记在别处被修改过，已载入文件里的最新内容。你刚才的改动没有保存，点撤销可以找回。'))
+      showNotes(changed(state.history, result.value.text, false, Date.now()))
+    }).catch((error: unknown) => setNotesNotice(t('笔记没有保存：{message}', { message: error instanceof Error ? error.message : String(error) })))
+    return state.saving
+  }
+
+  // Typing is saved shortly after it stops.
+  const editNotes = (text: string, typed: boolean): void => {
+    const state = notesState.current
+    showNotes(changed(state.history, text, typed, Date.now()))
     setNotesNotice(null)
     window.clearTimeout(state.timer)
-    state.timer = window.setTimeout(() => {
-      state.timer = undefined
-      void window.tutor.saveNotes({ text, base: state.base }).then((result) => {
-        if (!result.ok) return setNotesNotice(t('笔记没有保存：{message}', { message: result.message }))
-        state.base = result.value.text
-        // Typed more since: the next save carries it. Otherwise show what is on disk now.
-        if (state.text !== text) return
-        if (!result.value.kept) setNotesNotice(t('AI 刚刚修改了笔记，已载入它修改后的内容；你最后输入的几个字没有保存。'))
-        if (result.value.text !== text) {
-          state.text = result.value.text
-          setNotes(result.value.text)
-        }
-      })
-    }, 300)
+    state.timer = window.setTimeout(() => void saveNotes(), 300)
+  }
+
+  const stepNotes = (step: (history: NotesHistory) => NotesHistory): string => {
+    showNotes(step(notesState.current.history))
+    setNotesNotice(null)
+    void saveNotes()
+    return notesState.current.history.now
   }
 
   // The model changed the notes. Unsaved typing is kept: its save combines the two.
   useEffect(
     () =>
       window.tutor.onNotesChanged((text) => {
-        if (notesState.current.timer === undefined && notesState.current.text === notesState.current.base) loadNotes(text)
+        const state = notesState.current
+        if (state.history.now !== state.base) return
+        state.base = text
+        showNotes(changed(state.history, text, false, Date.now()))
       }),
+    [],
+  )
+
+  // The model wants to change the notes: the answer waits until the reader has decided.
+  useEffect(
+    () =>
+      window.tutor.onApproveNotes(
+        (on, change) =>
+          new Promise((resolve) => {
+            const decide = (approved: boolean): void => {
+              setLiveQuestion((prev) => prev && { ...prev, approval: undefined })
+              // What the reader has just typed is in the file before the change is made to it.
+              if (approved) void saveNotes().finally(() => resolve(true))
+              else resolve(false)
+            }
+            setLiveQuestion((prev) => (prev && prev.page === on ? { ...prev, approval: { change, decide } } : prev))
+          }),
+      ),
     [],
   )
 
   // Number of generated pages, readable by the generation loop without re-running it.
   const trunkReach = useRef(0)
 
-  const readonly = doc?.status === 'pdf-changed'
+  const readonly = doc !== null && doc.status !== 'new' && doc.status !== 'ok'
   const numPages = pdf?.numPages ?? 0
   // Caching goes with the profile in use: each API has its own lifetimes.
   const activeProfile = settings?.profiles.find((p) => p.id === settings.activeProfileId)
@@ -187,6 +228,7 @@ export function App() {
     gen.current.token += 1
     gen.current.opening = true
     try {
+      await saveNotes()
       const result = await window.tutor.openDocument(path)
       if (!result.ok) {
         setOpenError(result.message)
@@ -700,7 +742,19 @@ export function App() {
 
   const notice = (
     <>
-      {readonly && (
+      {(doc?.status === 'newer' || doc?.status === 'older') && (
+        <div className="notice">
+          <Icon name="alert" size={16} />
+          <div>
+            <p>
+              {doc.status === 'newer'
+                ? t('这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。')
+                : t('这份讲解是旧格式，没能转换成新格式。文件没有改动，目前为只读。')}
+            </p>
+          </div>
+        </div>
+      )}
+      {doc?.status === 'pdf-changed' && (
         <div className="notice">
           <Icon name="alert" size={16} />
           <div>
@@ -860,11 +914,12 @@ export function App() {
           notice={notice}
           notes={
             <NotesPanel
-              text={notes}
+              text={notes.now}
               onChange={editNotes}
+              onUndo={notes.past.length ? () => stepNotes(undone) : null}
+              onRedo={notes.future.length ? () => stepNotes(redone) : null}
               fileName={(doc?.name ?? '').replace(/\.pdf$/i, '') + '.notes.md'}
               page={page}
-              locked={liveQuestion !== null}
               notice={notesNotice}
             />
           }
