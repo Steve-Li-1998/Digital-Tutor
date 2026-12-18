@@ -47,9 +47,17 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
     if (effort !== active.effort) void onEffort(effort, active.effortEnabled)
   }
 
-  // The model field takes typing on the left; the arrow on the right opens the fetched list.
+  // The model field takes typing on the left, which opens the fetched list at the models that match; the
+  // arrow on the right opens all of it.
   const [listOpen, setListOpen] = useState(false)
+  const [filtering, setFiltering] = useState(false)
+  // The entry the arrow keys are on. -1: none, and Enter takes what was typed.
+  const [at, setAt] = useState(-1)
+  const listRef = useRef<HTMLUListElement>(null)
   useEffect(() => setListOpen(false), [open, active.id, active.model])
+  useEffect(() => {
+    listRef.current?.querySelector('.at')?.scrollIntoView({ block: 'nearest' })
+  }, [at])
 
   useEffect(() => {
     if (!open) return
@@ -80,6 +88,11 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
   const options = !active.model || models.some((m) => m.id === active.model)
     ? models
     : [{ id: active.model, name: active.model }, ...models]
+  // Every word typed has to be somewhere in the name, in any order.
+  const words = manual.toLowerCase().split(/\s+/).filter(Boolean)
+  const shown = filtering ? options.filter((m) => words.every((word) => m.id.toLowerCase().includes(word))) : options
+  // What Enter would take: the entry the arrow keys are on, or else what was typed.
+  const entered = listOpen && shown[at] ? shown[at].id : manual.trim()
 
   return (
     <div className="picker" ref={rootRef}>
@@ -111,14 +124,38 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
               <input
                 value={manual}
                 disabled={switching}
-                onChange={(e) => setManual(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Enter') return
-                  setListOpen(false)
-                  void select(active.id, manual)
+                onChange={(e) => {
+                  setManual(e.target.value)
+                  setFiltering(true)
+                  setListOpen(true)
+                  setAt(-1)
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    if (!listOpen) {
+                      setFiltering(false)
+                      setListOpen(true)
+                    } else if (shown.length) setAt(e.key === 'ArrowDown' ? (at + 1) % shown.length : (at <= 0 ? shown.length : at) - 1)
+                  } else if (e.key === 'Escape' && listOpen) {
+                    // Closes the list only, not the whole popover.
+                    e.stopPropagation()
+                    setListOpen(false)
+                  } else if (e.key === 'Enter') {
+                    setListOpen(false)
+                    void select(active.id, entered)
+                  }
+                }}
+                // The name in the field is there to be replaced: typing starts a new one.
+                onFocus={(e) => e.target.select()}
                 // Leaving the field without pressing Enter keeps the model in use.
-                onBlur={() => setManual(active.model)}
+                onBlur={() => {
+                  setManual(active.model)
+                  setListOpen(false)
+                }}
+                role="combobox"
+                aria-expanded={listOpen}
+                aria-autocomplete="list"
                 spellCheck={false}
                 aria-label={t('模型')}
                 title={t('可以直接输入模型名，按回车使用')}
@@ -127,7 +164,11 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
                 className="model-combo-arrow"
                 // Keeps the text field from losing focus (and resetting) first.
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setListOpen((v) => !v)}
+                onClick={() => {
+                  setFiltering(false)
+                  setAt(-1)
+                  setListOpen((v) => !v)
+                }}
                 disabled={switching || list?.state !== 'ok'}
                 aria-label={t('从列表选择模型')}
                 aria-expanded={listOpen}
@@ -145,11 +186,14 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
                   <Icon name="refresh" size={13} />
                 </button>
                   {listOpen && list?.state === 'ok' && (
-                <ul className="model-list" role="listbox" aria-label={t('模型列表')}>
-                  {options.map((m) => (
+                // Pressing in the list must not take the focus from the field: that would close the list before the click.
+                <ul className="model-list" role="listbox" aria-label={t('模型列表')} ref={listRef} onMouseDown={(e) => e.preventDefault()}>
+                  {shown.length === 0 && <li className="model-list-none">{t('没有匹配的模型')}</li>}
+                  {shown.map((m, i) => (
                     <li key={m.id} role="option" aria-selected={m.id === active.model}>
                       <button
-                        className={m.id === active.model ? 'on' : undefined}
+                        tabIndex={-1}
+                        className={[m.id === active.model ? 'on' : '', i === at ? 'at' : ''].join(' ').trim() || undefined}
                         onClick={() => {
                           setListOpen(false)
                           void select(active.id, m.id)
@@ -190,7 +234,7 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
             <span className="effort-value">{active.effortEnabled ? effort : t('默认')}</span>
           </div>
 
-          {manual.trim() !== active.model && manual.trim() !== '' && <p className="picker-note">{t('按回车使用“{model}”。', { model: manual.trim() })}</p>}
+          {entered !== active.model && entered !== '' && <p className="picker-note">{t('按回车使用“{model}”。', { model: entered })}</p>}
           {list?.state === 'error' && <p className="picker-note">{t('没能获取模型列表：{message} 可以手动填写模型名。', { message: list.message })}</p>}
           <p className="picker-note muted">{t('换模型后，已有的讲解和问答保持不变，之后生成的内容由新模型接着写。')}</p>
         </div>

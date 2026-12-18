@@ -135,6 +135,7 @@ export const en: Dictionary = {
   模型: 'Model',
   '可以直接输入模型名，按回车使用': 'You can type a model name and press Enter to use it',
   从列表选择模型: 'Choose a model from the list',
+  没有匹配的模型: 'No model matches',
   没能获取模型列表: 'Could not fetch the model list',
   '正在获取模型列表…': 'Fetching the model list…',
   重新获取模型列表: 'Fetch the model list again',
@@ -346,6 +347,7 @@ export const de: Dictionary = {
   '可以直接输入模型名，按回车使用':
     'Sie können einen Modellnamen direkt eingeben und mit der Eingabetaste übernehmen',
   从列表选择模型: 'Modell aus der Liste wählen',
+  没有匹配的模型: 'Kein passendes Modell',
   没能获取模型列表: 'Modellliste konnte nicht abgerufen werden',
   '正在获取模型列表…': 'Modellliste wird abgerufen …',
   重新获取模型列表: 'Modellliste erneut abrufen',
