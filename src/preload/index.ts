@@ -6,7 +6,6 @@ const api: TutorApi = {
   newWindow: () => ipcRenderer.invoke('newWindow'),
   showWindow: () => ipcRenderer.invoke('showWindow'),
   translation: () => ipcRenderer.invoke('translation'),
-  importLayout: (args) => ipcRenderer.invoke('importLayout', args),
   translatePage: (args) => ipcRenderer.invoke('translatePage', args),
   analyseLayout: (args) => ipcRenderer.invoke('analyseLayout', args),
   cancelLayout: () => ipcRenderer.invoke('cancelLayout'),

@@ -436,8 +436,6 @@ export interface TutorApi {
   newWindow(): Promise<void>
   /** The translation of the PDF in this window, as far as there is one. */
   translation(): Promise<ApiResult<TranslationState>>
-  /** Lets the reader pick the result of a layout analysis (MinerU's JSON or archive) for the PDF, which is kept as it is. Null: nothing was picked. */
-  importLayout(args: { numPages: number }): Promise<ApiResult<TranslationState | null>>
   /**
    * Has MinerU's service analyse the PDF in this window, which uploads it there, and takes the layout it
    * answers with. Progress comes through `onLayoutProgress`.

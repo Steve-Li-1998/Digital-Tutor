@@ -170,6 +170,11 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .tr-block { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; pointer-events: auto; user-select: text; cursor: text; }
 .tr-text { width: 100%; min-width: 0; line-height: 1.18; overflow-wrap: anywhere; font-family: inherit; }
 .tr-text .katex { font-size: 1em; }
+.tr-text .katex-display { margin: 0; }
+.tr-block.table { justify-content: flex-start; }
+.tr-block.table table { width: 100%; border-collapse: collapse; table-layout: auto; }
+.tr-block.table :is(td, th) { padding: 0.3em 0.5em; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); vertical-align: middle; text-align: left; line-height: 1.25; }
+.tr-block.table tr:first-child :is(td, th), .tr-block.table th { font-weight: 600; }
 .tr-block.original { background: transparent !important; box-shadow: none !important; pointer-events: none; }
 .tr-block.original .tr-text { visibility: hidden; }
 .tr-layer.ctrl .tr-block { pointer-events: auto; cursor: pointer; }

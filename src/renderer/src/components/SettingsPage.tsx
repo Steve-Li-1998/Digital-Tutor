@@ -625,7 +625,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                     placeholder={saved ? t('已保存，留空则不修改') : mineruKey === null ? t('保存后将清除已保存的密钥') : t('在 mineru.net 的 API 管理页申请')}
                   />
                   <small className="muted">
-                    {t('令牌保存在系统凭据管理器里，不会写入设置文件。只有在你点“用 MinerU 解析”时，课件才会上传到 MinerU 的服务器；不填令牌也可以导入已经解析好的结果文件。')}
+                    {t('令牌保存在系统凭据管理器里，不会写入设置文件。只有在你点“用 MinerU 解析”时，课件才会上传到 MinerU 的服务器；每份课件只需要解析一次。')}
                   </small>
                 </label>
                 {saved && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { coloursOf, evenSizes, splitFormulas } from './translation'
+import { coloursOf, evenSizes, readTable, splitFormulas } from './translation'
 
 const pixels = (...runs: Array<[number, [number, number, number]]>): Uint8ClampedArray =>
   new Uint8ClampedArray(runs.flatMap(([count, [r, g, b]]) => Array.from({ length: count }, () => [r, g, b, 255]).flat()))
@@ -32,5 +32,34 @@ describe('coloursOf', () => {
   it('falls back on black or white when no ink can be told', () => {
     expect(coloursOf(pixels([100, [250, 250, 250]])).ink).toBe('rgb(20, 20, 20)')
     expect(coloursOf(pixels([100, [30, 30, 30]])).ink).toBe('rgb(245, 245, 245)')
+  })
+})
+
+describe('readTable', () => {
+  const cell = (parts: unknown[], more: object = {}): object => ({ head: false, columns: 1, rows: 1, parts, ...more })
+  it('reads rows and cells with their text and formulas', () => {
+    expect(readTable('<table><tr><td>属性</td><td>解析雅可比 <eq>J_A</eq></td></tr><tr><td>需要转换吗？</td><td>是：<eq>\\dot{\\phi}_e = \\text{欧拉角的时间导数}</eq></td></tr></table>')).toEqual([
+      [cell([{ text: '属性' }]), cell([{ text: '解析雅可比 ' }, { formula: 'J_A' }])],
+      [cell([{ text: '需要转换吗？' }]), cell([{ text: '是：' }, { formula: '\\dot{\\phi}_e = \\text{欧拉角的时间导数}' }])],
+    ])
+  })
+  it('keeps how far a cell spans and which cells are headings', () => {
+    expect(readTable('<table><thead><tr><th colspan="2">标题</th></tr></thead><tbody><tr><td rowspan=3>甲</td><td>乙</td></tr></tbody></table>')).toEqual([
+      [cell([{ text: '标题' }], { head: true, columns: 2 })],
+      [cell([{ text: '甲' }], { rows: 3 }), cell([{ text: '乙' }])],
+    ])
+  })
+  it('takes a less-than sign in a formula for what it is, and reads entities', () => {
+    expect(readTable('<table><tr><td><eq>a < b</eq></td><td>x &lt; y &amp; z<br>次行</td></tr></table>')).toEqual([
+      [cell([{ formula: 'a < b' }]), cell([{ text: 'x < y & z' }, { text: '\n' }, { text: '次行' }])],
+    ])
+  })
+  it('lets nothing but the table through', () => {
+    const rows = readTable('<table><tr><td onclick="x()"><img src=x onerror="alert(1)"><script>alert(2)</script><b>粗体</b></td></tr></table>')
+    expect(rows).toEqual([[cell([{ text: 'alert(2)' }, { text: '粗体' }])]])
+    expect(readTable('没有表格')).toBeNull()
+  })
+  it('reads a table whose tags were not closed', () => {
+    expect(readTable('<table><tr><td>甲<td>乙<tr><td>丙')).toEqual([[cell([{ text: '甲' }]), cell([{ text: '乙' }])], [cell([{ text: '丙' }])]])
   })
 })

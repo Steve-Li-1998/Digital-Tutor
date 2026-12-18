@@ -1,46 +1,11 @@
-import { deflateRawSync } from 'node:zlib'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { analysisPathFor, layoutFor, saveAnalysis } from './translation'
+import { zipOf } from './zipOf'
 import type { LayoutProgress } from '../shared/types'
 import { analyse, layoutIn, zipEntries, type MinerUTexts } from './mineru'
-
-/** A ZIP archive of the given files, packed (deflate) or stored as they are. */
-function zipOf(files: Record<string, string>, packed = true): Uint8Array {
-  const parts: Buffer[] = []
-  const directory: Buffer[] = []
-  let offset = 0
-  for (const [name, text] of Object.entries(files)) {
-    const raw = Buffer.from(text)
-    const data = packed ? deflateRawSync(raw) : raw
-    const local = Buffer.alloc(30)
-    local.writeUInt32LE(0x04034b50, 0)
-    local.writeUInt16LE(packed ? 8 : 0, 8)
-    local.writeUInt32LE(data.length, 18)
-    local.writeUInt32LE(raw.length, 22)
-    local.writeUInt16LE(Buffer.byteLength(name), 26)
-    const central = Buffer.alloc(46)
-    central.writeUInt32LE(0x02014b50, 0)
-    central.writeUInt16LE(packed ? 8 : 0, 10)
-    central.writeUInt32LE(data.length, 20)
-    central.writeUInt32LE(raw.length, 24)
-    central.writeUInt16LE(Buffer.byteLength(name), 28)
-    central.writeUInt32LE(offset, 42)
-    parts.push(local, Buffer.from(name), data)
-    directory.push(central, Buffer.from(name))
-    offset += 30 + Buffer.byteLength(name) + data.length
-  }
-  const dir = Buffer.concat(directory)
-  const end = Buffer.alloc(22)
-  end.writeUInt32LE(0x06054b50, 0)
-  end.writeUInt16LE(Object.keys(files).length, 8)
-  end.writeUInt16LE(Object.keys(files).length, 10)
-  end.writeUInt32LE(dir.length, 12)
-  end.writeUInt32LE(offset, 16)
-  return new Uint8Array(Buffer.concat([...parts, dir, end]))
-}
 
 const middle = JSON.stringify({
   pdf_info: [{ page_size: [100, 100], para_blocks: [{ type: 'text', bbox: [10, 10, 50, 20], lines: [{ bbox: [10, 10, 50, 20], spans: [{ type: 'text', content: 'Jacobian', bbox: [10, 10, 50, 20] }] }] }] }],
@@ -125,15 +90,15 @@ describe('analyse', () => {
   })
 })
 
-describe('an analysis kept next to the PDF', () => {
-  it('is the archive as it came, and takes the place of an imported JSON', () => {
+describe('an analysis kept for the PDF', () => {
+  it('is the archive as it came, and takes the place of the one before', () => {
     const path = join(mkdtempSync(join(tmpdir(), 'tutor-mu-')), 'lecture.pdf')
-    saveAnalysis(path, new Uint8Array(Buffer.from(middle)))
-    expect(existsSync(analysisPathFor(path, 'json'))).toBe(true)
+    expect(layoutFor(path)).toBeNull()
+    saveAnalysis(path, zipOf({ 'layout.json': middle.replace('Jacobian', 'Before') }))
     const archive = zipOf({ 'full.md': '# x', 'images/a.jpg': 'not really a picture', 'layout.json': middle })
     expect(saveAnalysis(path, archive).layout?.[0].blocks[0].text).toBe('Jacobian')
-    expect(readFileSync(analysisPathFor(path, 'zip')).equals(Buffer.from(archive))).toBe(true)
-    expect(existsSync(analysisPathFor(path, 'json'))).toBe(false)
+    expect(readFileSync(analysisPathFor(path)).equals(Buffer.from(archive))).toBe(true)
+    expect(existsSync(analysisPathFor(path))).toBe(true)
     expect(layoutFor(path)?.[0].blocks[0].text).toBe('Jacobian')
   })
 })

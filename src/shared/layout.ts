@@ -4,15 +4,21 @@
 /** Left, top, right, bottom, each as a fraction of the page's width or height, from the top left corner. */
 export type Box = [number, number, number, number]
 
-/** One paragraph, heading or caption: a piece of text that is translated as a whole. */
+/**
+ * One piece of a page that is translated as a whole: a paragraph, heading or caption; a table; or a formula
+ * on a line of its own that has words in it.
+ */
 export interface LayoutBlock {
   /** Unique within the document, and the same every time the same analysis is read. */
   id: string
-  kind: 'title' | 'text'
+  kind: 'title' | 'text' | 'table' | 'formula'
   box: Box
   /** The boxes of its lines, top to bottom: the size of the writing is taken from them. */
   lines: Box[]
-  /** Its text, with formulas inside it as `$…$`. */
+  /**
+   * Its text, with formulas inside it as `$…$`. For a table: its HTML, with formulas as `<eq>…</eq>`. For a
+   * formula: its LaTeX.
+   */
   text: string
   /** It began with a list bullet, which is not part of `text`. */
   bullet: boolean
@@ -23,7 +29,10 @@ export interface PageLayout {
 }
 
 /** The blocks whose own text is not for translating: they are left as they stand on the page. */
-const LEFT_ALONE = new Set(['interline_equation', 'image_body', 'table_body', 'chart_body', 'code', 'code_body'])
+const LEFT_ALONE = new Set(['image_body', 'chart_body', 'code', 'code_body'])
+
+/** Words written inside a formula: `\text{if}` and its kin, holding two letters or more in a row. */
+const WORDS_IN_FORMULA = /\\(?:text[a-z]*|mbox|mathrm|operatorname)\s*\{[^{}]*\p{L}{2}[^{}]*\}/u
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const numbers = (value: unknown): number[] | null =>
@@ -37,8 +46,8 @@ const UNPRINTABLE = /[\u0000-\u0008\u000B-\u001F\uE000-\uF8FF\uFFFD]/gu
 /**
  * Reads the result of MinerU's analysis (its "middle" JSON: `pdf_info`, one entry per page) into one layout
  * per page. Null when the data is not of that form. Headers, footers and page numbers are not in it; neither
- * are formulas on their own line, tables, pictures and code, which stay as they are, and text without a
- * single letter, which has nothing to translate.
+ * are pictures and code, which stay as they are, formulas on their own line that hold no words, and text
+ * without a single letter, which has nothing to translate.
  */
 export function readMinerU(data: unknown): PageLayout[] | null {
   if (!isRecord(data) || !Array.isArray(data.pdf_info)) return null
@@ -59,6 +68,21 @@ export function readMinerU(data: unknown): PageLayout[] | null {
         const type = typeof block.type === 'string' ? block.type : ''
         const box = numbers(block.bbox)
         if (!box || LEFT_ALONE.has(type) || !Array.isArray(block.lines)) return
+        // A table comes as one piece of HTML, and a formula on its own line as one piece of LaTeX.
+        if (type === 'table_body' || type === 'interline_equation') {
+          const spans = block.lines.flatMap((line) => (isRecord(line) && Array.isArray(line.spans) ? line.spans : [])).filter(isRecord)
+          const add = (kind: 'table' | 'formula', text: string): void => {
+            blocks.push({ id: `${index + 1}-${blocks.length + 1}`, kind, box: fraction(box), lines: [], text, bullet: false })
+          }
+          if (type === 'table_body') {
+            const html = spans.find((span) => typeof span.html === 'string')?.html as string | undefined
+            if (html && /\p{L}/u.test(html.replace(/<eq>[\s\S]*?<\/eq>|<[^>]*>/g, ''))) add('table', html.trim())
+          } else {
+            const latex = spans.find((span) => span.type === 'interline_equation' && typeof span.content === 'string')?.content as string | undefined
+            if (latex && WORDS_IN_FORMULA.test(latex)) add('formula', latex.trim())
+          }
+          return
+        }
         const lines: Box[] = []
         const pieces: string[] = []
         for (const line of block.lines) {

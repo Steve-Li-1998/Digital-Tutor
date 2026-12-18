@@ -12,7 +12,7 @@ import { opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS } from './config'
 import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
-import { Untranslated, layoutOf, saveAnalysis, translatePage, translationState } from './translation'
+import { Untranslated, saveAnalysis, translatePage, translationState } from './translation'
 import { MINERU_URL, analyse } from './mineru'
 import { SettingsStore, type SecretStore, type StoredProfile } from './settings'
 import { LANGUAGE_NAMES } from '../shared/i18n'
@@ -271,30 +271,6 @@ function registerIpc(): void {
     const session = paneOf(e)?.session
     if (!session) return noSession()
     return { ok: true, value: translationState(session.pdfPath) }
-  })
-
-  ipcMain.handle('importLayout', async (e, args: { numPages: number }): Promise<ApiResult<TranslationState | null>> => {
-    const pane = paneOf(e)
-    if (!pane?.session) return noSession()
-    const picked = await dialog.showOpenDialog(pane.window, {
-      title: t('选择 MinerU 的解析结果'),
-      properties: ['openFile'],
-      filters: [{ name: 'MinerU', extensions: ['json', 'zip'] }],
-    })
-    const file = picked.filePaths[0]
-    if (picked.canceled || !file) return { ok: true, value: null }
-    try {
-      const data = readFileSync(file)
-      const layout = layoutOf(data)
-      if (!layout) return { ok: false, code: 'error', message: t('这个文件不是 MinerU 的解析结果（需要带版面信息的 JSON，或者它的结果压缩包）。') }
-      if (layout.length !== args.numPages) {
-        return { ok: false, code: 'error', message: t('解析结果有 {found} 页，这份课件有 {pages} 页，不是同一份文件。', { found: layout.length, pages: args.numPages }) }
-      }
-      // Kept as it is, under the PDF's name.
-      return { ok: true, value: saveAnalysis(pane.session.pdfPath, data) }
-    } catch (error) {
-      return failure(error)
-    }
   })
 
   ipcMain.handle('analyseLayout', async (e, args: { numPages: number }): Promise<ApiResult<TranslationState>> => {

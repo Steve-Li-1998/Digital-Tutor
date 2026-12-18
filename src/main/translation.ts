@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { readMinerU, type LayoutBlock, type PageLayout } from '../shared/layout'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import type { LayoutBlock, PageLayout } from '../shared/layout'
 import { fileFor, ready } from './files'
 import { layoutIn } from './mineru'
 import type { TranslationState } from '../shared/types'
@@ -10,7 +10,7 @@ import { newLine } from './store'
 import type { CacheSettings, Effort, ReplyUsage } from '../shared/types'
 
 // The translation of a PDF. Two files in the folder kept for the PDF hold it. One is what MinerU's analysis gave, kept as it
-// came (the archive from its service, or the JSON the reader imported): where the text sits is read out of it
+// came (the archive from its service): where the text sits is read out of it
 // whenever it is needed, so nothing of the analysis is lost and a better reading needs no new analysis. The
 // other holds, page by page, what each block says in the reader's language. Neither is part of what the
 // model is sent with the explanations: a translation is asked for in a request of its own.
@@ -20,42 +20,26 @@ export function translationPathFor(pdfPath: string): string {
   return fileFor(pdfPath, 'translation.json')
 }
 
-/** MinerU's analysis of a PDF: `mineru.zip` or `mineru.json` in the folder kept for it. */
-export function analysisPathFor(pdfPath: string, kind: 'zip' | 'json'): string {
-  return fileFor(pdfPath, `mineru.${kind}`)
-}
-
-/** The layout a file of MinerU's holds, an archive or a JSON. Null when it holds none. */
-export function layoutOf(data: Uint8Array): PageLayout[] | null {
-  // An archive begins with these two letters.
-  if (data[0] === 0x50 && data[1] === 0x4b) return layoutIn(data)
-  try {
-    return readMinerU(JSON.parse(new TextDecoder().decode(data)))
-  } catch {
-    return null
-  }
+/** MinerU's analysis of a PDF: `mineru.zip` in the folder kept for it, the archive as the service gave it. */
+export function analysisPathFor(pdfPath: string): string {
+  return fileFor(pdfPath, 'mineru.zip')
 }
 
 /** The layout of the PDF, from the analysis kept for it. Null when there is none. */
 export function layoutFor(pdfPath: string): PageLayout[] | null {
-  for (const kind of ['zip', 'json'] as const) {
-    const path = analysisPathFor(pdfPath, kind)
-    if (!existsSync(path)) continue
-    try {
-      const layout = layoutOf(readFileSync(path))
-      if (layout) return layout
-    } catch {
-      // Unreadable: as if it were not there.
-    }
+  const path = analysisPathFor(pdfPath)
+  if (!existsSync(path)) return null
+  try {
+    return layoutIn(readFileSync(path))
+  } catch {
+    // Unreadable: as if it were not there.
+    return null
   }
-  return null
 }
 
-/** Keeps an analysis for the PDF, as it is. It takes the place of the one before, of either kind. */
-export function saveAnalysis(pdfPath: string, data: Uint8Array): TranslationState {
-  const kind = data[0] === 0x50 && data[1] === 0x4b ? 'zip' : 'json'
-  writeFileSync(ready(analysisPathFor(pdfPath, kind)), data)
-  rmSync(analysisPathFor(pdfPath, kind === 'zip' ? 'json' : 'zip'), { force: true })
+/** Keeps the archive of an analysis for the PDF, as it is. It takes the place of the one before. */
+export function saveAnalysis(pdfPath: string, archive: Uint8Array): TranslationState {
+  writeFileSync(ready(analysisPathFor(pdfPath)), archive)
   return translationState(pdfPath)
 }
 
@@ -108,18 +92,26 @@ function savePage(pdfPath: string, page: number, translated: TranslatedPage): vo
 
 export const TRANSLATION_PROMPT = `You translate the text on one lecture slide into {language}.
 
-You get an image of the slide, and its text blocks as a JSON array of {"id", "text"}. The text was read from the slide by a program and may hold reading errors: the image shows what is really written.
+You get an image of the slide, and its text blocks as a JSON array of {"id", "text"}. The text was read from the slide by a program and may hold reading errors: the image shows what is really written. A block can also have a "kind": "table" (its text is the HTML of a table) or "formula" (its text is the LaTeX of a formula).
 
 Answer with one JSON object and nothing else: every id as a key, its translation as the value.
 
 - Translate the meaning in the wording a lecturer writing in {language} would use. Keep technical terms as they are commonly used in {language}; where a term is usually left in the original language, leave it.
-- Formulas are written between dollar signs: keep them exactly as they are, at the place where they belong in the translated sentence. Write no other LaTeX and no Markdown.
+- Formulas are written between dollar signs: keep them at the place where they belong in the translated sentence. Keep their LaTeX exactly as it is, except for words written inside commands like \\text{…}: translate those. Write no other LaTeX and no Markdown.
+- A table: give back the same HTML, tag for tag, with the text in its cells translated. Formulas in it stand between <eq> and </eq>, and follow the same rule as formulas between dollar signs. Use no other tags and no attributes the original did not have.
+- A formula: give back the same LaTeX with the words inside \\text{…} and the like translated, and nothing else changed. Names of functions and operators, such as rank or sin, stay as they are.
 - Keep the translation about as short as the original: it is put in the same place on the slide.
 - Give an empty string for a block that should stay as it is: one already in {language}, a name of a person or an institution, a citation, code, or text that makes no sense.`
 
 /** What is asked about one page: the blocks, numbered from 1 so the answer need not repeat their ids. */
 export function translationRequest(blocks: LayoutBlock[]): string {
-  return JSON.stringify(blocks.map((block, index) => ({ id: String(index + 1), text: block.text })))
+  return JSON.stringify(
+    blocks.map((block, index) => ({
+      id: String(index + 1),
+      ...(block.kind === 'table' || block.kind === 'formula' ? { kind: block.kind } : {}),
+      text: block.text,
+    })),
+  )
 }
 
 /**

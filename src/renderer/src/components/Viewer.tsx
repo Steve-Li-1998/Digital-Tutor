@@ -31,7 +31,6 @@ interface Props {
   /** The translation of the page in view. */
   translation: PageTranslation
   onTranslate: () => void
-  onImportLayout: () => void
   onDismissTranslationError: () => void
   /** MinerU's analysis of this PDF: whether there is a token for it, and how far a running one is. */
   mineru: { hasKey: boolean; progress: string | null }
@@ -60,7 +59,7 @@ const WHEEL_PAGE_GAP_MS = 350
 /** Between the two pages shown side by side; the same number is in styles.css (.page-pair). */
 const PAIR_GAP = 12
 
-export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, translation, onTranslate, onImportLayout, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings }: Props) {
+export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, translation, onTranslate, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings }: Props) {
   // The original on the left and the translation on the right, in place of one page that shows either.
   const [side, setSide] = useState(false)
   // The ways to get a layout, offered while there is none.
@@ -301,16 +300,6 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
                   <strong>{mineru.hasKey ? t('用 MinerU 解析') : t('用 MinerU 解析：先在设置里填写令牌')}</strong>
                   <small>{t('课件会上传到 MinerU 的服务器，通常需要一两分钟。')}</small>
                 </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setMenu(false)
-                    onImportLayout()
-                  }}
-                >
-                  <strong>{t('导入解析结果文件…')}</strong>
-                  <small>{t('已经在 MinerU 的网站或客户端解析过时，选它导出的 JSON 或结果压缩包。')}</small>
-                </button>
               </div>
             )}
           </span>
@@ -381,7 +370,8 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
             )}
           </div>
           {paired && (
-            <div className="page-sheet">
+            // Given its size here: the translation is measured against it before the page is drawn into it.
+            <div className="page-sheet" style={known && width > 0 ? { width, height: Math.round(width / shape.ratio) } : undefined}>
               <canvas ref={secondRef} />
               {has && known && coloured && blocks && translated && width > 0 && (
                 <TranslationLayer key={page} blocks={blocks} translated={translated} colours={coloured} height={width / shape.ratio} />

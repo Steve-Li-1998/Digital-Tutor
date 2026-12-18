@@ -655,14 +655,6 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [numPages, showSettings])
 
-  const importLayout = async (): Promise<void> => {
-    if (!pdf) return
-    setTranslateError(null)
-    const result = await window.tutor.importLayout({ numPages: pdf.numPages })
-    if (!result.ok) setTranslateError(result.message)
-    else if (result.value) setTranslation(result.value)
-  }
-
   // MinerU analyses the whole PDF once, which uploads it to the service.
   const analyseLayout = async (): Promise<void> => {
     if (!pdf || analysis) return
@@ -972,7 +964,6 @@ export function App() {
             error: translateError,
           }}
           onTranslate={() => void translatePage()}
-          onImportLayout={() => void importLayout()}
           onDismissTranslationError={() => setTranslateError(null)}
           mineru={{
             hasKey: settings?.mineruKey ?? false,

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { LayoutBlock } from '../shared/layout'
 import type { Backend, SendArgs } from './backend'
+import { zipOf } from './zipOf'
 import { analysisPathFor, layoutFor, readTranslation, saveAnalysis, translatePage, translationPathFor, translationRequest, translationState } from './translation'
 
 const block = (id: string, text: string): LayoutBlock => ({ id, kind: 'text', box: [0, 0, 1, 1], lines: [[0, 0, 1, 1]], text, bullet: false })
@@ -11,13 +12,13 @@ const blocks = [block('3-1', 'Forward Kinematics'), block('3-2', 'TU Dortmund'),
 const pdf = (): string => join(mkdtempSync(join(tmpdir(), 'tutor-tr-')), 'lecture.pdf')
 const third = ['Forward Kinematics', 'TU Dortmund', 'matrix $S(t)$ is anti symmetric']
 
-/** What MinerU gives for three pages: none, one and (by default) three paragraphs. */
+/** The archive MinerU gives for three pages: none, one and (by default) three paragraphs. */
 const analysis = (onThird: string[] = third): Uint8Array => {
   const page = (texts: string[]): object => ({
     page_size: [100, 100],
     para_blocks: texts.map((text) => ({ type: 'text', bbox: [0, 0, 100, 100], lines: [{ bbox: [0, 0, 100, 100], spans: [{ type: 'text', content: text, bbox: [0, 0, 100, 100] }] }] })),
   })
-  return new Uint8Array(Buffer.from(JSON.stringify({ pdf_info: [page([]), page(['Jacobian']), page(onThird)], _version_name: '3.4.4' })))
+  return zipOf({ 'full.md': '# lecture', 'layout.json': JSON.stringify({ pdf_info: [page([]), page(['Jacobian']), page(onThird)], _version_name: '3.4.4' }) })
 }
 
 /** A backend that answers every request with `text`, in Anthropic's form, and keeps what it was sent. */
@@ -41,6 +42,10 @@ describe('the answer to a translation request', () => {
   it('asks with short numbers in place of the ids', () => {
     expect(JSON.parse(translationRequest(blocks))).toEqual([{ id: '1', text: 'Forward Kinematics' }, { id: '2', text: 'TU Dortmund' }, { id: '3', text: 'matrix $S(t)$ is anti symmetric' }])
   })
+  it('says which blocks are tables and formulas', () => {
+    const special = [{ ...block('1-1', '<table><tr><td>Property</td></tr></table>'), kind: 'table' as const }, { ...block('1-2', 'x \\text{ if } y'), kind: 'formula' as const }]
+    expect(JSON.parse(translationRequest(special))).toEqual([{ id: '1', kind: 'table', text: '<table><tr><td>Property</td></tr></table>' }, { id: '2', kind: 'formula', text: 'x \\text{ if } y' }])
+  })
   it('is read by block id, also from inside a code fence', () => {
     expect(readTranslation('```json\n{"1": "正运动学", "2": "", "3": "矩阵 $S(t)$ 是反对称的"}\n```', blocks)).toEqual({ '3-1': '正运动学', '3-3': '矩阵 $S(t)$ 是反对称的' })
   })
@@ -61,7 +66,7 @@ describe('the translation file', () => {
     const path = pdf()
     const given = analysis()
     expect(saveAnalysis(path, given).layout?.map((p) => p.blocks.map((b) => b.text))).toEqual([[], ['Jacobian'], third])
-    expect(readFileSync(analysisPathFor(path, 'json')).equals(Buffer.from(given))).toBe(true)
+    expect(readFileSync(analysisPathFor(path)).equals(Buffer.from(given))).toBe(true)
     expect(layoutFor(path)?.[2].blocks).toEqual(blocks)
     // The translation file holds none of it.
     expect(existsSync(translationPathFor(path))).toBe(false)
@@ -112,7 +117,7 @@ describe('the translation file', () => {
     saveAnalysis(path, analysis())
     writeFileSync(translationPathFor(path), '{"version":1,')
     expect(translationState(path).pages).toEqual({})
-    writeFileSync(analysisPathFor(path, 'json'), '{"pdf_info":')
+    writeFileSync(analysisPathFor(path), 'PK not an archive')
     expect(translationState(path)).toEqual({ layout: null, pages: {} })
   })
 })

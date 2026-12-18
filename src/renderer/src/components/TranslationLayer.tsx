@@ -1,7 +1,7 @@
 import katex from 'katex'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { LayoutBlock } from '../../../shared/layout'
-import { evenSizes, splitFormulas, type BlockColours } from '../translation'
+import { evenSizes, readTable, splitFormulas, type BlockColours, type TableCell } from '../translation'
 
 interface Props {
   blocks: LayoutBlock[]
@@ -46,6 +46,8 @@ export function TranslationLayer({ blocks, translated, colours, height }: Props)
     () =>
       evenSizes(
         blocks.map((block) => {
+          // A table and a formula have no lines: they are sized by their room, and take no part in this.
+          if (block.kind === 'table' || block.kind === 'formula') return 0
           const heights = block.lines.map(([, top, , bottom]) => bottom - top).sort((a, b) => a - b)
           return heights.length ? heights[Math.floor(heights.length / 2)] : block.box[3] - block.box[1]
         }),
@@ -78,11 +80,25 @@ export function TranslationLayer({ blocks, translated, colours, height }: Props)
 /** The smallest the writing is made, as a share of the size of the original, before it is let run over. */
 const SMALLEST = 0.55
 
+const escaped = (text: string): string => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c)
+const formula = (latex: string, display = false): string => katex.renderToString(latex, { throwOnError: false, output: 'html', displayMode: display })
+const written = (parts: Array<{ text: string } | { formula: string }>): string =>
+  parts.map((part) => ('formula' in part ? formula(part.formula) : escaped(part.text).replaceAll('\n', '<br>'))).join('')
+
+/** A table as HTML made here, from nothing but its cells: what the model wrote is never markup on the page. */
+function tableHtml(rows: TableCell[][]): string {
+  const cell = (c: TableCell): string => {
+    const tag = c.head ? 'th' : 'td'
+    return `<${tag}${c.columns > 1 ? ` colspan="${c.columns}"` : ''}${c.rows > 1 ? ` rowspan="${c.rows}"` : ''}>${written(c.parts)}</${tag}>`
+  }
+  return `<table>${rows.map((row) => `<tr>${row.map(cell).join('')}</tr>`).join('')}</table>`
+}
+
 function Block({ block, text, colours, lineHeight, height, original, onToggle }: {
   block: LayoutBlock
   text: string
   colours: BlockColours | undefined
-  /** The height of a line of the original, in pixels. */
+  /** The height of a line of the original, in pixels. Nothing for a table or a formula. */
   lineHeight: number
   height: number
   original: boolean
@@ -90,23 +106,31 @@ function Block({ block, text, colours, lineHeight, height, original, onToggle }:
 }) {
   const [left, top, right, bottom] = block.box
   const boxHeight = (bottom - top) * height
-  const size = Math.max(4, lineHeight * 0.86)
   // A block standing in the middle of the page was centred; everything else starts at its left edge.
-  const centred = Math.abs((left + right) / 2 - 0.5) < 0.025 && left > 0.08
+  const centred = block.kind === 'formula' || (Math.abs((left + right) / 2 - 0.5) < 0.025 && left > 0.08)
 
+  const table = useMemo(() => (block.kind === 'table' ? readTable(text) : null), [block.kind, text])
   const html = useMemo(
     () =>
-      splitFormulas((block.bullet ? '• ' : '') + text)
-        .map((part) =>
-          'formula' in part
-            ? katex.renderToString(part.formula, { throwOnError: false, output: 'html' })
-            : part.text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c),
-        )
-        .join(''),
-    [block.bullet, text],
+      block.kind === 'table'
+        ? table ? tableHtml(table) : ''
+        : block.kind === 'formula'
+          ? formula(text, true)
+          : written(splitFormulas((block.bullet ? '• ' : '') + text)),
+    [block.kind, block.bullet, text, table],
   )
 
-  // Made smaller until it fits the room the original had, but not below what can still be read.
+  // How large the writing may be at most, and how small at least. Text is written about as large as the
+  // original, and made smaller only as far as can still be read. For a table and a formula nothing says how
+  // large the original was written: they get the largest size that fits their room.
+  const rows = table?.length ?? 1
+  const [largest, smallest] =
+    block.kind === 'table'
+      ? [Math.max(5, (boxHeight / rows) * 0.62), 4]
+      : block.kind === 'formula'
+        ? [Math.max(5, boxHeight * 0.7), 4]
+        : [Math.max(4, lineHeight * 0.86), Math.max(4, lineHeight * 0.86) * SMALLEST]
+
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = ref.current
@@ -115,25 +139,28 @@ function Block({ block, text, colours, lineHeight, height, original, onToggle }:
       el.style.fontSize = `${px}px`
       return el.scrollHeight <= boxHeight + 1 && el.scrollWidth <= el.clientWidth + 1
     }
-    if (fits(size)) return
-    let low = size * SMALLEST
-    let high = size
-    for (let i = 0; i < 7; i++) {
+    if (fits(largest)) return
+    let low = smallest
+    let high = largest
+    for (let i = 0; i < 8; i++) {
       const middle = (low + high) / 2
       if (fits(middle)) low = middle
       else high = middle
     }
     fits(low)
-  }, [html, size, boxHeight])
+  }, [html, largest, smallest, boxHeight])
 
+  // A table the model gave back as something else cannot be shown: the original stays.
+  if (!html) return null
+  const paper = colours?.paper ?? '#fff'
   return (
     <div
-      className={original ? 'tr-block original' : 'tr-block'}
+      className={`tr-block ${block.kind}${original ? ' original' : ''}`}
       style={{
         left: `${left * 100}%`, top: `${top * 100}%`, width: `${(right - left) * 100}%`, minHeight: boxHeight,
-        background: colours?.paper ?? '#fff', color: colours?.ink ?? '#111',
+        background: paper, color: colours?.ink ?? '#111',
         // A little beyond the box: the edges of letters reach past it.
-        boxShadow: `0 0 0 ${Math.max(1, lineHeight * 0.08)}px ${colours?.paper ?? '#fff'}`,
+        boxShadow: `0 0 0 ${Math.max(1, (lineHeight || boxHeight * 0.05) * 0.08)}px ${paper}`,
         textAlign: centred ? 'center' : 'left', fontWeight: block.kind === 'title' ? 600 : 400,
       }}
       onClick={(event) => {

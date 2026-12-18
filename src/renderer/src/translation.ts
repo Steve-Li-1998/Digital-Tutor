@@ -42,6 +42,70 @@ export function evenSizes(sizes: number[]): number[] {
   return even
 }
 
+/** One cell of a table: what is written in it, and how many columns and rows it spans. */
+export interface TableCell {
+  head: boolean
+  columns: number
+  rows: number
+  /** Its words and formulas, in order. */
+  parts: Array<{ text: string } | { formula: string }>
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+const decoded = (text: string): string =>
+  text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name: string) => {
+    if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole
+    const code = name[1].toLowerCase() === 'x' ? Number.parseInt(name.slice(2), 16) : Number.parseInt(name.slice(1), 10)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+  })
+
+/**
+ * The rows of a table from its HTML, as the model gave it back. Only what a table is made of is taken from
+ * it: rows, cells, how far a cell spans, text and formulas (`<eq>…</eq>`). Every other tag is passed over,
+ * so nothing in it reaches the page as markup. Null when it holds no table.
+ */
+export function readTable(html: string): TableCell[][] | null {
+  const rows: TableCell[][] = []
+  let row: TableCell[] | null = null
+  let cell: TableCell | null = null
+  const endCell = (): void => {
+    if (cell && row) row.push(cell)
+    cell = null
+  }
+  const endRow = (): void => {
+    endCell()
+    if (row?.length) rows.push(row)
+    row = null
+  }
+  const span = (attributes: string, name: string): number => {
+    const value = new RegExp(`\\b${name}\\s*=\\s*["']?(\\d+)`, 'i').exec(attributes)?.[1]
+    return Math.min(50, Math.max(1, Number.parseInt(value ?? '1', 10) || 1))
+  }
+  const say = (part: TableCell['parts'][number]): void => void cell?.parts.push(part)
+  // A formula first, whole: the signs of LaTeX are not tags.
+  for (const token of html.matchAll(/<eq>([\s\S]*?)<\/eq>|<(\/?)([a-z][a-z0-9]*)\b([^>]*)>|([^<]+)|</gi)) {
+    const [, latex, closing, tag, attributes, text] = token
+    if (latex !== undefined) say({ formula: decoded(latex).trim() })
+    else if (text !== undefined) say({ text: decoded(text).replace(/\s+/g, ' ') })
+    else if (tag === undefined) say({ text: '<' })
+    else {
+      const name = tag.toLowerCase()
+      if (name === 'tr') {
+        endRow()
+        if (!closing) row = []
+      } else if (name === 'td' || name === 'th') {
+        endCell()
+        if (!closing) {
+          row ??= []
+          cell = { head: name === 'th', columns: span(attributes, 'colspan'), rows: span(attributes, 'rowspan'), parts: [] }
+        }
+      } else if (name === 'br') say({ text: '\n' })
+    }
+  }
+  endRow()
+  return rows.length ? rows : null
+}
+
 type Rgb = [number, number, number]
 const css = ([r, g, b]: Rgb): string => `rgb(${r}, ${g}, ${b})`
 const distance = (a: Rgb, b: Rgb): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
