@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { isCancelled, renderTextLayer, type Pdf } from '../pdf'
 import { fitPage } from '../layout'
-import type { QuoteItem } from '../quote'
+import { copyFormulasAsSource, type QuoteItem } from '../quote'
 import { usePageCanvas } from '../usePageCanvas'
 import { t } from '../i18n'
 import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
 import { ReadTextLayer, TranslationLayer } from './TranslationLayer'
-import { blockAt, linesOnlyRead, pageColours, type BlockColours, type ReadLine } from '../translation'
+import { blockAt, linesOnlyRead, pageColours, pageTableLines, type BlockColours, type ReadLine } from '../translation'
 import type { LayoutBlock } from '../../../shared/layout'
 
 interface Props {
@@ -212,7 +212,12 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           const [x, y] = viewport.convertToViewportPoint(item.transform[4] + item.width / 2, item.transform[5] + item.height / 2)
           middles.push([x / viewport.width, y / viewport.height])
         }
-        if (!stale) setRead({ pdf, page, lines: linesOnlyRead(blocks, middles) })
+        // A table has no lines of its own: one the PDF has no text for is read cell by cell from the page.
+        const drawnTables = blocks.filter(
+          ({ kind, box: [left, top, right, bottom] }) => kind === 'table' && !middles.some(([x, y]) => x >= left && x <= right && y >= top && y <= bottom),
+        )
+        const cells = drawnTables.length ? await pageTableLines(pdf, page, drawnTables) : []
+        if (!stale) setRead({ pdf, page, lines: [...linesOnlyRead(blocks, middles), ...cells] })
       })
       .catch((error: unknown) => {
         if (!stale) console.error(error)
@@ -385,7 +390,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           </div>
         )}
       </div>
-      <div className="canvas-area" ref={areaRef}>
+      <div className="canvas-area" ref={areaRef} onCopy={copyFormulasAsSource}>
         <div className="page-pair">
           <div className="page-sheet" {...pointing}>
             <canvas ref={canvasRef} />

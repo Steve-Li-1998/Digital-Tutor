@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LayoutBlock } from '../../shared/layout'
-import { blockAt, coloursOf, evenSizes, lineBoxOf, lineHeightOf, linesOnlyRead, readTable, splitFormulas } from './translation'
+import { blockAt, coloursOf, evenSizes, lineBoxOf, lineHeightOf, linesOnlyRead, readTable, splitFormulas, tableLines } from './translation'
 
 const pixels = (...runs: Array<[number, [number, number, number]]>): Uint8ClampedArray =>
   new Uint8ClampedArray(runs.flatMap(([count, [r, g, b]]) => Array.from({ length: count }, () => [r, g, b, 255]).flat()))
@@ -113,5 +113,39 @@ describe('blockAt', () => {
     expect(blockAt(blocks, 0.5, 0.598)).toBe('below')
     expect(blockAt(blocks, 0.5, 0.55)).toBeNull()
     expect(blockAt(blocks, 0.95, 0.3)).toBeNull()
+  })
+})
+
+describe('tableLines', () => {
+  // A table drawn 100 by 60 at the left top quarter of the page, white with black writing.
+  const draw = (marks: Array<[number, number, number, number]>): Uint8ClampedArray => {
+    const data = new Uint8ClampedArray(100 * 60 * 4).fill(255)
+    for (const [x0, y0, x1, y1] of marks)
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.fill(0, (y * 100 + x) * 4, (y * 100 + x) * 4 + 3)
+    return data
+  }
+  const table = (text: string): LayoutBlock => ({ id: 't', kind: 'table', box: [0, 0, 0.5, 0.5], lines: [], text, bullet: false })
+  const html = '<table><tr><td>甲</td><td><eq>x^2</eq> 乙</td></tr><tr><td>丙</td><td></td></tr></table>'
+  const writing: Array<[number, number, number, number]> = [[10, 10, 30, 20], [60, 8, 90, 22], [10, 40, 20, 50]]
+
+  it('finds the cells by the rulings, and each one by its writing', () => {
+    const rulings: Array<[number, number, number, number]> = [[0, 0, 100, 1], [0, 29, 100, 31], [0, 59, 100, 60], [0, 0, 1, 60], [49, 0, 51, 60], [99, 0, 100, 60]]
+    const lines = tableLines(table(html), draw([...rulings, ...writing]), 100)
+    expect(lines.map((line) => line.text)).toEqual(['甲', '$x^2$ 乙', '丙'])
+    expect(lines[0].box).toEqual([0.05, 10 / 120, 0.15, 20 / 120])
+    expect(lines[1].box).toEqual([0.3, 8 / 120, 0.45, 22 / 120])
+    expect(lines[2].box).toEqual([0.05, 40 / 120, 0.1, 50 / 120])
+  })
+  it('finds them by the bare paper between where nothing is ruled', () => {
+    const lines = tableLines(table(html), draw(writing), 100)
+    expect(lines.map((line) => line.text)).toEqual(['甲', '$x^2$ 乙', '丙'])
+    expect(lines[1].box).toEqual([0.3, 8 / 120, 0.45, 22 / 120])
+  })
+  it('gives a cell across two columns the writing of both', () => {
+    const lines = tableLines(table('<table><tr><td colspan="2">甲</td></tr><tr><td>乙</td><td>丙</td></tr></table>'), draw([[20, 10, 70, 20], [10, 40, 20, 50], [60, 40, 70, 50]]), 100)
+    expect(lines.map((line) => [line.text, line.box[0], line.box[2]])).toEqual([['甲', 0.1, 0.35], ['乙', 0.05, 0.1], ['丙', 0.3, 0.35]])
+  })
+  it('reads nothing where there is no table', () => {
+    expect(tableLines(table('不是表格'), draw(writing), 100)).toEqual([])
   })
 })

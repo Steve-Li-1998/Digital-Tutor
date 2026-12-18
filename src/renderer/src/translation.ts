@@ -227,6 +227,144 @@ export function lineHeightOf(pixels: Uint8ClampedArray, width: number): number |
   return heights[Math.floor(heights.length / 2)]
 }
 
+/** Stretches along one side of a table, in pixels: its rows from top to bottom, or its columns from the left. */
+type Bands = Array<[number, number]>
+
+/**
+ * `count` stretches of `size` pixels. `ruled` marks the pixels a ruling runs along: where the rulings part
+ * just that many stretches, those are taken. Otherwise the widest runs of `bare` pixels, which hold no
+ * writing, are taken for what parts them; and where there are too few of those, the stretches are made even.
+ */
+function bandsOf(size: number, count: number, ruled: boolean[], bare: boolean[]): Bands {
+  const between: Bands = []
+  for (let at = 0; at < size; ) {
+    if (ruled[at]) {
+      at += 1
+      continue
+    }
+    let end = at
+    while (end + 1 < size && !ruled[end + 1]) end += 1
+    if (end - at + 1 >= 3) between.push([at, end + 1])
+    at = end + 1
+  }
+  if (between.length === count) return between
+
+  let first = 0
+  let last = size - 1
+  while (first < size && bare[first]) first += 1
+  while (last > first && bare[last]) last -= 1
+  const gaps: Bands = []
+  for (let at = first; at <= last; ) {
+    if (!bare[at]) {
+      at += 1
+      continue
+    }
+    let end = at
+    while (end + 1 <= last && bare[end + 1]) end += 1
+    if (end - at + 1 >= 2) gaps.push([at, end + 1])
+    at = end + 1
+  }
+  if (count > 1 && gaps.length >= count - 1) {
+    const cuts = gaps
+      .sort((a, b) => b[1] - b[0] - (a[1] - a[0]))
+      .slice(0, count - 1)
+      .map(([from, to]) => Math.round((from + to) / 2))
+      .sort((a, b) => a - b)
+    return [0, ...cuts].map((from, index) => [from, cuts[index] ?? size])
+  }
+  return Array.from({ length: count }, (_, index) => [Math.round((index * size) / count), Math.round(((index + 1) * size) / count)])
+}
+
+/**
+ * The cells of a table that is only drawn on the page, each with the place its writing has there: so that a
+ * table of shapes or a picture of one can be selected cell by cell. `pixels` (RGBA, `width` to a row) are
+ * the table's own, and `box` is where it lies on the page. The rows and columns are found by the table's
+ * rulings, or else by the bare paper between them; the text comes from the analysis.
+ */
+export function tableLines(block: LayoutBlock, pixels: Uint8ClampedArray, width: number): ReadLine[] {
+  const rows = readTable(block.text)
+  const height = width > 0 ? Math.floor(pixels.length / 4 / width) : 0
+  if (!rows || height < 3 || width < 3) return []
+
+  // Where every cell stands among the rows and columns, counting the ones that span several.
+  const placed: Array<{ cell: TableCell; row: number; column: number }> = []
+  const taken = new Set<string>()
+  let columns = 0
+  for (const [row, cells] of rows.entries()) {
+    let column = 0
+    for (const cell of cells) {
+      while (taken.has(`${row},${column}`)) column += 1
+      for (let r = 0; r < cell.rows; r++) for (let c = 0; c < cell.columns; c++) taken.add(`${row + r},${column + c}`)
+      placed.push({ cell, row, column })
+      column += cell.columns
+      columns = Math.max(columns, column)
+    }
+  }
+
+  const { paper } = paperAndInk(pixels)
+  const ink = new Uint8Array(width * height)
+  const inRow = new Array<number>(height).fill(0)
+  const inColumn = new Array<number>(width).fill(0)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4
+      if (distance([pixels[i], pixels[i + 1], pixels[i + 2]], paper) <= 60) continue
+      ink[y * width + x] = 1
+      inRow[y] += 1
+      inColumn[x] += 1
+    }
+  }
+  // A ruling runs along most of the table; writing never does.
+  const ruledRows = inRow.map((count) => count >= width * 0.6)
+  const ruledColumns = inColumn.map((count) => count >= height * 0.6)
+  const bareRows = inRow.map((_, y) => {
+    if (ruledRows[y]) return true
+    for (let x = 0; x < width; x++) if (ink[y * width + x] && !ruledColumns[x]) return false
+    return true
+  })
+  const bareColumns = inColumn.map((_, x) => {
+    if (ruledColumns[x]) return true
+    for (let y = 0; y < height; y++) if (ink[y * width + x] && !ruledRows[y]) return false
+    return true
+  })
+  const rowBands = bandsOf(height, rows.length, ruledRows, bareRows)
+  const columnBands = bandsOf(width, columns, ruledColumns, bareColumns)
+
+  const [left, top, right, bottom] = block.box
+  const lines: ReadLine[] = []
+  for (const [index, { cell, row, column }] of placed.entries()) {
+    const text = cell.parts.map((part) => ('formula' in part ? `$${part.formula}$` : part.text)).join('').replace(/\s+/g, ' ').trim()
+    const lastRow = rowBands[Math.min(rowBands.length - 1, row + cell.rows - 1)]
+    const lastColumn = columnBands[Math.min(columnBands.length - 1, column + cell.columns - 1)]
+    if (!text || !rowBands[row] || !columnBands[column]) continue
+    // The writing of the cell: everything in it that is neither paper nor ruling.
+    let x0 = width
+    let y0 = height
+    let x1 = -1
+    let y1 = -1
+    for (let y = rowBands[row][0]; y < lastRow[1]; y++) {
+      if (ruledRows[y]) continue
+      for (let x = columnBands[column][0]; x < lastColumn[1]; x++) {
+        if (!ink[y * width + x] || ruledColumns[x]) continue
+        if (x < x0) x0 = x
+        if (x > x1) x1 = x
+        if (y < y0) y0 = y
+        if (y > y1) y1 = y
+      }
+    }
+    if (x1 < 0) continue
+    lines.push({
+      key: `${block.id}:cell${index}`,
+      box: [
+        left + (x0 / width) * (right - left), top + (y0 / height) * (bottom - top),
+        left + ((x1 + 1) / width) * (right - left), top + ((y1 + 1) / height) * (bottom - top),
+      ],
+      text,
+    })
+  }
+  return lines
+}
+
 /** Letters and signs that reach below the line they stand on. */
 const REACHES_BELOW = /[gjpqyQ,;()[\]{}|$]/
 /** Writing whose signs fill the whole height of a line. */
@@ -243,8 +381,8 @@ export function lineBoxOf(inkHeight: number, text: string): number {
   return (inkHeight / share) * 0.95
 }
 
-/** The colours of every block of a page, read from a drawing of the page made for this. */
-export async function pageColours(pdf: Pdf, pageNumber: number, blocks: LayoutBlock[]): Promise<Record<string, BlockColours>> {
+/** A drawing of a page made to read its pixels from, and the pixels of a block on it. */
+async function drawn(pdf: Pdf, pageNumber: number): Promise<((block: LayoutBlock) => { data: Uint8ClampedArray; width: number; pageHeight: number }) | null> {
   const page = await pdf.getPage(pageNumber)
   const base = page.getViewport({ scale: 1 })
   const viewport = page.getViewport({ scale: 1400 / Math.max(base.width, base.height) })
@@ -253,19 +391,37 @@ export async function pageColours(pdf: Pdf, pageNumber: number, blocks: LayoutBl
   canvas.height = Math.round(viewport.height)
   await page.render({ canvas, viewport }).promise
   const context = canvas.getContext('2d', { willReadFrequently: true })
-  const colours: Record<string, BlockColours> = {}
-  if (!context) return colours
-  for (const block of blocks) {
-    const [left, top, right, bottom] = block.box
+  if (!context) return null
+  return ({ box: [left, top, right, bottom] }) => {
     const x = Math.floor(left * canvas.width)
     const y = Math.floor(top * canvas.height)
     const width = Math.max(1, Math.ceil((right - left) * canvas.width))
     const height = Math.max(1, Math.ceil((bottom - top) * canvas.height))
-    const { data } = context.getImageData(x, y, width, height)
+    return { data: context.getImageData(x, y, width, height).data, width, pageHeight: canvas.height }
+  }
+}
+
+/** The cells of the given tables, each where it is written on the page: see `tableLines`. */
+export async function pageTableLines(pdf: Pdf, pageNumber: number, tables: LayoutBlock[]): Promise<ReadLine[]> {
+  const pixelsOf = await drawn(pdf, pageNumber)
+  if (!pixelsOf) return []
+  return tables.flatMap((table) => {
+    const { data, width } = pixelsOf(table)
+    return tableLines(table, data, width)
+  })
+}
+
+/** The colours of every block of a page, read from a drawing of the page made for this. */
+export async function pageColours(pdf: Pdf, pageNumber: number, blocks: LayoutBlock[]): Promise<Record<string, BlockColours>> {
+  const pixelsOf = await drawn(pdf, pageNumber)
+  const colours: Record<string, BlockColours> = {}
+  if (!pixelsOf) return colours
+  for (const block of blocks) {
+    const { data, width, pageHeight } = pixelsOf(block)
     colours[block.id] = coloursOf(data)
     if (block.lines.length === 0 && (block.kind === 'text' || block.kind === 'title')) {
       const rows = lineHeightOf(data, width)
-      if (rows) colours[block.id].lineHeight = lineBoxOf(rows, block.text) / canvas.height
+      if (rows) colours[block.id].lineHeight = lineBoxOf(rows, block.text) / pageHeight
     }
   }
   return colours

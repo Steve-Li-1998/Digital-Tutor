@@ -107,3 +107,16 @@ export function selectionToText(selected: Range): string {
   holder.remove()
   return text.replace(/\n{3,}/g, '\n\n').trim()
 }
+
+/**
+ * For a copy event: Ctrl+C on a selection with formulas copies their LaTeX source, like the toolbar does.
+ * A selection without any is left to the browser.
+ */
+export function copyFormulasAsSource(event: { clipboardData: DataTransfer; preventDefault(): void }): void {
+  const selection = window.getSelection()
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return
+  const range = selection.getRangeAt(0)
+  if (!range.cloneContents().querySelector('.katex') && !range.commonAncestorContainer.parentElement?.closest('.katex')) return
+  event.preventDefault()
+  event.clipboardData.setData('text/plain', selectionToText(range))
+}

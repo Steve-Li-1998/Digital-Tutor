@@ -4,7 +4,7 @@ import type { ImageAttachment, NotesChange, PageView, QaView, Question as SentQu
 import { imageFiles, sameImages, toAttachment } from '../images'
 import { ImageStrip } from './ImageStrip'
 import { Icon } from './Icon'
-import { composeQuestion, inlineQuote, parseQuestion, selectionToText, type QuoteItem } from '../quote'
+import { composeQuestion, copyFormulasAsSource, inlineQuote, parseQuestion, type QuoteItem } from '../quote'
 import { Markdown } from './Markdown'
 import { NotesApproval } from './NotesApproval'
 import { t } from '../i18n'
@@ -124,15 +124,7 @@ export function AiPanel(props: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const liveHere = liveQuestion && liveQuestion.page === page ? liveQuestion : null
 
-  // Ctrl+C on a selection with formulas copies their LaTeX source, like the toolbar does.
-  const onCopy = (event: React.ClipboardEvent): void => {
-    const selection = window.getSelection()
-    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return
-    const range = selection.getRangeAt(0)
-    if (!range.cloneContents().querySelector('.katex') && !(range.commonAncestorContainer.parentElement?.closest('.katex'))) return
-    event.preventDefault()
-    event.clipboardData.setData('text/plain', selectionToText(range))
-  }
+  const onCopy = copyFormulasAsSource
 
   // Whether the view should keep following new text at the bottom.
   const follow = useRef(false)
