@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
   ApiProfile, ApiType, Effort, GenerationSettings, SearchProvider, SummarySettings, WebSettings, SettingsDraft, SettingsView,
@@ -43,10 +44,15 @@ export const MAX_SEGMENT_PAGES = 100
 export const SUPPORTED_API_TYPES: ApiType[] = ['anthropic', 'openai', 'openai-responses']
 const API_TYPES: ApiType[] = ['anthropic', 'openai', 'openai-responses', 'gemini']
 
+/**
+ * The settings of a first start. The profile gets an id of its own like any other, so the key of an earlier
+ * installation's profile is never taken for this one's.
+ */
 export function defaultSettings(): StoredSettings {
+  const id = randomUUID()
   return {
-    profiles: [{ id: 'default', name: 'Anthropic', apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: '', effort: DEFAULT_EFFORT, effortEnabled: true }],
-    activeProfileId: 'default',
+    profiles: [{ id, name: 'Anthropic', apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: '', effort: DEFAULT_EFFORT, effortEnabled: true }],
+    activeProfileId: id,
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     locale: 'system',
     pagePrompt: DEFAULT_PAGE_PROMPT,

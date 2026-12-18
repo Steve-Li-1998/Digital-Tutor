@@ -13,6 +13,13 @@ class MemorySecrets implements SecretStore {
   delete = (id: string): void => void this.keys.delete(id)
 }
 
+/** The settings of a first start. The id of their profile is new every time. */
+const fresh = (): ReturnType<typeof defaultSettings> => {
+  const settings = defaultSettings()
+  const id = expect.any(String)
+  return { ...settings, activeProfileId: id, profiles: [{ ...settings.profiles[0], id }] }
+}
+
 const tmpFile = (): string => join(mkdtempSync(join(tmpdir(), 'tutor-settings-')), 'settings.json')
 
 function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
@@ -41,8 +48,8 @@ describe('fillPagePrompt', () => {
 
 describe('normalize', () => {
   it('falls back to defaults for junk', () => {
-    expect(normalize(null)).toEqual(defaultSettings())
-    expect(normalize({ profiles: 'x', systemPrompt: '  ' })).toEqual(defaultSettings())
+    expect(normalize(null)).toEqual(fresh())
+    expect(normalize({ profiles: 'x', systemPrompt: '  ' })).toEqual(fresh())
   })
   it('keeps the saved system prompt as it is, also one that was the default of an earlier version', () => {
     // The default before this one: a formula on its own line stood between single dollar signs.
@@ -163,7 +170,7 @@ describe('SettingsStore', () => {
   it('starts with defaults and reports no key', () => {
     const store = new SettingsStore(tmpFile(), new MemorySecrets())
     const view = store.view()
-    expect(view.profiles).toEqual([{ ...defaultSettings().profiles[0], hasKey: false }])
+    expect(view.profiles).toEqual([{ ...fresh().profiles[0], hasKey: false }])
     expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: '', effort: 'medium' })
   })
 
@@ -222,6 +229,24 @@ describe('SettingsStore', () => {
   it('survives a corrupt settings file', () => {
     const file = tmpFile()
     writeFileSync(file, '{ not json', 'utf8')
-    expect(new SettingsStore(file, new MemorySecrets()).get()).toEqual(defaultSettings())
+    expect(new SettingsStore(file, new MemorySecrets()).get()).toEqual(fresh())
+  })
+
+  it('gives the first profile an id of its own, which stays once the settings are saved', () => {
+    const file = tmpFile()
+    const secrets = new MemorySecrets()
+    secrets.set('default', 'key-of-an-earlier-installation')
+    const store = new SettingsStore(file, secrets)
+    const { id } = store.get().profiles[0]
+    expect(id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(store.get().activeProfileId).toBe(id)
+    expect(store.view().profiles[0].hasKey).toBe(false)
+    expect(new SettingsStore(tmpFile(), secrets).get().profiles[0].id).not.toBe(id)
+
+    store.save({ ...store.get(), profiles: [{ ...store.get().profiles[0], key: 'mine' }] })
+    const again = new SettingsStore(file, secrets)
+    expect(again.get().profiles[0].id).toBe(id)
+    expect(again.activeKey()).toBe('mine')
+    expect(secrets.keys.get('default')).toBe('key-of-an-earlier-installation')
   })
 })
