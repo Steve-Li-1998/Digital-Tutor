@@ -31,6 +31,10 @@ interface Props {
   /** The translation of the page in view. */
   translation: PageTranslation
   onTranslate: () => void
+  /** All pages at once: how many are still to translate, and how far a run through them is. */
+  all: { left: number; progress: { done: number; total: number } | null }
+  onTranslateAll: () => void
+  onCancelTranslateAll: () => void
   onDismissTranslationError: () => void
   /** MinerU's analysis of this PDF: whether there is a token for it, and how far a running one is. */
   mineru: { hasKey: boolean; local: boolean; progress: string | null }
@@ -61,7 +65,7 @@ const WHEEL_PAGE_GAP_MS = 350
 /** Between the two pages shown side by side; the same number is in styles.css (.page-pair). */
 const PAIR_GAP = 12
 
-export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, translation, onTranslate, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings }: Props) {
+export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, translation, onTranslate, all, onTranslateAll, onCancelTranslateAll, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings }: Props) {
   // The original on the left and the translation on the right, in place of one page that shows either.
   const [side, setSide] = useState(false)
   // Whether translated pages show their translation or the original. Kept while turning pages.
@@ -342,6 +346,17 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           >
             <Icon name={translation.busy || analysing ? 'loader' : 'languages'} spin={translation.busy || analysing} />
           </button>
+          {blocks !== null && (all.left > 0 || all.progress) && (
+            <button
+              className="icon-btn"
+              onClick={onTranslateAll}
+              disabled={all.progress !== null}
+              aria-label={t('翻译全部（还有 {count} 页）', { count: all.left })}
+              title={t('翻译全部（还有 {count} 页）', { count: all.left })}
+            >
+              <Icon name="layers" />
+            </button>
+          )}
           {blocks !== null && (
             <button
               className={side ? 'icon-btn on' : 'icon-btn'}
@@ -383,6 +398,17 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
               <span>{mineru.progress}</span>
             </div>
             <button className="icon-btn" onClick={onCancelAnalysis} aria-label={t('取消解析')} title={t('取消解析')}>
+              <Icon name="x" size={15} />
+            </button>
+          </div>
+        )}
+        {all.progress && (
+          <div className="viewer-banner info" role="status">
+            <div className="viewer-banner-text">
+              <Icon name="loader" size={16} spin />
+              <span>{t('正在翻译全部：{done} / {total} 页', { done: all.progress.done, total: all.progress.total })}</span>
+            </div>
+            <button className="icon-btn" onClick={onCancelTranslateAll} aria-label={t('停止翻译全部')} title={t('停止翻译全部')}>
               <Icon name="x" size={15} />
             </button>
           </div>

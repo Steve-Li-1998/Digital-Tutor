@@ -94,6 +94,9 @@ export function App() {
   const [translation, setTranslation] = useState<TranslationState>({ layout: null, pages: {} })
   const [translating, setTranslating] = useState<ReadonlySet<number>>(new Set())
   const [translateError, setTranslateError] = useState<string | null>(null)
+  // All pages being translated one after the other: how far that is. Null: it is not under way.
+  const [translatingAll, setTranslatingAll] = useState<{ done: number; total: number } | null>(null)
+  const stopTranslatingAll = useRef(false)
   // How far MinerU's analysis of this PDF is. Null: none is under way.
   const [analysis, setAnalysis] = useState<LayoutProgress | null>(null)
   useEffect(() => window.tutor.onLayoutProgress((progress) => setAnalysis((current) => current && progress)), [])
@@ -251,6 +254,8 @@ export function App() {
       applyState(result.value.state)
       setTranslation({ layout: null, pages: {} })
       setTranslateError(null)
+      stopTranslatingAll.current = true
+      setTranslatingAll(null)
       // An analysis under way was for the PDF before.
       void window.tutor.cancelLayout()
       setAnalysis(null)
@@ -669,9 +674,9 @@ export function App() {
   }
 
   // One page is translated by a request of its own. Several pages can be under way at once.
-  const translatePage = async (): Promise<void> => {
-    if (!pdf || translating.has(page)) return
-    const target = page
+  // Answers with what went wrong, or null.
+  const translateOne = async (target: number): Promise<string | null> => {
+    if (!pdf || translating.has(target)) return null
     const seq = docSeq.current
     const done = (): void =>
       setTranslating((current) => {
@@ -679,20 +684,51 @@ export function App() {
         next.delete(target)
         return next
       })
-    setTranslateError(null)
     setTranslating((current) => new Set(current).add(target))
     try {
       const imageBase64 = await pageToJpegBase64(pdf, target)
       const result = await window.tutor.translatePage({ page: target, imageBase64 })
       // Another document was opened meanwhile.
-      if (seq !== docSeq.current) return
+      if (seq !== docSeq.current) return null
       if (result.ok) setTranslation((current) => ({ ...current, pages: { ...current.pages, [target]: result.value } }))
-      else setTranslateError(t('翻译没有完成：{error}', { error: result.message }))
+      return result.ok ? null : t('翻译没有完成：{error}', { error: result.message })
     } catch (error) {
-      if (seq === docSeq.current) setTranslateError(t('翻译没有完成：{error}', { error: error instanceof Error ? error.message : String(error) }))
+      return seq === docSeq.current ? t('翻译没有完成：{error}', { error: error instanceof Error ? error.message : String(error) }) : null
     } finally {
       done()
     }
+  }
+  const translatePage = async (): Promise<void> => {
+    setTranslateError(null)
+    const error = await translateOne(page)
+    if (error) setTranslateError(error)
+  }
+
+  // The pages that have text to translate and no translation yet.
+  const untranslated = useMemo(
+    () => (translation.layout ?? []).flatMap((each, index) => (each.blocks.length > 0 && !translation.pages[index + 1] ? [index + 1] : [])),
+    [translation],
+  )
+  // Every page still to translate, one request after the other, from the first on. It ends at the first page
+  // that fails, and can be called off: the page in work is then still finished.
+  const translateAll = async (): Promise<void> => {
+    if (!pdf || translatingAll || untranslated.length === 0) return
+    const seq = docSeq.current
+    const targets = untranslated
+    stopTranslatingAll.current = false
+    setTranslateError(null)
+    setTranslatingAll({ done: 0, total: targets.length })
+    for (const [index, target] of targets.entries()) {
+      if (stopTranslatingAll.current) break
+      const error = await translateOne(target)
+      if (seq !== docSeq.current) return
+      if (error) {
+        setTranslateError(t('第 {page} 页：{error}', { page: target, error }))
+        break
+      }
+      setTranslatingAll({ done: index + 1, total: targets.length })
+    }
+    setTranslatingAll(null)
   }
 
   const regenerateAll = async (): Promise<void> => {
@@ -975,6 +1011,11 @@ export function App() {
             error: translateError,
           }}
           onTranslate={() => void translatePage()}
+          all={{ left: untranslated.length, progress: translatingAll }}
+          onTranslateAll={() => void translateAll()}
+          onCancelTranslateAll={() => {
+            stopTranslatingAll.current = true
+          }}
           onDismissTranslationError={() => setTranslateError(null)}
           mineru={{
             // A service of the reader's own needs no token.
