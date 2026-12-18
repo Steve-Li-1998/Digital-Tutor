@@ -13,8 +13,11 @@ export interface LayoutBlock {
   id: string
   kind: 'title' | 'text' | 'table' | 'formula'
   box: Box
-  /** The boxes of its lines, top to bottom: the size of the writing is taken from them. */
-  lines: Box[]
+  /**
+   * Its lines, top to bottom, each with its box and what it says. The size of the writing is taken from the
+   * boxes; the text makes the original selectable where the PDF holds it only as a picture.
+   */
+  lines: Array<{ box: Box; text: string }>
   /**
    * Its text, with formulas inside it as `$…$`. For a table: its HTML, with formulas as `<eq>…</eq>`. For a
    * formula: its LaTeX.
@@ -83,20 +86,19 @@ export function readMinerU(data: unknown): PageLayout[] | null {
           }
           return
         }
-        const lines: Box[] = []
+        const lines: LayoutBlock['lines'] = []
         const pieces: string[] = []
         for (const line of block.lines) {
           if (!isRecord(line) || !Array.isArray(line.spans)) continue
           const lineBox = numbers(line.bbox)
-          let any = false
+          const said: string[] = []
           for (const span of line.spans) {
             if (!isRecord(span) || typeof span.content !== 'string') continue
-            if (span.type === 'text') pieces.push(span.content)
-            else if (span.type === 'inline_equation') pieces.push(`$${span.content.trim()}$`)
-            else continue
-            any = true
+            if (span.type === 'text') said.push(span.content)
+            else if (span.type === 'inline_equation') said.push(`$${span.content.trim()}$`)
           }
-          if (any && lineBox) lines.push(fraction(lineBox))
+          pieces.push(...said)
+          if (said.length && lineBox) lines.push({ box: fraction(lineBox), text: said.join(' ').replace(UNPRINTABLE, '').replace(/\s+/g, ' ').trim() })
         }
         const joined = pieces.join(' ').replace(/\s+/g, ' ').trim()
         const bullet = BULLET.test(joined) && joined.replace(BULLET, '') !== ''

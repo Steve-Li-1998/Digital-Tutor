@@ -1,7 +1,7 @@
 import katex from 'katex'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { LayoutBlock } from '../../../shared/layout'
-import { evenSizes, readTable, splitFormulas, type BlockColours, type TableCell } from '../translation'
+import { evenSizes, readTable, splitFormulas, type BlockColours, type ReadLine, type TableCell } from '../translation'
 
 interface Props {
   blocks: LayoutBlock[]
@@ -48,7 +48,7 @@ export function TranslationLayer({ blocks, translated, colours, height }: Props)
         blocks.map((block) => {
           // A table and a formula have no lines: they are sized by their room, and take no part in this.
           if (block.kind === 'table' || block.kind === 'formula') return 0
-          const heights = block.lines.map(([, top, , bottom]) => bottom - top).sort((a, b) => a - b)
+          const heights = block.lines.map(({ box: [, top, , bottom] }) => bottom - top).sort((a, b) => a - b)
           return heights.length ? heights[Math.floor(heights.length / 2)] : block.box[3] - block.box[1]
         }),
       ),
@@ -77,11 +77,42 @@ export function TranslationLayer({ blocks, translated, colours, height }: Props)
   )
 }
 
+/**
+ * Text a layout analysis read where the PDF holds only a picture of it, laid over the page invisibly and
+ * line by line, so that the original can be selected, quoted and copied there too.
+ */
+export function ReadTextLayer({ lines, width, height }: { lines: ReadLine[]; width: number; height: number }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // Each line is stretched to the width it has on the page: what is marked then matches what is seen.
+  useLayoutEffect(() => {
+    for (const child of Array.from(ref.current?.children ?? [])) {
+      const span = child as HTMLElement
+      span.style.transform = ''
+      const natural = span.offsetWidth
+      if (natural > 0) span.style.transform = `scaleX(${(Number(span.dataset.width) * width) / natural})`
+    }
+  }, [lines, width, height])
+  return (
+    <div className="read-layer" ref={ref}>
+      {lines.map(({ key, box: [left, top, right, bottom], text }) => (
+        <span
+          key={key}
+          data-width={right - left}
+          style={{ left: `${left * 100}%`, top: `${top * 100}%`, fontSize: (bottom - top) * height * 0.86, lineHeight: `${(bottom - top) * height}px` }}
+        >
+          {text}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 /** The smallest the writing is made, as a share of the size of the original, before it is let run over. */
 const SMALLEST = 0.55
 
 const escaped = (text: string): string => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c)
-const formula = (latex: string, display = false): string => katex.renderToString(latex, { throwOnError: false, output: 'html', displayMode: display })
+// With its source beside it, as everywhere in the app: a formula that is selected is quoted as LaTeX.
+const formula = (latex: string, display = false): string => katex.renderToString(latex, { throwOnError: false, displayMode: display })
 const written = (parts: Array<{ text: string } | { formula: string }>): string =>
   parts.map((part) => ('formula' in part ? formula(part.formula) : escaped(part.text).replaceAll('\n', '<br>'))).join('')
 

@@ -69,6 +69,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [selectedId, setSelectedId] = useState('')
   const [systemPrompt, setSystemPrompt] = useState('')
   const [pagePrompt, setPagePrompt] = useState('')
+  const [translationPrompt, setTranslationPrompt] = useState('')
   const [localeSetting, setLocaleSetting] = useState<LocaleSetting>('system')
   const [generation, setGeneration] = useState<GenerationSettings>({ mode: 'all', ahead: 3, autoStart: false })
   const [summary, setSummary] = useState<SummarySettings>({ enabled: true, every: 30, keep: 3 })
@@ -94,6 +95,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       setSelectedId(loaded.activeProfileId)
       setSystemPrompt(loaded.systemPrompt)
       setPagePrompt(loaded.pagePrompt)
+      setTranslationPrompt(loaded.translationPrompt)
       setLocaleSetting(loaded.locale)
       setGeneration(loaded.generation)
       setSummary(loaded.summary)
@@ -188,6 +190,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       activeProfileId: activeId,
       systemPrompt,
       pagePrompt,
+      translationPrompt,
       locale: localeSetting,
       generation,
       summary,
@@ -638,6 +641,20 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               </>
             )
           })()}
+          <div className="field">
+            <div className="field-head">
+              <label htmlFor="translation-prompt">{t('翻译提示词')}</label>
+              <button className="link" onClick={() => setTranslationPrompt(view.defaults.translationPrompt)}>
+                {t('恢复默认')}
+              </button>
+            </div>
+            <textarea id="translation-prompt" rows={8} value={translationPrompt} onChange={(e) => setTranslationPrompt(e.target.value)} />
+            <small className="muted">
+              {withParts(t('{language} 会换成界面语言的名字。想固定译成某种语言，把它改成那种语言即可。译文按界面语言分别保存，换一种语言不会丢掉之前的译文。修改只影响之后翻译的页。'), {
+                language: <code>{'{language}'}</code>,
+              })}
+            </small>
+          </div>
         </section>
 
         <section className="settings-section">

@@ -1,7 +1,7 @@
 // What laying a translation over a page needs beside the text: the colours to write it in, and the
 // formulas inside a sentence taken apart from the words around them.
 
-import type { LayoutBlock } from '../../shared/layout'
+import type { Box, LayoutBlock } from '../../shared/layout'
 import type { Pdf } from './pdf'
 
 export interface BlockColours {
@@ -104,6 +104,31 @@ export function readTable(html: string): TableCell[][] | null {
   }
   endRow()
   return rows.length ? rows : null
+}
+
+/** A line of text to lay over the page, invisible, so that it can be selected. */
+export interface ReadLine {
+  key: string
+  box: Box
+  text: string
+}
+
+/**
+ * The lines a layout analysis read that the PDF itself has no text for: the ones written as a picture or as
+ * drawn shapes. `texts` are the middles of the PDF's own pieces of text, as fractions of the page; a line one
+ * of them falls in can be selected already.
+ */
+export function linesOnlyRead(blocks: LayoutBlock[], texts: Array<[number, number]>): ReadLine[] {
+  const lines: ReadLine[] = []
+  for (const block of blocks) {
+    for (const [index, line] of block.lines.entries()) {
+      const [left, top, right, bottom] = line.box
+      const margin = (bottom - top) * 0.25
+      const has = texts.some(([x, y]) => x >= left - margin && x <= right + margin && y >= top - margin && y <= bottom + margin)
+      if (!has && line.text) lines.push({ key: `${block.id}:${index}`, box: line.box, text: line.text })
+    }
+  }
+  return lines
 }
 
 type Rgb = [number, number, number]

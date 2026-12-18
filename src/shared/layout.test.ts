@@ -11,8 +11,8 @@ describe('readMinerU', () => {
   it('reads paragraphs and headings with their boxes as fractions of the page', () => {
     const [first] = readMinerU({ pdf_info: [page([block('title', [100, 50, 600, 100], [[span('text', 'Forward Kinematics')]]), block('text', [100, 200, 500, 300], [[span('text', 'first line')], [span('text', 'second line')]])])] })!
     expect(first.blocks).toEqual([
-      { id: '1-1', kind: 'title', box: [0.1, 0.1, 0.6, 0.2], lines: [[0.1, 0.1, 0.6, 0.2]], text: 'Forward Kinematics', bullet: false },
-      { id: '1-2', kind: 'text', box: [0.1, 0.4, 0.5, 0.6], lines: [[0.1, 0.4, 0.5, 0.6], [0.1, 0.4, 0.5, 0.6]], text: 'first line second line', bullet: false },
+      { id: '1-1', kind: 'title', box: [0.1, 0.1, 0.6, 0.2], lines: [{ box: [0.1, 0.1, 0.6, 0.2], text: 'Forward Kinematics' }], text: 'Forward Kinematics', bullet: false },
+      { id: '1-2', kind: 'text', box: [0.1, 0.4, 0.5, 0.6], lines: [{ box: [0.1, 0.4, 0.5, 0.6], text: 'first line' }, { box: [0.1, 0.4, 0.5, 0.6], text: 'second line' }], text: 'first line second line', bullet: false },
     ])
   })
   it('keeps formulas inside a sentence, and leaves those on a line of their own on the page', () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { coloursOf, evenSizes, readTable, splitFormulas } from './translation'
+import type { LayoutBlock } from '../../shared/layout'
+import { coloursOf, evenSizes, linesOnlyRead, readTable, splitFormulas } from './translation'
 
 const pixels = (...runs: Array<[number, [number, number, number]]>): Uint8ClampedArray =>
   new Uint8ClampedArray(runs.flatMap(([count, [r, g, b]]) => Array.from({ length: count }, () => [r, g, b, 255]).flat()))
@@ -32,6 +33,20 @@ describe('coloursOf', () => {
   it('falls back on black or white when no ink can be told', () => {
     expect(coloursOf(pixels([100, [250, 250, 250]])).ink).toBe('rgb(20, 20, 20)')
     expect(coloursOf(pixels([100, [30, 30, 30]])).ink).toBe('rgb(245, 245, 245)')
+  })
+})
+
+describe('linesOnlyRead', () => {
+  const block: LayoutBlock = {
+    id: '4-1', kind: 'text', box: [0.1, 0.1, 0.9, 0.3], text: 'a core task in the text layer', bullet: false,
+    lines: [{ box: [0.1, 0.1, 0.9, 0.2], text: 'a core task' }, { box: [0.1, 0.2, 0.6, 0.3], text: 'in the text layer' }],
+  }
+  it('gives the lines the PDF has no text of its own for', () => {
+    expect(linesOnlyRead([block], [])).toEqual([{ key: '4-1:0', box: [0.1, 0.1, 0.9, 0.2], text: 'a core task' }, { key: '4-1:1', box: [0.1, 0.2, 0.6, 0.3], text: 'in the text layer' }])
+    // A piece of the PDF's own text in the second line: that one can be selected as it is.
+    expect(linesOnlyRead([block], [[0.3, 0.25]]).map((line) => line.key)).toEqual(['4-1:0'])
+    // The footer's text, elsewhere on the page, covers nothing.
+    expect(linesOnlyRead([block], [[0.5, 0.95]])).toHaveLength(2)
   })
 })
 

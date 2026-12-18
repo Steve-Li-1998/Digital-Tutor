@@ -207,3 +207,24 @@ export function carriedNote(from: number, to: number): string {
 export function fillSummaryPrompt(from: number, to: number): string {
   return SUMMARY_PROMPT.replaceAll('{from}', String(from)).replaceAll('{to}', String(to))
 }
+
+/**
+ * What a page is translated with, in a request of its own. `{language}` is replaced with the language to
+ * translate into. Like the other prompts, saved settings keep the one they hold when this changes.
+ */
+export const DEFAULT_TRANSLATION_PROMPT = `You translate the text on one lecture slide into {language}.
+
+You get an image of the slide, and its text blocks as a JSON array of {"id", "text"}. The text was read from the slide by a program and may hold reading errors: the image shows what is really written. A block can also have a "kind": "table" (its text is the HTML of a table) or "formula" (its text is the LaTeX of a formula).
+
+Answer with one JSON object and nothing else: every id as a key, its translation as the value.
+
+- Translate the meaning in the wording a lecturer writing in {language} would use. Keep technical terms as they are commonly used in {language}; where a term is usually left in the original language, leave it.
+- Formulas are written between dollar signs: keep them at the place where they belong in the translated sentence. Keep their LaTeX exactly as it is, except for words written inside commands like \\text{…}: translate those. Write no other LaTeX and no Markdown.
+- A table: give back the same HTML, tag for tag, with the text in its cells translated. Formulas in it stand between <eq> and </eq>, and follow the same rule as formulas between dollar signs. Use no other tags and no attributes the original did not have.
+- A formula: give back the same LaTeX with the words inside \\text{…} and the like translated, and nothing else changed. Names of functions and operators, such as rank or sin, stay as they are.
+- Keep the translation about as short as the original: it is put in the same place on the slide.
+- Give an empty string for a block that should stay as it is: one already in {language}, a name of a person or an institution, a citation, code, or text that makes no sense.`
+
+export function fillTranslationPrompt(template: string, language: string): string {
+  return template.replaceAll('{language}', () => language)
+}

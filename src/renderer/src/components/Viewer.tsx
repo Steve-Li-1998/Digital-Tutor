@@ -6,8 +6,8 @@ import { usePageCanvas } from '../usePageCanvas'
 import { t } from '../i18n'
 import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
-import { TranslationLayer } from './TranslationLayer'
-import { pageColours, type BlockColours } from '../translation'
+import { ReadTextLayer, TranslationLayer } from './TranslationLayer'
+import { linesOnlyRead, pageColours, type BlockColours, type ReadLine } from '../translation'
 import type { LayoutBlock } from '../../../shared/layout'
 
 interface Props {
@@ -62,24 +62,6 @@ const PAIR_GAP = 12
 export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, translation, onTranslate, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings }: Props) {
   // The original on the left and the translation on the right, in place of one page that shows either.
   const [side, setSide] = useState(false)
-  // The ways to get a layout, offered while there is none.
-  const [menu, setMenu] = useState(false)
-  const menuRef = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (!menu) return
-    const away = (event: MouseEvent): void => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenu(false)
-    }
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setMenu(false)
-    }
-    window.addEventListener('mousedown', away)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', away)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [menu])
   // Whether translated pages show their translation or the original. Kept while turning pages.
   const [showTranslated, setShowTranslated] = useState(true)
   const [colours, setColours] = useState<{ pdf: Pdf; page: number; of: Record<string, BlockColours> } | null>(null)
@@ -214,9 +196,40 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
   }, [pdf, page, has, blocks])
   const coloured = colours?.pdf === pdf && colours.page === page ? colours.of : null
 
+  // Where the analysis read text that the PDF holds only as a picture, the original gets it as text to select.
+  const [read, setRead] = useState<{ pdf: Pdf; page: number; lines: ReadLine[] } | null>(null)
+  useEffect(() => {
+    if (!blocks?.length) return
+    let stale = false
+    pdf
+      .getPage(page)
+      .then(async (loaded) => {
+        const viewport = loaded.getViewport({ scale: 1 })
+        const content = await loaded.getTextContent()
+        const middles: Array<[number, number]> = []
+        for (const item of content.items) {
+          if (!('str' in item) || !item.str.trim()) continue
+          const [x, y] = viewport.convertToViewportPoint(item.transform[4] + item.width / 2, item.transform[5] + item.height / 2)
+          middles.push([x / viewport.width, y / viewport.height])
+        }
+        if (!stale) setRead({ pdf, page, lines: linesOnlyRead(blocks, middles) })
+      })
+      .catch((error: unknown) => {
+        if (!stale) console.error(error)
+      })
+    return () => {
+      stale = true
+    }
+  }, [pdf, page, blocks])
+  const readLines = read?.pdf === pdf && read.page === page && blocks?.length ? read.lines : []
+
   const analysing = mineru.progress !== null
   const translateTitle = blocks === null
-    ? analysing ? mineru.progress ?? '' : t('翻译这份课件')
+    ? analysing
+      ? mineru.progress ?? ''
+      : mineru.hasKey
+        ? t('翻译这份课件：先用 MinerU 解析版面，课件会上传到 MinerU 的服务器')
+        : t('翻译这份课件：先在设置里填写 MinerU 令牌')
     : nothing
       ? t('这一页没有需要翻译的文字')
       : translated === null
@@ -274,35 +287,21 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           <button className="icon-btn" onClick={() => step(1)} disabled={zoom >= ZOOMS[ZOOMS.length - 1] - 0.001} aria-label={t('放大')}>
             <Icon name="plus" />
           </button>
-          <span className="tool-menu-anchor" ref={menuRef}>
-            <button
-              className={has && (showTranslated || paired) ? 'icon-btn on' : 'icon-btn'}
-              onClick={() => (blocks === null ? setMenu((open) => !open) : translated === null ? onTranslate() : setShowTranslated((shown) => !shown))}
-              disabled={nothing || translation.busy || analysing || (has && paired)}
-              aria-pressed={has ? showTranslated || paired : undefined}
-              aria-expanded={blocks === null ? menu : undefined}
-              aria-label={translateTitle}
-              title={translateTitle}
-            >
-              <Icon name={translation.busy || analysing ? 'loader' : 'languages'} spin={translation.busy || analysing} />
-            </button>
-            {menu && blocks === null && !analysing && (
-              <div className="tool-menu" role="menu">
-                <p className="tool-menu-note">{t('翻译前要先解析这份课件的版面：每段文字在页面上的位置。')}</p>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setMenu(false)
-                    if (mineru.hasKey) onAnalyse()
-                    else onOpenSettings()
-                  }}
-                >
-                  <strong>{mineru.hasKey ? t('用 MinerU 解析') : t('用 MinerU 解析：先在设置里填写令牌')}</strong>
-                  <small>{t('课件会上传到 MinerU 的服务器，通常需要一两分钟。')}</small>
-                </button>
-              </div>
-            )}
-          </span>
+          <button
+            className={has && (showTranslated || paired) ? 'icon-btn on' : 'icon-btn'}
+            onClick={() => {
+              // Without a layout the PDF is analysed first, which takes a token: without one, the settings open.
+              if (blocks === null) (mineru.hasKey ? onAnalyse : onOpenSettings)()
+              else if (translated === null) onTranslate()
+              else setShowTranslated((shown) => !shown)
+            }}
+            disabled={nothing || translation.busy || analysing || (has && paired)}
+            aria-pressed={has ? showTranslated || paired : undefined}
+            aria-label={translateTitle}
+            title={translateTitle}
+          >
+            <Icon name={translation.busy || analysing ? 'loader' : 'languages'} spin={translation.busy || analysing} />
+          </button>
           {blocks !== null && (
             <button
               className={side ? 'icon-btn on' : 'icon-btn'}
@@ -365,6 +364,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           <div className="page-sheet">
             <canvas ref={canvasRef} />
             <div className="textLayer" ref={textRef} />
+            {readLines.length > 0 && known && width > 0 && <ReadTextLayer lines={readLines} width={width} height={width / shape.ratio} />}
             {!paired && has && showTranslated && known && coloured && blocks && translated && width > 0 && (
               <TranslationLayer key={page} blocks={blocks} translated={translated} colours={coloured} height={width / shape.ratio} />
             )}
@@ -391,7 +391,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           {t('第 {page} 页，共 {numPages} 页', { page, numPages })}
         </div>
       </div>
-      <SelectionToolbar containerRef={areaRef} scope=".textLayer" canAsk={canAsk} onAsk={onQuote} />
+      <SelectionToolbar containerRef={areaRef} scope=".textLayer, .read-layer, .tr-layer" canAsk={canAsk} onAsk={onQuote} />
     </section>
   )
 }

@@ -96,7 +96,7 @@ describe('an analysis kept for the PDF', () => {
     expect(layoutFor(path)).toBeNull()
     saveAnalysis(path, zipOf({ 'layout.json': middle.replace('Jacobian', 'Before') }))
     const archive = zipOf({ 'full.md': '# x', 'images/a.jpg': 'not really a picture', 'layout.json': middle })
-    expect(saveAnalysis(path, archive).layout?.[0].blocks[0].text).toBe('Jacobian')
+    saveAnalysis(path, archive)
     expect(readFileSync(analysisPathFor(path)).equals(Buffer.from(archive))).toBe(true)
     expect(existsSync(analysisPathFor(path))).toBe(true)
     expect(layoutFor(path)?.[0].blocks[0].text).toBe('Jacobian')

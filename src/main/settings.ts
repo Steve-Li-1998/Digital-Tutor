@@ -6,7 +6,7 @@ import type {
 import { EFFORTS } from '../shared/types'
 import { fitCache } from '../shared/cache'
 import { LOCALES, type Locale, type LocaleSetting } from '../shared/i18n'
-import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT } from './config'
+import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT } from './config'
 import { t } from './i18n'
 
 /** Where API keys live. In the app this is the operating system's credential store. */
@@ -25,6 +25,7 @@ export interface StoredSettings {
   systemPrompt: string
   locale: LocaleSetting
   pagePrompt: string
+  translationPrompt: string
   generation: GenerationSettings
   summary: SummarySettings
   web: WebSettings
@@ -58,6 +59,7 @@ export function defaultSettings(): StoredSettings {
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     locale: 'system',
     pagePrompt: DEFAULT_PAGE_PROMPT,
+    translationPrompt: DEFAULT_TRANSLATION_PROMPT,
     // Nothing is generated (and nothing is spent) until the reader presses start, unless they opt in.
     generation: { mode: 'all', ahead: 3, autoStart: false },
     // Long PDFs are cut into segments so that no request has to carry every page.
@@ -116,6 +118,7 @@ export function normalize(raw: unknown): StoredSettings {
     // Kept as saved, also when it is a default from an earlier version: only the reader changes it.
     systemPrompt: text(input.systemPrompt).trim() ? text(input.systemPrompt) : base.systemPrompt,
     pagePrompt: text(input.pagePrompt).trim() ? text(input.pagePrompt) : base.pagePrompt,
+    translationPrompt: text(input.translationPrompt).trim() ? text(input.translationPrompt) : base.translationPrompt,
     locale: LOCALES.includes(input.locale as Locale) ? (input.locale as Locale) : 'system',
     generation: {
       mode: generation.mode === 'ahead' ? 'ahead' : 'all',
@@ -164,6 +167,7 @@ export function validateDraft(draft: SettingsDraft): string | null {
   if (search && search !== 'off' && search !== 'native' && !SEARCH_PROVIDERS.includes(search)) return t('不支持这个搜索服务。')
   if (!draft.systemPrompt?.trim()) return t('系统提示词不能为空。')
   if (!draft.pagePrompt?.trim()) return t('用户提示词不能为空。')
+  if (!draft.translationPrompt?.trim()) return t('翻译提示词不能为空。')
   return null
 }
 
@@ -207,7 +211,7 @@ export class SettingsStore {
       profiles: this.current.profiles.map((p) => ({ ...p, hasKey: this.secrets.get(p.id) !== null })),
       searchKeys: { tavily: this.searchKey('tavily') !== null, brave: this.searchKey('brave') !== null },
       mineruKey: this.mineruKey() !== null,
-      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: '', effort: DEFAULT_EFFORT },
+      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, model: '', effort: DEFAULT_EFFORT },
     }
   }
 

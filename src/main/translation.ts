@@ -15,9 +15,12 @@ import type { CacheSettings, Effort, ReplyUsage } from '../shared/types'
 // other holds, page by page, what each block says in the reader's language. Neither is part of what the
 // model is sent with the explanations: a translation is asked for in a request of its own.
 
-/** The translated pages of a PDF: `translation.json` in the folder kept for it. */
-export function translationPathFor(pdfPath: string): string {
-  return fileFor(pdfPath, 'translation.json')
+/**
+ * The pages of a PDF translated into one language: `translation.zh.json`, say, in the folder kept for it. Each
+ * language has a file of its own, so going from one to another and back loses nothing.
+ */
+export function translationPathFor(pdfPath: string, locale: string): string {
+  return fileFor(pdfPath, `translation.${locale}.json`)
 }
 
 /** MinerU's analysis of a PDF: `mineru.zip` in the folder kept for it, the archive as the service gave it. */
@@ -38,13 +41,11 @@ export function layoutFor(pdfPath: string): PageLayout[] | null {
 }
 
 /** Keeps the archive of an analysis for the PDF, as it is. It takes the place of the one before. */
-export function saveAnalysis(pdfPath: string, archive: Uint8Array): TranslationState {
+export function saveAnalysis(pdfPath: string, archive: Uint8Array): void {
   writeFileSync(ready(analysisPathFor(pdfPath)), archive)
-  return translationState(pdfPath)
 }
 
 interface TranslatedPage {
-  language: string
   model: string
   /** Stands for the blocks the page had when it was translated: with other blocks the translation no longer fits. */
   of: string
@@ -58,7 +59,9 @@ interface TranslationFile {
   pages: Record<string, TranslatedPage>
 }
 
-const fingerprint = (page: PageLayout | undefined): string => createHash('sha256').update(JSON.stringify(page?.blocks ?? [])).digest('hex').slice(0, 16)
+/** Stands for what a page's blocks say, not for where they are: only another text makes a translation stale. */
+const fingerprint = (page: PageLayout | undefined): string =>
+  createHash('sha256').update(JSON.stringify((page?.blocks ?? []).map((block) => [block.id, block.kind, block.text]))).digest('hex').slice(0, 16)
 
 function read(path: string): TranslationFile {
   if (existsSync(path)) {
@@ -72,36 +75,26 @@ function read(path: string): TranslationFile {
   return { version: 1, pages: {} }
 }
 
-/** The layout and the pages translated so far. A page translated for other blocks than it has now does not count. */
-export function translationState(pdfPath: string): TranslationState {
+/**
+ * The layout and the pages translated into the language `locale` stands for. A page translated for other
+ * blocks than it has now does not count.
+ */
+export function translationState(pdfPath: string, locale: string): TranslationState {
   const layout = layoutFor(pdfPath)
   if (!layout) return { layout: null, pages: {} }
   const pages: TranslationState['pages'] = {}
-  for (const [page, translated] of Object.entries(read(translationPathFor(pdfPath)).pages)) {
+  for (const [page, translated] of Object.entries(read(translationPathFor(pdfPath, locale)).pages)) {
     if (translated?.of === fingerprint(layout[Number(page) - 1])) pages[Number(page)] = translated.blocks
   }
   return { layout, pages }
 }
 
-function savePage(pdfPath: string, page: number, translated: TranslatedPage): void {
-  const path = translationPathFor(pdfPath)
+function savePage(pdfPath: string, locale: string, page: number, translated: TranslatedPage): void {
+  const path = translationPathFor(pdfPath, locale)
   const file = read(path)
   file.pages[String(page)] = translated
   writeFileSync(ready(path), JSON.stringify(file))
 }
-
-export const TRANSLATION_PROMPT = `You translate the text on one lecture slide into {language}.
-
-You get an image of the slide, and its text blocks as a JSON array of {"id", "text"}. The text was read from the slide by a program and may hold reading errors: the image shows what is really written. A block can also have a "kind": "table" (its text is the HTML of a table) or "formula" (its text is the LaTeX of a formula).
-
-Answer with one JSON object and nothing else: every id as a key, its translation as the value.
-
-- Translate the meaning in the wording a lecturer writing in {language} would use. Keep technical terms as they are commonly used in {language}; where a term is usually left in the original language, leave it.
-- Formulas are written between dollar signs: keep them at the place where they belong in the translated sentence. Keep their LaTeX exactly as it is, except for words written inside commands like \\text{…}: translate those. Write no other LaTeX and no Markdown.
-- A table: give back the same HTML, tag for tag, with the text in its cells translated. Formulas in it stand between <eq> and </eq>, and follow the same rule as formulas between dollar signs. Use no other tags and no attributes the original did not have.
-- A formula: give back the same LaTeX with the words inside \\text{…} and the like translated, and nothing else changed. Names of functions and operators, such as rank or sin, stay as they are.
-- Keep the translation about as short as the original: it is put in the same place on the slide.
-- Give an empty string for a block that should stay as it is: one already in {language}, a name of a person or an institution, a citation, code, or text that makes no sense.`
 
 /** What is asked about one page: the blocks, numbered from 1 so the answer need not repeat their ids. */
 export function translationRequest(blocks: LayoutBlock[]): string {
@@ -141,7 +134,10 @@ export interface TranslateArgs {
   pdfPath: string
   page: number
   imageBase64: string
-  language: string
+  /** The prompt to translate with, the language already written into it. */
+  prompt: string
+  /** Which language's file the translation goes to: `zh`, `en`, … */
+  locale: string
   model: string
   effort: Effort | null
   cache: CacheSettings
@@ -159,10 +155,10 @@ export async function translatePage(client: Backend, args: TranslateArgs, failed
   const { blocks } = layout
   const of = fingerprint(layout)
   if (blocks.length === 0) {
-    savePage(args.pdfPath, args.page, { language: args.language, model: args.model, of, blocks: {} })
+    savePage(args.pdfPath, args.locale, args.page, { model: args.model, of, blocks: {} })
     return {}
   }
-  const system = newLine(null, 'system', null, { role: 'system', content: TRANSLATION_PROMPT.replaceAll('{language}', args.language) })
+  const system = newLine(null, 'system', null, { role: 'system', content: args.prompt })
   const user = newLine(system.id, 'trunk', args.page, {
     role: 'user',
     content: [
@@ -177,6 +173,6 @@ export async function translatePage(client: Backend, args: TranslateArgs, failed
   if (turn.usage) args.onUsage(args.model, turn.usage)
   const translated = turn.refused ? null : readTranslation(readReply(client.api, turn.raw).text, blocks)
   if (!translated) throw new Untranslated(failed.unreadable)
-  savePage(args.pdfPath, args.page, { language: args.language, model: args.model, of, blocks: translated })
+  savePage(args.pdfPath, args.locale, args.page, { model: args.model, of, blocks: translated })
   return translated
 }

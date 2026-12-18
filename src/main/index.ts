@@ -9,7 +9,7 @@ import type {
 import { envKey, makeBackend, type Backend, unusable } from './backend'
 import { classifyError, noKey } from './claude'
 import { opensPaused } from './paused'
-import { DEFAULT_SEARCH_RESULTS } from './config'
+import { DEFAULT_SEARCH_RESULTS, fillTranslationPrompt } from './config'
 import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
 import { Untranslated, saveAnalysis, translatePage, translationState } from './translation'
@@ -270,7 +270,7 @@ function registerIpc(): void {
   ipcMain.handle('translation', (e): ApiResult<TranslationState> => {
     const session = paneOf(e)?.session
     if (!session) return noSession()
-    return { ok: true, value: translationState(session.pdfPath) }
+    return { ok: true, value: translationState(session.pdfPath, locale()) }
   })
 
   ipcMain.handle('analyseLayout', async (e, args: { numPages: number }): Promise<ApiResult<TranslationState>> => {
@@ -304,7 +304,8 @@ function registerIpc(): void {
         return { ok: false, code: 'error', message: t('解析结果有 {found} 页，这份课件有 {pages} 页，不是同一份文件。', { found: layout.length, pages: args.numPages }) }
       }
       // Another PDF was opened in this window meanwhile: the layout still belongs to the one it was made for.
-      return { ok: true, value: saveAnalysis(pdfPath, archive) }
+      saveAnalysis(pdfPath, archive)
+      return { ok: true, value: translationState(pdfPath, locale()) }
     } catch (error) {
       if (running.signal.aborted) return { ok: false, code: 'aborted', message: t('已取消解析。') }
       return failure(error)
@@ -333,7 +334,10 @@ function registerIpc(): void {
       const translated = await translatePage(
         getClient(pane),
         {
-          pdfPath: pane.session.pdfPath, page: args.page, imageBase64: args.imageBase64, language: LANGUAGE_NAMES[locale()], model,
+          pdfPath: pane.session.pdfPath, page: args.page, imageBase64: args.imageBase64, model,
+          // Translated into the language of the interface, unless the reader's prompt names another: either way
+          // the translation is kept under the language of the interface.
+          prompt: fillTranslationPrompt(settings.get().translationPrompt, LANGUAGE_NAMES[locale()]), locale: locale(),
           // Putting sentences into another language takes little thought, whatever the explanations are given.
           effort: effortEnabled && effort ? 'low' : null,
           cache, signal: gone.signal, onUsage: (used, usage) => usageLog.add(recordOf(used, usage)),

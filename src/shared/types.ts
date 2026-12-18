@@ -360,6 +360,8 @@ export interface Settings {
   systemPrompt: string
   /** Sent with each page screenshot; `{page}`, `{total}` and `{language}` are filled in. */
   pagePrompt: string
+  /** What a page is translated with. `{language}` stands for the language to translate into. */
+  translationPrompt: string
   /** The interface's language. Its name is also what `{language}` in the prompts stands for. */
   locale: LocaleSetting
   generation: GenerationSettings
@@ -374,7 +376,7 @@ export interface SettingsView extends Settings {
   searchKeys: Record<SearchProvider, boolean>
   /** Whether a token for MinerU's layout analysis is saved. */
   mineruKey: boolean
-  defaults: { systemPrompt: string; pagePrompt: string; model: string; effort: Effort }
+  defaults: { systemPrompt: string; pagePrompt: string; translationPrompt: string; model: string; effort: Effort }
 }
 
 /** `key`: a string sets it, `null` removes it, leaving it out keeps the stored one. */

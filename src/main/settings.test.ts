@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { SettingsDraft } from '../shared/types'
-import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
+import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
 import { SettingsStore, defaultSettings, normalize, validateDraft, type SecretStore } from './settings'
 
 class MemorySecrets implements SecretStore {
@@ -31,6 +31,7 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     activeProfileId: 'proxy',
     systemPrompt: 'S',
     pagePrompt: 'page {page}/{total}',
+    translationPrompt: 'into {language}',
     locale: 'system',
     generation: { mode: 'ahead', ahead: 3, autoStart: true },
     summary: { enabled: true, every: 40, keep: 0 },
@@ -171,7 +172,7 @@ describe('SettingsStore', () => {
     const store = new SettingsStore(tmpFile(), new MemorySecrets())
     const view = store.view()
     expect(view.profiles).toEqual([{ ...fresh().profiles[0], hasKey: false }])
-    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: '', effort: 'medium' })
+    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, model: '', effort: 'medium' })
   })
 
   it('saves settings without ever writing a key to the file', () => {
