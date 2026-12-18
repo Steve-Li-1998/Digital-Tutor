@@ -183,6 +183,11 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .tr-block.original .tr-text { visibility: hidden; }
 .tr-layer.ctrl .tr-block { pointer-events: auto; cursor: pointer; }
 .tr-layer.ctrl .tr-block:hover { outline: 1.5px dashed var(--accent); outline-offset: 3px; }
+/* The block under the pointer, marked on the original and on its translation alike. Never in the pointer's way. */
+.block-mark {
+  position: absolute; z-index: 3; box-sizing: content-box; margin: -4px; padding: 3px; pointer-events: none;
+  border: 1px solid var(--accent); border-radius: 3px; background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
 .page-untranslated { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: rgba(255, 255, 255, 0.72); border-radius: 4px; }
 .viewer-banner.info { background: var(--surface); border-color: var(--border); }
 .viewer-banner.info .viewer-banner-text > .icon { color: var(--accent-ink); }

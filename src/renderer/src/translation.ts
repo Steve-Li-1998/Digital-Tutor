@@ -119,6 +119,21 @@ export interface ReadLine {
 }
 
 /**
+ * The block at a point of the page, both as fractions of it. Where one lies within another, the smaller.
+ * A little beside a block still counts as on it: the pointer between two lines of a list stays on the list.
+ */
+export function blockAt(blocks: LayoutBlock[], x: number, y: number, reach = 0.004): string | null {
+  let found: LayoutBlock | null = null
+  const area = ({ box: [left, top, right, bottom] }: LayoutBlock): number => (right - left) * (bottom - top)
+  for (const block of blocks) {
+    const [left, top, right, bottom] = block.box
+    if (x < left - reach || x > right + reach || y < top - reach || y > bottom + reach) continue
+    if (!found || area(block) < area(found)) found = block
+  }
+  return found?.id ?? null
+}
+
+/**
  * The lines a layout analysis read that the PDF itself has no text for: the ones written as a picture or as
  * drawn shapes. `texts` are the middles of the PDF's own pieces of text, as fractions of the page; a line one
  * of them falls in can be selected already.

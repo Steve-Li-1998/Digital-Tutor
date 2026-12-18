@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LayoutBlock } from '../../shared/layout'
-import { coloursOf, evenSizes, lineBoxOf, lineHeightOf, linesOnlyRead, readTable, splitFormulas } from './translation'
+import { blockAt, coloursOf, evenSizes, lineBoxOf, lineHeightOf, linesOnlyRead, readTable, splitFormulas } from './translation'
 
 const pixels = (...runs: Array<[number, [number, number, number]]>): Uint8ClampedArray =>
   new Uint8ClampedArray(runs.flatMap(([count, [r, g, b]]) => Array.from({ length: count }, () => [r, g, b, 255]).flat()))
@@ -98,5 +98,20 @@ describe('readTable', () => {
   })
   it('reads a table whose tags were not closed', () => {
     expect(readTable('<table><tr><td>甲<td>乙<tr><td>丙')).toEqual([[cell([{ text: '甲' }]), cell([{ text: '乙' }])], [cell([{ text: '丙' }])]])
+  })
+})
+
+describe('blockAt', () => {
+  const at = (id: string, box: [number, number, number, number]): LayoutBlock => ({ id, kind: 'text', box, lines: [], text: id, bullet: false })
+  const blocks = [at('outer', [0.1, 0.1, 0.9, 0.5]), at('inner', [0.2, 0.2, 0.4, 0.3]), at('below', [0.1, 0.6, 0.9, 0.7])]
+  it('finds the block under a point, and the smaller of two that hold it', () => {
+    expect(blockAt(blocks, 0.5, 0.4)).toBe('outer')
+    expect(blockAt(blocks, 0.3, 0.25)).toBe('inner')
+    expect(blockAt(blocks, 0.5, 0.65)).toBe('below')
+  })
+  it('counts a point just beside a block as on it, and finds nothing on the empty page', () => {
+    expect(blockAt(blocks, 0.5, 0.598)).toBe('below')
+    expect(blockAt(blocks, 0.5, 0.55)).toBeNull()
+    expect(blockAt(blocks, 0.95, 0.3)).toBeNull()
   })
 })

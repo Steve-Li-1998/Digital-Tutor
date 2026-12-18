@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { isCancelled, renderTextLayer, type Pdf } from '../pdf'
 import { fitPage } from '../layout'
 import type { QuoteItem } from '../quote'
@@ -7,7 +7,7 @@ import { t } from '../i18n'
 import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
 import { ReadTextLayer, TranslationLayer } from './TranslationLayer'
-import { linesOnlyRead, pageColours, type BlockColours, type ReadLine } from '../translation'
+import { blockAt, linesOnlyRead, pageColours, type BlockColours, type ReadLine } from '../translation'
 import type { LayoutBlock } from '../../../shared/layout'
 
 interface Props {
@@ -223,6 +223,32 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
   }, [pdf, page, blocks])
   const readLines = read?.pdf === pdf && read.page === page && blocks?.length ? read.lines : []
 
+  // With the two pages side by side, the block under the pointer is marked on both: the original and its
+  // translation are found in each other. Only blocks that were translated have a counterpart to show.
+  const [pointed, setPointed] = useState<{ page: number; id: string } | null>(null)
+  const pairBlocks = useMemo(
+    () => (paired && has && blocks && translated ? blocks.filter((block) => translated[block.id]) : []),
+    [paired, has, blocks, translated],
+  )
+  const marked = pointed?.page === page ? (pairBlocks.find((block) => block.id === pointed.id) ?? null) : null
+  const point = (event: MouseEvent<HTMLDivElement>): void => {
+    // Not while something is being selected: the mark would follow the pointer across the page.
+    if (event.buttons !== 0) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const id = rect.width > 0 ? blockAt(pairBlocks, (event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height) : null
+    setPointed((current) => (id === null ? null : current?.page === page && current.id === id ? current : { page, id }))
+  }
+  const pointing = pairBlocks.length > 0 ? { onMouseMove: point, onMouseLeave: () => setPointed(null) } : {}
+  const mark = marked && (
+    <div
+      className="block-mark"
+      style={{
+        left: `${marked.box[0] * 100}%`, top: `${marked.box[1] * 100}%`,
+        width: `${(marked.box[2] - marked.box[0]) * 100}%`, height: `${(marked.box[3] - marked.box[1]) * 100}%`,
+      }}
+    />
+  )
+
   const analysing = mineru.progress !== null
   const translateTitle = blocks === null
     ? analysing
@@ -361,21 +387,23 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
       </div>
       <div className="canvas-area" ref={areaRef}>
         <div className="page-pair">
-          <div className="page-sheet">
+          <div className="page-sheet" {...pointing}>
             <canvas ref={canvasRef} />
             <div className="textLayer" ref={textRef} />
             {readLines.length > 0 && known && width > 0 && <ReadTextLayer lines={readLines} width={width} height={width / shape.ratio} />}
             {!paired && has && showTranslated && known && coloured && blocks && translated && width > 0 && (
               <TranslationLayer key={page} blocks={blocks} translated={translated} colours={coloured} height={width / shape.ratio} />
             )}
+            {mark}
           </div>
           {paired && (
             // Given its size here: the translation is measured against it before the page is drawn into it.
-            <div className="page-sheet" style={known && width > 0 ? { width, height: Math.round(width / shape.ratio) } : undefined}>
+            <div className="page-sheet" style={known && width > 0 ? { width, height: Math.round(width / shape.ratio) } : undefined} {...pointing}>
               <canvas ref={secondRef} />
               {has && known && coloured && blocks && translated && width > 0 && (
                 <TranslationLayer key={page} blocks={blocks} translated={translated} colours={coloured} height={width / shape.ratio} />
               )}
+              {mark}
               {!nothing && translated === null && (
                 <div className="page-untranslated">
                   <button className="secondary" onClick={onTranslate} disabled={translation.busy}>
