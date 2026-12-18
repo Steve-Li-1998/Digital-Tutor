@@ -969,6 +969,7 @@ export function App() {
           onDismissBanner={() => setDismissed(waitingFor)}
           translation={{
             blocks: translation.layout ? (translation.layout[page - 1]?.blocks ?? []) : null,
+            kept: translation.layout?.[page - 1]?.kept ?? [],
             translated: translation.pages[page] ?? null,
             busy: translating.has(page),
             error: translateError,

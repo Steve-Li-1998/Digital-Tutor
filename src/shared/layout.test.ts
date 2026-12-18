@@ -21,6 +21,8 @@ describe('readMinerU', () => {
       block('interline_equation', [0, 20, 100, 40], [[span('interline_equation', 'a = b')]]),
     ])] })!
     expect(first.blocks.map((b) => b.text)).toEqual(['$( 3 \\times 3 )$ matrix'])
+    // Where the formula lies is known all the same, so that it can be pointed at.
+    expect(first.kept).toEqual([[0, 0.04, 0.1, 0.08]])
   })
   it('takes a list bullet off the text and remembers it', () => {
     const [first] = readMinerU({ pdf_info: [page([block('text', [0, 0, 100, 10], [[span('text', '\uf0a7 Taylor expansion')]])])] })!
@@ -88,6 +90,8 @@ describe('readMiddle', () => {
       { type: 'image', bbox: [0.1, 0.7, 0.5, 0.9], content: [{ type: 'image_body', bbox: [0.1, 0.7, 0.5, 0.85], image_path: 'images/a.jpg' }, { type: 'image_caption', bbox: [0.1, 0.85, 0.5, 0.9], content: [text('Maine Coon')] }, { type: 'image_footnote', content: [text('no box of its own')] }] },
     ] }]))!
     expect(first.blocks.map((b) => [b.kind, b.text])).toEqual([['formula', 'x = 5 \\text{ if } y > 0'], ['text', 'Listing 1: an example'], ['text', 'Maine Coon']])
+    // Where what is left as it stands lies is known all the same: the formula, the code and the picture.
+    expect(first.kept).toEqual([[0.2, 0.2, 0.8, 0.3], [0.1, 0.5, 0.9, 0.6], [0.1, 0.7, 0.5, 0.85]])
   })
   it('reads a table as its HTML, at the box of its body or else of the table', () => {
     const html = '<table><tr><td>Property</td><td>Uses <eq>\\omega</eq></td></tr></table>'
@@ -113,7 +117,7 @@ describe('readMiddle', () => {
     expect(readMiddle({ pdf_info: [] })).toBeNull()
     expect(readMiddle({ schema: 'docvortex.middle', pages: [{ page_idx: -1, blocks: [] }] })).toBeNull()
     expect(readLayout({ pdf_info: [] })).toEqual([])
-    expect(readLayout(middle([], 2))).toEqual([{ blocks: [] }, { blocks: [] }])
+    expect(readLayout(middle([], 2))).toEqual([{ blocks: [], kept: [] }, { blocks: [], kept: [] }])
     expect(readLayout({ something: 'else' })).toBeNull()
   })
 })

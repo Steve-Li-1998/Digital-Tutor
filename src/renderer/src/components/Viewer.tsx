@@ -8,7 +8,7 @@ import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
 import { ReadTextLayer, TranslationLayer } from './TranslationLayer'
 import { blockAt, linesOnlyRead, pageColours, pageTableLines, type BlockColours, type ReadLine } from '../translation'
-import type { LayoutBlock } from '../../../shared/layout'
+import type { Box, LayoutBlock } from '../../../shared/layout'
 
 interface Props {
   pdf: Pdf
@@ -42,6 +42,8 @@ interface Props {
 export interface PageTranslation {
   /** The page's blocks of text. Null: there is no layout analysis for this PDF yet. */
   blocks: LayoutBlock[] | null
+  /** Where the things lie that are left as they stand on this page: formulas without words, pictures. */
+  kept: Box[]
   /** The translation of each block by its id. Null: the page was not translated yet. */
   translated: Record<string, string> | null
   /** A request for this page's translation is under way. */
@@ -177,7 +179,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
   }, [pdf, page, width])
 
   // What a page with a translation needs before it is laid over: the colours its text is written in.
-  const { blocks, translated } = translation
+  const { blocks, translated, kept } = translation
   const nothing = blocks !== null && (blocks.length === 0 || (translated !== null && Object.keys(translated).length === 0))
   const has = blocks !== null && translated !== null && !nothing
   useEffect(() => {
@@ -232,8 +234,15 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
   // translation are found in each other. Only blocks that were translated have a counterpart to show.
   const [pointed, setPointed] = useState<{ page: number; id: string } | null>(null)
   const pairBlocks = useMemo(
-    () => (paired && has && blocks && translated ? blocks.filter((block) => translated[block.id]) : []),
-    [paired, has, blocks, translated],
+    () =>
+      paired && has && blocks && translated
+        ? [
+            ...blocks.filter((block) => translated[block.id]).map(({ id, box }) => ({ id, box })),
+            // What is left as it stands is the same on both pages, and found there in the same way.
+            ...kept.map((box, index) => ({ id: `kept:${index}`, box })),
+          ]
+        : [],
+    [paired, has, blocks, translated, kept],
   )
   const marked = pointed?.page === page ? (pairBlocks.find((block) => block.id === pointed.id) ?? null) : null
   const point = (event: MouseEvent<HTMLDivElement>): void => {
