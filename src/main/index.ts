@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Entry } from '@napi-rs/keyring'
 import type {
@@ -718,14 +718,6 @@ void app.whenReady().then(() => {
   usageLog = new UsageLog(join(app.getPath('userData'), 'usage.jsonl'))
   registerIpc()
   createWindow(pdfArgument(process.argv, existsSync))
-  // The installer leaves this where the reader asked it to have MinerU installed too: done once, from here,
-  // where it can be watched, called off and tried again.
-  const asked = join(process.resourcesPath, 'install-mineru')
-  if (app.isPackaged && existsSync(asked)) {
-    rmSync(asked, { force: true })
-    const home = settings.get().mineru.home || defaultMinerUHome()
-    if (localMinerU().state(home).state === 'absent') localMinerU().install(home)
-  }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(null)
   })
