@@ -14,6 +14,14 @@ const api: TutorApi = {
     ipcRenderer.on('layoutProgress', handler)
     return () => ipcRenderer.removeListener('layoutProgress', handler)
   },
+  localMinerU: (home) => ipcRenderer.invoke('localMinerU', home),
+  installLocalMinerU: (home) => ipcRenderer.invoke('installLocalMinerU', home),
+  cancelLocalMinerUInstall: () => ipcRenderer.invoke('cancelLocalMinerUInstall'),
+  onLocalMinerU: (listener) => {
+    const handler = (): void => listener()
+    ipcRenderer.on('localMinerU', handler)
+    return () => ipcRenderer.removeListener('localMinerU', handler)
+  },
   pickPdf: () => ipcRenderer.invoke('pickPdf'),
   initialPdf: () => ipcRenderer.invoke('initialPdf'),
   openDocument: (pdfPath) => ipcRenderer.invoke('openDocument', pdfPath),

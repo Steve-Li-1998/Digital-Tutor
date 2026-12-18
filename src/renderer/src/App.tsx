@@ -983,6 +983,8 @@ export function App() {
               ? null
               : analysis.stage === 'uploading'
                 ? settings?.mineru.service === 'local' ? t('正在把课件交给本机的 MinerU 服务…') : t('正在把课件上传到 MinerU…')
+                : analysis.stage === 'starting'
+                  ? t('正在启动本机的 MinerU 服务…')
                 : analysis.stage === 'waiting'
                   ? t('已上传，等待 MinerU 开始解析…')
                   : analysis.stage === 'parsing'

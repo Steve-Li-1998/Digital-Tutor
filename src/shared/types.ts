@@ -347,7 +347,18 @@ export interface MinerUSettings {
   service: 'cloud' | 'local'
   /** Where the reader's own service listens. */
   url: string
+  /** Whether the app starts the reader's own service when a layout is wanted and nothing answers at `url`. */
+  autoStart: boolean
+  /** The folder the reader's own MinerU is in: where it is installed to and started from. Empty: MinerU's usual one. */
+  home: string
 }
+
+/** How things stand with a MinerU on this computer. */
+export type LocalMinerUState =
+  | { state: 'absent' }
+  | { state: 'installing'; stage: 'uv' | 'python' | 'package' | 'models'; detail: string }
+  | { state: 'installed' }
+  | { state: 'failed'; message: string }
 
 /** Tools that reach the internet. Both are off unless the reader turns them on. */
 export interface WebSettings {
@@ -387,7 +398,7 @@ export interface SettingsView extends Settings {
   mineruKey: boolean
   /** Whether a key for the reader's own MinerU service is saved. Such a service often needs none. */
   mineruLocalKey: boolean
-  defaults: { systemPrompt: string; pagePrompt: string; translationPrompt: string; mineruUrl: string; model: string; effort: Effort }
+  defaults: { systemPrompt: string; pagePrompt: string; translationPrompt: string; mineruUrl: string; mineruHome: string; model: string; effort: Effort }
 }
 
 /** `key`: a string sets it, `null` removes it, leaving it out keeps the stored one. */
@@ -424,7 +435,7 @@ export interface UsageDay {
 }
 
 /** How far a layout analysis is. `parsing` says how many pages are done, once the service tells. */
-export type LayoutProgress = { stage: 'uploading' | 'waiting' | 'downloading' } | { stage: 'parsing'; done: number; total: number }
+export type LayoutProgress = { stage: 'starting' | 'uploading' | 'waiting' | 'downloading' } | { stage: 'parsing'; done: number; total: number }
 
 /** The translation of the PDF, as the interface shows it. */
 export interface TranslationState {
@@ -459,6 +470,13 @@ export interface TutorApi {
   /** Calls a running analysis off. */
   cancelLayout(): Promise<void>
   onLayoutProgress(listener: (progress: LayoutProgress) => void): () => void
+  /** How things stand with the MinerU in a folder on this computer. Empty: MinerU's usual folder. */
+  localMinerU(home: string): Promise<LocalMinerUState>
+  /** Starts installing MinerU into the folder; how it goes comes through `onLocalMinerU`. */
+  installLocalMinerU(home: string): Promise<LocalMinerUState>
+  cancelLocalMinerUInstall(): Promise<void>
+  /** Told whenever an installation has moved on: ask `localMinerU` again. */
+  onLocalMinerU(listener: () => void): () => void
   /** Translates one page, given as an image, and answers with the translation of its blocks. */
   translatePage(args: { page: number; imageBase64: string }): Promise<ApiResult<Record<string, string>>>
   /** Brings this window to the front. */

@@ -3,7 +3,7 @@ import { CACHE_TTLS, fitCache } from '../../../shared/cache'
 import { LANGUAGE_NAMES, LOCALES, type LocaleSetting } from '../../../shared/i18n'
 import { t } from '../i18n'
 import { moved } from '../order'
-import type { ApiType, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings, MinerUSettings } from '../../../shared/types'
+import type { ApiType, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings, MinerUSettings, LocalMinerUState } from '../../../shared/types'
 import { Icon } from './Icon'
 import { KeyInput } from './KeyInput'
 import { UsageStats } from './UsageStats'
@@ -78,7 +78,25 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [searchKeys, setSearchKeys] = useState<Partial<Record<SearchProvider, string | null>>>({})
   // The MinerU token being typed, in the same way.
   const [mineruKey, setMineruKey] = useState<string | null | undefined>(undefined)
-  const [mineru, setMineru] = useState<MinerUSettings>({ service: 'cloud', url: '' })
+  const [mineru, setMineru] = useState<MinerUSettings>({ service: 'cloud', url: '', autoStart: false, home: '' })
+  // How things stand with the MinerU in the folder that is typed: asked again whenever an installation moves on.
+  const [localMinerU, setLocalMinerU] = useState<LocalMinerUState | null>(null)
+  const mineruHome = mineru.home.trim()
+  useEffect(() => {
+    if (mineru.service !== 'local') return
+    let stale = false
+    const ask = (): void => {
+      void window.tutor.localMinerU(mineruHome).then((state) => {
+        if (!stale) setLocalMinerU(state)
+      })
+    }
+    ask()
+    const off = window.tutor.onLocalMinerU(ask)
+    return () => {
+      stale = true
+      off()
+    }
+  }, [mineru.service, mineruHome])
   const [mineruLocalKey, setMineruLocalKey] = useState<string | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -635,11 +653,52 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                   <span>{t('服务地址')}</span>
                   <input value={mineru.url} onChange={(e) => setMineru({ ...mineru, url: e.target.value })} placeholder={view.defaults.mineruUrl} spellCheck={false} />
                   <small className="muted">
-                    {withParts(t('需要你自己装好 MinerU 4 并启动它的接口服务（{command}），应用只负责连接。课件只发给这个地址，不经过 MinerU 的服务器。'), {
-                      command: <code>mineru-kit api-server</code>,
-                    })}
+                    {t('课件只发给这个地址，不经过 MinerU 的服务器。')}
                   </small>
                 </label>
+                <label className="field">
+                  <span>{t('MinerU 所在的文件夹')}</span>
+                  <input value={mineru.home} onChange={(e) => setMineru({ ...mineru, home: e.target.value })} placeholder={view.defaults.mineruHome} spellCheck={false} />
+                  <small className="muted">{t('安装到这里，也从这里启动。程序和模型都放在这个文件夹里。')}</small>
+                </label>
+                <div className="field">
+                  <span>{t('安装')}</span>
+                  {localMinerU?.state === 'installing' ? (
+                    <div className="local-mineru">
+                      <span className="local-mineru-state">
+                        <Icon name="loader" size={15} spin />
+                        {localMinerU.stage === 'uv' ? t('正在准备安装工具…')
+                          : localMinerU.stage === 'python' ? t('正在准备 Python…')
+                            : localMinerU.stage === 'package' ? t('正在安装 MinerU…')
+                              : t('正在下载模型（约 2 GB）…')}
+                      </span>
+                      <button className="secondary" onClick={() => void window.tutor.cancelLocalMinerUInstall()}>{t('取消')}</button>
+                      {localMinerU.detail && <small className="muted local-mineru-detail">{localMinerU.detail}</small>}
+                    </div>
+                  ) : localMinerU?.state === 'installed' ? (
+                    <div className="local-mineru">
+                      <span className="local-mineru-state"><Icon name="check" size={15} />{t('这个文件夹里已经装有 MinerU。')}</span>
+                    </div>
+                  ) : (
+                    <div className="local-mineru">
+                      <span className="local-mineru-state">{t('这个文件夹里还没有 MinerU。')}</span>
+                      <button className="secondary" disabled={localMinerU === null} onClick={() => void window.tutor.installLocalMinerU(mineruHome).then(setLocalMinerU)}>
+                        {localMinerU?.state === 'failed' ? t('重新安装') : t('安装 MinerU')}
+                      </button>
+                      {localMinerU?.state === 'failed' && <small className="local-mineru-detail error">{localMinerU.message}</small>}
+                      <small className="muted local-mineru-detail">{t('需要联网，下载约 2.6 GB：MinerU 4 的基础包和模型。也可以自己安装，应用只负责连接。')}</small>
+                    </div>
+                  )}
+                </div>
+                <label className="check">
+                  <input type="checkbox" checked={mineru.autoStart} onChange={(e) => setMineru({ ...mineru, autoStart: e.target.checked })} />
+                  <span>{t('需要解析时自动启动服务')}</span>
+                </label>
+                <p className="muted">
+                  {withParts(t('勾选后，点翻译时如果上面的地址没有服务在运行，应用会从这个文件夹启动它，并在退出时关掉。不勾选则要你自己启动（{command}）。'), {
+                    command: <code>mineru-kit api-server</code>,
+                  })}
+                </p>
                 <label className="field">
                   <span>{t('服务密钥（可不填）')}</span>
                   <KeyInput

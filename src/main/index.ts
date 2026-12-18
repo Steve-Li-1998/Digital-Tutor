@@ -1,10 +1,10 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { Entry } from '@napi-rs/keyring'
 import type {
   Effort,
-  ApiResult, DocState, LayoutProgress, TranslationState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
+  ApiResult, DocState, LayoutProgress, LocalMinerUState, TranslationState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
 import { envKey, makeBackend, type Backend, unusable } from './backend'
 import { classifyError, noKey } from './claude'
@@ -14,6 +14,7 @@ import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
 import { Untranslated, saveAnalysis, translatePage, translationState } from './translation'
 import { MINERU_URL, analyse, analyseLocal } from './mineru'
+import { LocalMinerU, defaultMinerUHome } from './mineruLocal'
 import { SettingsStore, type SecretStore, type StoredProfile } from './settings'
 import { LANGUAGE_NAMES } from '../shared/i18n'
 import { locale, setLocale, t } from './i18n'
@@ -163,6 +164,26 @@ const failure = (error: unknown): { ok: false; code: 'error'; message: string } 
 /** A function, so the message is in the language of the moment it is reported. */
 const noSession = (): { ok: false; code: 'error'; message: string } => ({ ok: false, code: 'error', message: t('还没有打开课件。') })
 
+let local: LocalMinerU | null = null
+/** The MinerU on this computer, as far as the app installs and starts it. */
+function localMinerU(): LocalMinerU {
+  local ??= new LocalMinerU({
+    onChange: () => {
+      for (const pane of panes.values()) send(pane, 'localMinerU', null)
+    },
+    texts: {
+      needUv: t('这台电脑上没有 uv，应用也无法替你下载。请先安装 uv（https://docs.astral.sh/uv/），再来安装 MinerU。'),
+      download: (detail) => t('下载 uv 失败：{detail}', { detail }),
+      failed: (step, detail) => t('安装 MinerU 时 {step} 失败：{detail}', { step, detail }),
+      cancelled: t('已取消。'),
+      notInstalled: (folder) => t('在 {folder} 里没有找到 MinerU，无法替你启动服务。请先安装，或者在设置里改成它所在的文件夹。', { folder }),
+      notStarted: (detail) => t('本机的 MinerU 服务没有启动起来：{detail}', { detail: detail || t('没有任何输出') }),
+      notLocal: t('只能替你启动这台电脑上的 MinerU 服务（地址要是 http://127.0.0.1:端口）。'),
+    },
+  })
+  return local
+}
+
 /** Sends to a window's interface, unless the window is gone. */
 function send(pane: Pane, channel: string, payload: unknown): void {
   if (!pane.window.isDestroyed()) pane.window.webContents.send(channel, payload)
@@ -276,7 +297,7 @@ function registerIpc(): void {
   ipcMain.handle('analyseLayout', async (e, args: { numPages: number }): Promise<ApiResult<TranslationState>> => {
     const pane = paneOf(e)
     if (!pane?.session) return noSession()
-    const { service, url } = settings.get().mineru
+    const { service, url, autoStart, home } = settings.get().mineru
     const token = settings.mineruKey()
     if (service === 'cloud' && !token) return { ok: false, code: 'error', message: t('还没有填写 MinerU 的令牌，请在设置里填写。') }
     const pdfPath = pane.session.pdfPath
@@ -299,6 +320,10 @@ function registerIpc(): void {
           unreachable: t('连不上本机的 MinerU 服务（{url}）。请确认它已经启动，地址也没有填错。', { url }),
         },
       }
+      // Their own service is started for them where they asked for that; else it is only connected to.
+      if (service === 'local' && autoStart) {
+        await localMinerU().ensureService({ home: home || defaultMinerUHome(), url, signal: running.signal, onStarting: () => send(pane, 'layoutProgress', { stage: 'starting' }) })
+      }
       const { archive, layout } =
         service === 'local'
           ? await analyseLocal({ ...common, url, key: settings.mineruLocalKey() })
@@ -318,6 +343,13 @@ function registerIpc(): void {
       if (!pane.window.isDestroyed()) pane.window.removeListener('closed', close)
     }
   })
+
+  ipcMain.handle('localMinerU', (_e, home: string): LocalMinerUState => localMinerU().state(home || defaultMinerUHome()))
+  ipcMain.handle('installLocalMinerU', (_e, home: string): LocalMinerUState => {
+    localMinerU().install(home || defaultMinerUHome())
+    return localMinerU().state(home || defaultMinerUHome())
+  })
+  ipcMain.handle('cancelLocalMinerUInstall', (): void => localMinerU().cancelInstall())
 
   ipcMain.handle('cancelLayout', (e): void => {
     const pane = paneOf(e)
@@ -686,10 +718,21 @@ void app.whenReady().then(() => {
   usageLog = new UsageLog(join(app.getPath('userData'), 'usage.jsonl'))
   registerIpc()
   createWindow(pdfArgument(process.argv, existsSync))
+  // The installer leaves this where the reader asked it to have MinerU installed too: done once, from here,
+  // where it can be watched, called off and tried again.
+  const asked = join(process.resourcesPath, 'install-mineru')
+  if (app.isPackaged && existsSync(asked)) {
+    rmSync(asked, { force: true })
+    const home = settings.get().mineru.home || defaultMinerUHome()
+    if (localMinerU().state(home).state === 'absent') localMinerU().install(home)
+  }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(null)
   })
 })
+
+// The service this app started ends with it; one the reader started is left running.
+app.on('will-quit', () => local?.stopService())
 
 app.on('window-all-closed', () => {
   if (process.platform === 'darwin') return

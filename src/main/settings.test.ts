@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { SettingsDraft } from '../shared/types'
 import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
+import { defaultMinerUHome } from './mineruLocal'
 import { SettingsStore, defaultSettings, normalize, validateDraft, type SecretStore } from './settings'
 
 class MemorySecrets implements SecretStore {
@@ -36,7 +37,7 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     generation: { mode: 'ahead', ahead: 3, autoStart: true },
     summary: { enabled: true, every: 40, keep: 0 },
     web: { search: 'off', maxResults: 5, fetch: false },
-    mineru: { service: 'cloud', url: 'http://127.0.0.1:8000' },
+    mineru: { service: 'cloud', url: 'http://127.0.0.1:8000', autoStart: false, home: '' },
     ...overrides,
   }
 }
@@ -173,7 +174,7 @@ describe('SettingsStore', () => {
     const store = new SettingsStore(tmpFile(), new MemorySecrets())
     const view = store.view()
     expect(view.profiles).toEqual([{ ...fresh().profiles[0], hasKey: false }])
-    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, mineruUrl: 'http://127.0.0.1:8000', model: '', effort: 'medium' })
+    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, mineruUrl: 'http://127.0.0.1:8000', mineruHome: defaultMinerUHome(), model: '', effort: 'medium' })
   })
 
   it('saves settings without ever writing a key to the file', () => {
@@ -227,14 +228,14 @@ describe('SettingsStore', () => {
   it('keeps the address of an own MinerU service, wants it to be one, and keeps the key of that service apart', () => {
     const secrets = new MemorySecrets()
     const store = new SettingsStore(tmpFile(), secrets)
-    expect(store.get().mineru).toEqual({ service: 'cloud', url: 'http://127.0.0.1:8000' })
-    expect(() => store.save(draft({ mineru: { service: 'local', url: 'localhost:8000' } }))).toThrow()
-    const view = store.save(draft({ mineru: { service: 'local', url: ' http://192.168.1.5:8000 ' }, mineruLocalKey: 'k1' }))
-    expect(view.mineru).toEqual({ service: 'local', url: 'http://192.168.1.5:8000' })
+    expect(store.get().mineru).toEqual({ service: 'cloud', url: 'http://127.0.0.1:8000', autoStart: false, home: '' })
+    expect(() => store.save(draft({ mineru: { service: 'local', url: 'localhost:8000', autoStart: false, home: '' } }))).toThrow()
+    const view = store.save(draft({ mineru: { service: 'local', url: ' http://192.168.1.5:8000 ', autoStart: false, home: '' }, mineruLocalKey: 'k1' }))
+    expect(view.mineru).toEqual({ service: 'local', url: 'http://192.168.1.5:8000', autoStart: false, home: '' })
     expect([view.mineruLocalKey, view.mineruKey]).toEqual([true, false])
     expect(store.mineruLocalKey()).toBe('k1')
     // An address is not asked for while the hosted service is the one in use.
-    expect(store.save(draft({ mineru: { service: 'cloud', url: '' } })).mineru).toEqual({ service: 'cloud', url: 'http://127.0.0.1:8000' })
+    expect(store.save(draft({ mineru: { service: 'cloud', url: '', autoStart: false, home: '' } })).mineru).toEqual({ service: 'cloud', url: 'http://127.0.0.1:8000', autoStart: false, home: '' })
   })
 
   it('removes the key of a deleted profile', () => {

@@ -7,6 +7,7 @@ import { fitCache } from '../shared/cache'
 import { LOCALES, type Locale, type LocaleSetting } from '../shared/i18n'
 import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT } from './config'
 import { t } from './i18n'
+import { defaultMinerUHome } from './mineruLocal'
 
 /** Where API keys live. In the app this is the operating system's credential store. */
 export interface SecretStore {
@@ -69,7 +70,7 @@ export function defaultSettings(): StoredSettings {
     // Long PDFs are cut into segments so that no request has to carry every page.
     summary: { enabled: true, every: 30, keep: 3 },
     web: { search: 'off', maxResults: 5, fetch: false },
-    mineru: { service: 'cloud', url: DEFAULT_MINERU_URL },
+    mineru: { service: 'cloud', url: DEFAULT_MINERU_URL, autoStart: false, home: '' },
   }
 }
 
@@ -141,7 +142,7 @@ export function normalize(raw: unknown): StoredSettings {
       maxResults: Number.isFinite(maxResults) ? Math.min(MAX_SEARCH_RESULTS, Math.max(1, maxResults)) : base.web.maxResults,
       fetch: web.fetch === true,
     },
-    mineru: { service: mineru.service === 'local' ? 'local' : 'cloud', url: text(mineru.url).trim() || base.mineru.url },
+    mineru: { service: mineru.service === 'local' ? 'local' : 'cloud', url: text(mineru.url).trim() || base.mineru.url, autoStart: mineru.autoStart === true, home: text(mineru.home).trim() },
   }
 }
 
@@ -220,7 +221,7 @@ export class SettingsStore {
       searchKeys: { tavily: this.searchKey('tavily') !== null, brave: this.searchKey('brave') !== null },
       mineruKey: this.mineruKey() !== null,
       mineruLocalKey: this.mineruLocalKey() !== null,
-      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, mineruUrl: DEFAULT_MINERU_URL, model: '', effort: DEFAULT_EFFORT },
+      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, mineruUrl: DEFAULT_MINERU_URL, mineruHome: defaultMinerUHome(), model: '', effort: DEFAULT_EFFORT },
     }
   }
 
