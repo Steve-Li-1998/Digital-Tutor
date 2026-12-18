@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { analysisPathFor, layoutFor, saveAnalysis } from './translation'
 import { zipOf } from './zipOf'
 import type { LayoutProgress } from '../shared/types'
-import { analyse, layoutIn, zipEntries, type MinerUTexts } from './mineru'
+import { analyse, analyseLocal, layoutIn, zipEntries, type MinerUTexts } from './mineru'
 
 const middle = JSON.stringify({
   pdf_info: [{ page_size: [100, 100], para_blocks: [{ type: 'text', bbox: [10, 10, 50, 20], lines: [{ bbox: [10, 10, 50, 20], spans: [{ type: 'text', content: 'Jacobian', bbox: [10, 10, 50, 20] }] }] }] }],
@@ -100,5 +100,77 @@ describe('an analysis kept for the PDF', () => {
     expect(readFileSync(analysisPathFor(path)).equals(Buffer.from(archive))).toBe(true)
     expect(existsSync(analysisPathFor(path))).toBe(true)
     expect(layoutFor(path)?.[0].blocks[0].text).toBe('Jacobian')
+  })
+})
+
+describe('analyseLocal', () => {
+  const newer = JSON.stringify({
+    schema: 'docvortex.middle', schema_version: '2.0', is_full_document: true, metadata: { file_suffix: 'pdf', producer: { name: 'mineru', version: '4.1.0' } },
+    pages: [{ page_idx: 0, blocks: [{ type: 'text', index: 0, bbox: [0.1, 0.1, 0.5, 0.2], content: [{ type: 'text', content: 'Jacobian' }] }] }],
+  })
+  const local = { ...texts, unreachable: 'unreachable' }
+  type Call = { url: string; method: string; headers: Record<string, string>; body: unknown }
+
+  /** The reader's own service, as far as the app talks to it: answers the poll with `states` one after the other. */
+  function own(states: object[], archive: Uint8Array = zipOf({ 'markdown.md': '# x', 'middle_json.json': newer })) {
+    const calls: Call[] = []
+    const base = 'http://127.0.0.1:8000'
+    const fake = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const url = String(input)
+      calls.push({ url, method: init.method ?? 'GET', headers: (init.headers ?? {}) as Record<string, string>, body: init.body })
+      const file = { file_id: 'f1', file_name: 'document.pdf' }
+      if (url === `${base}/v1/tasks`) return json({ task_id: 'job1', status: 'waiting-file', files: [{ ...file, status: 'waiting-file', upload: { url: `${base}/v1/tasks/job1/uploads/f1`, headers: { 'x-upload': 'yes' }, expires_at: 1 } }] }, 202)
+      if (url === `${base}/v1/tasks/job1/uploads/f1`) return json({ task_id: 'job1', file_id: 'f1', status: 'pending' })
+      if (url === `${base}/v1/tasks/job1`) return json({ task_id: 'job1', status: 'running', files: [{ ...file, ...(states.shift() ?? { status: 'pending' }) }] })
+      if (url === `${base}/v1/tasks/job1/cancel`) return json({ task_id: 'job1', status: 'canceled' })
+      if (url === `${base}/v1/files/f1/content`) return new Response(archive as BodyInit, { status: 200 })
+      return json({ error: { code: 'not_found', message: 'no such thing' } }, 404)
+    }) as typeof fetch
+    return { fake, calls, base }
+  }
+  const go = (fake: typeof fetch, more: Partial<Parameters<typeof analyseLocal>[0]> = {}, seen: LayoutProgress[] = []) =>
+    analyseLocal({ url: 'http://127.0.0.1:8000/', key: null, pdf: new Uint8Array([1, 2, 3]), signal: new AbortController().signal, onProgress: (p) => seen.push(p), texts: local, fetch: fake, pause: async () => {}, ...more })
+  const done = { status: 'completed', result_url: 'http://127.0.0.1:8000/v1/files/f1/content' }
+
+  it('creates a task, uploads the PDF where the task says, waits and reads the layout from the archive', async () => {
+    const { fake, calls } = own([{ status: 'pending' }, { status: 'running' }, done])
+    const seen: LayoutProgress[] = []
+    const result = await go(fake, {}, seen)
+    expect(result.layout[0].blocks[0]).toMatchObject({ text: 'Jacobian', box: [0.1, 0.1, 0.5, 0.2] })
+    expect(seen).toEqual([{ stage: 'uploading' }, { stage: 'waiting' }, { stage: 'parsing', done: 0, total: 0 }, { stage: 'downloading' }])
+    expect(calls.map((c) => `${c.method} ${c.url.replace('http://127.0.0.1:8000', '')}`)).toEqual(['POST /v1/tasks', 'PUT /v1/tasks/job1/uploads/f1', 'GET /v1/tasks/job1', 'GET /v1/tasks/job1', 'GET /v1/tasks/job1', 'GET /v1/files/f1/content'])
+    // The size is declared, the name of the file is not given away, and the upload carries what the task asked for.
+    expect(JSON.parse(String(calls[0].body))).toEqual({ files: [{ file_name: 'document.pdf', bytes: 3 }] })
+    expect(calls[1].headers).toEqual({ 'x-upload': 'yes' })
+    expect(calls.every((c) => !('Authorization' in c.headers))).toBe(true)
+  })
+  it('sends the key to the service, and to nothing else a result may point to', async () => {
+    const { fake, calls } = own([{ status: 'completed', result_url: 'https://storage.example/result.zip' }])
+    await expect(go(fake, { key: 'secret' })).rejects.toThrow('refused: download: HTTP 404')
+    expect(calls.filter((c) => c.url.startsWith('http://127.0.0.1:8000')).every((c) => c.headers.Authorization === 'Bearer secret')).toBe(true)
+    expect(calls.find((c) => c.url.startsWith('https://storage.example'))?.headers).toEqual({})
+  })
+  it('follows a result address given without the host', async () => {
+    const { fake } = own([{ status: 'completed', result_url: '/v1/files/f1/content' }])
+    expect((await go(fake)).layout).toHaveLength(1)
+  })
+  it('says that the service cannot be reached, that it wants a key, or what it answered', async () => {
+    const down = (async () => { throw new TypeError('fetch failed') }) as typeof fetch
+    await expect(go(down)).rejects.toThrow('unreachable')
+    const locked = (async () => json({ error: { code: 'invalid_api_key', message: 'bad key' } }, 401)) as typeof fetch
+    await expect(go(locked)).rejects.toThrow('bad token')
+    const refusing = (async () => json({ error: { code: 'invalid_request', message: 'tier is not supported', param: 'tier' } }, 400)) as typeof fetch
+    await expect(go(refusing)).rejects.toThrow('refused: tier is not supported')
+  })
+  it('passes on why a file failed, and cancels the task when it gives up or is called off', async () => {
+    const failing = own([{ status: 'failed', error: { code: 'parse_failed', message: 'the file is broken' } }])
+    await expect(go(failing.fake)).rejects.toThrow('failed: the file is broken')
+    expect(failing.calls.at(-1)).toMatchObject({ method: 'POST', url: 'http://127.0.0.1:8000/v1/tasks/job1/cancel' })
+    const off = new AbortController()
+    const stopped = own([{ status: 'running' }])
+    await expect(go(stopped.fake, { signal: off.signal, pause: async () => off.abort() })).rejects.toThrow()
+    expect(stopped.calls.at(-1)?.url).toBe('http://127.0.0.1:8000/v1/tasks/job1/cancel')
+    const endless = own([])
+    await expect(go(endless.fake, { limit: -1 })).rejects.toThrow('too long')
   })
 })

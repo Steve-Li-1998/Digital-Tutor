@@ -49,10 +49,11 @@ export function TranslationLayer({ blocks, translated, colours, height }: Props)
           // A table and a formula have no lines: they are sized by their room, and take no part in this.
           if (block.kind === 'table' || block.kind === 'formula') return 0
           const heights = block.lines.map(({ box: [, top, , bottom] }) => bottom - top).sort((a, b) => a - b)
-          return heights.length ? heights[Math.floor(heights.length / 2)] : block.box[3] - block.box[1]
+          // Where the analysis did not tell the lines apart, their height was measured on the page.
+          return heights.length ? heights[Math.floor(heights.length / 2)] : (colours[block.id]?.lineHeight ?? block.box[3] - block.box[1])
         }),
       ),
-    [blocks],
+    [blocks, colours],
   )
 
   return (

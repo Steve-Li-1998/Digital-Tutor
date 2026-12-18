@@ -9,6 +9,11 @@ export interface BlockColours {
   paper: string
   /** What the text is written in. */
   ink: string
+  /**
+   * How high a line of the block's text is, as a fraction of the page's height: measured on the page for
+   * blocks whose analysis did not tell their lines apart.
+   */
+  lineHeight?: number
 }
 
 /** A sentence as its words and its formulas (`$…$`), in order. */
@@ -141,6 +146,11 @@ const distance = (a: Rgb, b: Rgb): number => Math.hypot(a[0] - b[0], a[1] - b[1]
  * or white, whichever stands out.
  */
 export function coloursOf(pixels: Uint8ClampedArray): BlockColours {
+  const { paper, ink } = paperAndInk(pixels)
+  return { paper: css(paper), ink: css(ink) }
+}
+
+function paperAndInk(pixels: Uint8ClampedArray): { paper: Rgb; ink: Rgb } {
   // Counted in steps of 8 per channel, so the shades of one colour fall together.
   const buckets = new Map<number, { count: number; sum: Rgb }>()
   for (let i = 0; i + 3 < pixels.length; i += 4) {
@@ -162,7 +172,60 @@ export function coloursOf(pixels: Uint8ClampedArray): BlockColours {
   const total = apart.reduce((n, c) => n + c.count, 0)
   const strongest = apart.filter((c) => c.count >= total * 0.05).sort((a, b) => distance(b.rgb, paper) - distance(a.rgb, paper))[0]
   const light = paper[0] * 0.299 + paper[1] * 0.587 + paper[2] * 0.114 > 140
-  return { paper: css(paper), ink: css(strongest?.rgb ?? (light ? [20, 20, 20] : [245, 245, 245])) }
+  return { paper, ink: strongest?.rgb ?? (light ? [20, 20, 20] : [245, 245, 245]) }
+}
+
+/**
+ * How high the lines of a block of text are, in rows of pixels, from the block's pixels (RGBA, `width` to a
+ * row): rows that hold writing follow one another for the height of a line, and rows of bare paper part the
+ * lines. The middle one of those heights; null when no writing is found.
+ */
+export function lineHeightOf(pixels: Uint8ClampedArray, width: number): number | null {
+  if (width <= 0) return null
+  const { paper } = paperAndInk(pixels)
+  const rows = Math.floor(pixels.length / 4 / width)
+  // A speck is not writing: a row counts when a little of it is clearly apart from the paper.
+  const enough = Math.max(2, Math.round(width * 0.004))
+  const written: boolean[] = []
+  for (let y = 0; y < rows; y++) {
+    let count = 0
+    for (let x = 0; x < width && count < enough; x++) {
+      const i = (y * width + x) * 4
+      if (distance([pixels[i], pixels[i + 1], pixels[i + 2]], paper) > 90) count += 1
+    }
+    written.push(count >= enough)
+  }
+  const heights: number[] = []
+  for (let y = 0; y < rows; ) {
+    if (!written[y]) {
+      y += 1
+      continue
+    }
+    let end = y
+    // The dot of an i, an accent or a fraction bar stands a row or two apart from its line: still one line.
+    while (end + 1 < rows && (written[end + 1] || (end + 2 < rows && written[end + 2]))) end += 1
+    if (end - y + 1 >= 4) heights.push(end - y + 1)
+    y = end + 1
+  }
+  if (!heights.length) return null
+  heights.sort((a, b) => a - b)
+  return heights[Math.floor(heights.length / 2)]
+}
+
+/** Letters and signs that reach below the line they stand on. */
+const REACHES_BELOW = /[gjpqyQ,;()[\]{}|$]/
+/** Writing whose signs fill the whole height of a line. */
+const FILLS_THE_LINE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/
+
+/**
+ * The height of a line as an analysis that tells lines apart would give it, from the height its ink was
+ * measured at. Latin writing without a letter reaching below the line is only as high as its capitals,
+ * about seven tenths of the size it is written in; with one, or in Chinese, Japanese or Korean, the ink
+ * takes up nearly all of it. The box an analysis draws around a line is a little less than that size.
+ */
+export function lineBoxOf(inkHeight: number, text: string): number {
+  const share = FILLS_THE_LINE.test(text) || REACHES_BELOW.test(text) ? 0.92 : 0.72
+  return (inkHeight / share) * 0.95
 }
 
 /** The colours of every block of a page, read from a drawing of the page made for this. */
@@ -183,7 +246,12 @@ export async function pageColours(pdf: Pdf, pageNumber: number, blocks: LayoutBl
     const y = Math.floor(top * canvas.height)
     const width = Math.max(1, Math.ceil((right - left) * canvas.width))
     const height = Math.max(1, Math.ceil((bottom - top) * canvas.height))
-    colours[block.id] = coloursOf(context.getImageData(x, y, width, height).data)
+    const { data } = context.getImageData(x, y, width, height)
+    colours[block.id] = coloursOf(data)
+    if (block.lines.length === 0 && (block.kind === 'text' || block.kind === 'title')) {
+      const rows = lineHeightOf(data, width)
+      if (rows) colours[block.id].lineHeight = lineBoxOf(rows, block.text) / canvas.height
+    }
   }
   return colours
 }

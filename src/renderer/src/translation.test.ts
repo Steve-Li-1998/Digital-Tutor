@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LayoutBlock } from '../../shared/layout'
-import { coloursOf, evenSizes, linesOnlyRead, readTable, splitFormulas } from './translation'
+import { coloursOf, evenSizes, lineBoxOf, lineHeightOf, linesOnlyRead, readTable, splitFormulas } from './translation'
 
 const pixels = (...runs: Array<[number, [number, number, number]]>): Uint8ClampedArray =>
   new Uint8ClampedArray(runs.flatMap(([count, [r, g, b]]) => Array.from({ length: count }, () => [r, g, b, 255]).flat()))
@@ -33,6 +33,28 @@ describe('coloursOf', () => {
   it('falls back on black or white when no ink can be told', () => {
     expect(coloursOf(pixels([100, [250, 250, 250]])).ink).toBe('rgb(20, 20, 20)')
     expect(coloursOf(pixels([100, [30, 30, 30]])).ink).toBe('rgb(245, 245, 245)')
+  })
+})
+
+describe('lineHeightOf', () => {
+  /** A block ten pixels wide: one row for every letter, `#` for a row of writing and `.` for one of bare paper. */
+  const rows = (picture: string): Uint8ClampedArray =>
+    new Uint8ClampedArray([...picture].flatMap((row) => Array.from({ length: 10 }, (_, x) => (row === '#' && x > 1 && x < 8 ? [10, 10, 10, 255] : [255, 255, 255, 255])).flat()))
+  it('measures the lines that rows of bare paper part', () => {
+    expect(lineHeightOf(rows('..########....########....########..'), 10)).toBe(8)
+  })
+  it('takes a dot standing apart for part of its line, and a speck for nothing', () => {
+    expect(lineHeightOf(rows('.#.#######....#....'), 10)).toBe(9)
+  })
+  it('finds nothing on bare paper', () => {
+    expect(lineHeightOf(rows('..........'), 10)).toBeNull()
+  })
+  it('gives writing of one size the same line, whether a letter reaches below it or not', () => {
+    // Measured on one slide, both written in the same size: capitals alone, and with a y and a p.
+    const capitals = lineBoxOf(23.1, 'Forward Kinematics')
+    const below = lineBoxOf(29.6, 'Taylor expansion')
+    expect(Math.abs(capitals - below)).toBeLessThan(0.5)
+    expect(lineBoxOf(29.6, '泰勒展开')).toBe(below)
   })
 })
 

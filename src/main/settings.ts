@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
-  ApiProfile, ApiType, Effort, GenerationSettings, SearchProvider, SummarySettings, WebSettings, SettingsDraft, SettingsView,
-} from '../shared/types'
+  ApiProfile, ApiType, Effort, GenerationSettings, SearchProvider, SummarySettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings } from '../shared/types'
 import { EFFORTS } from '../shared/types'
 import { fitCache } from '../shared/cache'
 import { LOCALES, type Locale, type LocaleSetting } from '../shared/i18n'
@@ -29,6 +28,7 @@ export interface StoredSettings {
   generation: GenerationSettings
   summary: SummarySettings
   web: WebSettings
+  mineru: MinerUSettings
 }
 
 /** The most search results the setting can allow; both search services take up to this many. */
@@ -38,6 +38,10 @@ export const SEARCH_PROVIDERS: SearchProvider[] = ['tavily', 'brave']
 const searchKeyId = (provider: SearchProvider): string => `search-${provider}`
 /** Where the token for MinerU's service is kept in the secret store. */
 const MINERU_KEY_ID = 'mineru'
+/** And the key of a MinerU service the reader runs themselves. */
+const MINERU_LOCAL_KEY_ID = 'mineru-local'
+/** Where such a service listens unless it was started otherwise. */
+export const DEFAULT_MINERU_URL = 'http://127.0.0.1:8000'
 
 /** Bounds of the segment length a reader can set. */
 export const MIN_SEGMENT_PAGES = 5
@@ -65,6 +69,7 @@ export function defaultSettings(): StoredSettings {
     // Long PDFs are cut into segments so that no request has to carry every page.
     summary: { enabled: true, every: 30, keep: 3 },
     web: { search: 'off', maxResults: 5, fetch: false },
+    mineru: { service: 'cloud', url: DEFAULT_MINERU_URL },
   }
 }
 
@@ -112,6 +117,7 @@ export function normalize(raw: unknown): StoredSettings {
   const keep = Math.round(Number(summary.keep))
   const web = (typeof input.web === 'object' && input.web !== null ? input.web : {}) as Record<string, unknown>
   const maxResults = Math.round(Number(web.maxResults))
+  const mineru = (typeof input.mineru === 'object' && input.mineru !== null ? input.mineru : {}) as Record<string, unknown>
   return {
     profiles,
     activeProfileId: seen.has(active) ? active : profiles[0].id,
@@ -135,6 +141,7 @@ export function normalize(raw: unknown): StoredSettings {
       maxResults: Number.isFinite(maxResults) ? Math.min(MAX_SEARCH_RESULTS, Math.max(1, maxResults)) : base.web.maxResults,
       fetch: web.fetch === true,
     },
+    mineru: { service: mineru.service === 'local' ? 'local' : 'cloud', url: text(mineru.url).trim() || base.mineru.url },
   }
 }
 
@@ -168,6 +175,7 @@ export function validateDraft(draft: SettingsDraft): string | null {
   if (!draft.systemPrompt?.trim()) return t('系统提示词不能为空。')
   if (!draft.pagePrompt?.trim()) return t('用户提示词不能为空。')
   if (!draft.translationPrompt?.trim()) return t('翻译提示词不能为空。')
+  if (draft.mineru?.service === 'local' && !/^https?:\/\/[^\s/]+/i.test(draft.mineru.url?.trim() ?? '')) return t('本机 MinerU 服务的地址要以 http:// 或 https:// 开头。')
   return null
 }
 
@@ -211,7 +219,8 @@ export class SettingsStore {
       profiles: this.current.profiles.map((p) => ({ ...p, hasKey: this.secrets.get(p.id) !== null })),
       searchKeys: { tavily: this.searchKey('tavily') !== null, brave: this.searchKey('brave') !== null },
       mineruKey: this.mineruKey() !== null,
-      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, model: '', effort: DEFAULT_EFFORT },
+      mineruLocalKey: this.mineruLocalKey() !== null,
+      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, mineruUrl: DEFAULT_MINERU_URL, model: '', effort: DEFAULT_EFFORT },
     }
   }
 
@@ -226,6 +235,11 @@ export class SettingsStore {
   /** The token for MinerU's layout analysis, if one is saved. */
   mineruKey(): string | null {
     return this.secrets.get(MINERU_KEY_ID)
+  }
+
+  /** The key of the reader's own MinerU service, if one is saved. */
+  mineruLocalKey(): string | null {
+    return this.secrets.get(MINERU_LOCAL_KEY_ID)
   }
 
   keyOf(id: string): string | null {
@@ -253,6 +267,7 @@ export class SettingsStore {
       profiles: draft.profiles.map(({ key: _key, ...profile }) => profile),
       searchKeys: undefined,
       mineruKey: undefined,
+      mineruLocalKey: undefined,
       revision: undefined,
     })
     // Write through a temporary file so a crash cannot leave half a settings file.
@@ -273,6 +288,8 @@ export class SettingsStore {
     }
     if (draft.mineruKey === null || draft.mineruKey?.trim() === '') this.secrets.delete(MINERU_KEY_ID)
     else if (typeof draft.mineruKey === 'string') this.secrets.set(MINERU_KEY_ID, draft.mineruKey.trim())
+    if (draft.mineruLocalKey === null || draft.mineruLocalKey?.trim() === '') this.secrets.delete(MINERU_LOCAL_KEY_ID)
+    else if (typeof draft.mineruLocalKey === 'string') this.secrets.set(MINERU_LOCAL_KEY_ID, draft.mineruLocalKey.trim())
     this.current = next
     this.revision += 1
     return this.view()

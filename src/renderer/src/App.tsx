@@ -976,15 +976,17 @@ export function App() {
           onTranslate={() => void translatePage()}
           onDismissTranslationError={() => setTranslateError(null)}
           mineru={{
-            hasKey: settings?.mineruKey ?? false,
+            // A service of the reader's own needs no token.
+            hasKey: settings?.mineru.service === 'local' || (settings?.mineruKey ?? false),
+            local: settings?.mineru.service === 'local',
             progress: !analysis
               ? null
               : analysis.stage === 'uploading'
-                ? t('正在把课件上传到 MinerU…')
+                ? settings?.mineru.service === 'local' ? t('正在把课件交给本机的 MinerU 服务…') : t('正在把课件上传到 MinerU…')
                 : analysis.stage === 'waiting'
                   ? t('已上传，等待 MinerU 开始解析…')
                   : analysis.stage === 'parsing'
-                    ? t('MinerU 正在解析：{done} / {total} 页', { done: analysis.done, total: analysis.total })
+                    ? analysis.total > 0 ? t('MinerU 正在解析：{done} / {total} 页', { done: analysis.done, total: analysis.total }) : t('MinerU 正在解析…')
                     : t('正在取回解析结果…'),
           }}
           onAnalyse={() => void analyseLayout()}

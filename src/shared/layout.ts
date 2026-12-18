@@ -15,7 +15,8 @@ export interface LayoutBlock {
   box: Box
   /**
    * Its lines, top to bottom, each with its box and what it says. The size of the writing is taken from the
-   * boxes; the text makes the original selectable where the PDF holds it only as a picture.
+   * boxes; the text makes the original selectable where the PDF holds it only as a picture. Empty where the
+   * analysis does not tell the lines apart.
    */
   lines: Array<{ box: Box; text: string }>
   /**
@@ -112,6 +113,103 @@ export function readMinerU(data: unknown): PageLayout[] | null {
     pages.push({ blocks })
   }
   return pages
+}
+
+/** What a block of the newer format says, from its spans: text, formulas inside it as `$…$`, links by their text. */
+function said(content: unknown): string {
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((span): string => {
+      if (!isRecord(span)) return ''
+      if (span.type === 'hyperlink') return said(span.content)
+      if (typeof span.content !== 'string') return ''
+      return span.type === 'equation_inline' ? `$${span.content.trim()}$` : span.content
+    })
+    .join('')
+}
+
+/** The blocks of the newer format that hold a paragraph of text, and which of them are headings. */
+const PARAGRAPHS = new Set([
+  'text', 'ref_text', 'doc_title', 'paragraph_title', 'page_footnote',
+  'image_caption', 'image_footnote', 'table_caption', 'table_footnote', 'chart_caption', 'chart_footnote', 'code_caption', 'code_footnote',
+])
+/** The blocks that are made of other blocks. */
+const HOLDERS = new Set(['list', 'index', 'image', 'table', 'chart', 'code'])
+
+/**
+ * Reads the result of MinerU 4's analysis (its Middle JSON, `"schema": "docvortex.middle"`: pages of blocks,
+ * each with a box given as fractions of the page) into one layout per page. Null when the data is not of
+ * that form. What is left out is the same as in `readMinerU`. This format says where a block is, but not
+ * where its lines are: `lines` stays empty, and the size of the writing has to be found another way.
+ */
+export function readMiddle(data: unknown): PageLayout[] | null {
+  if (!isRecord(data) || data.schema !== 'docvortex.middle' || !Array.isArray(data.pages)) return null
+  const sized = isRecord(data.extensions) && isRecord(data.extensions.docvortex_layout) && Array.isArray(data.extensions.docvortex_layout.pages) ? data.extensions.docvortex_layout.pages.length : 0
+  const pages: PageLayout[] = []
+  const pageAt = (index: number): PageLayout => {
+    while (pages.length <= index) pages.push({ blocks: [] })
+    return pages[index]
+  }
+  // Pages without a block may not be listed at all: the page sizes say how many there are.
+  if (sized > 0) pageAt(sized - 1)
+  for (const page of data.pages) {
+    if (!isRecord(page) || !Number.isInteger(page.page_idx) || (page.page_idx as number) < 0 || (page.page_idx as number) > 100000) return null
+    const index = page.page_idx as number
+    const { blocks } = pageAt(index)
+    const add = (kind: LayoutBlock['kind'], box: Box, text: string, bullet = false): void => {
+      blocks.push({ id: `${index + 1}-${blocks.length + 1}`, kind, box, lines: [], text, bullet })
+    }
+    const boxOf = (block: Record<string, unknown>, parent?: Box): Box | null => {
+      const own = numbers(block.bbox)
+      return own && own[2] > own[0] && own[3] > own[1] ? [clamp(own[0]), clamp(own[1]), clamp(own[2]), clamp(own[3])] : (parent ?? null)
+    }
+    const take = (block: unknown, parent?: Box): void => {
+      if (!isRecord(block) || typeof block.type !== 'string') return
+      const type = block.type
+      if (HOLDERS.has(type)) {
+        // The parts of a list often have no box of their own: the list is then one block.
+        const parts = Array.isArray(block.content) ? block.content.filter(isRecord) : []
+        const box = boxOf(block)
+        if ((type === 'list' || type === 'index') && box && parts.some((part) => !boxOf(part))) {
+          const flat = (part: Record<string, unknown>): string => (HOLDERS.has(String(part.type)) && Array.isArray(part.content) ? part.content.filter(isRecord).map(flat).join(' ') : said(part.content))
+          const text = parts.map(flat).join(' ').replace(UNPRINTABLE, '').replace(/\s+/g, ' ').trim()
+          if (/\p{L}/u.test(text.replace(/\$[^$]*\$/g, ''))) add('text', box, text)
+          return
+        }
+        // A table's body may leave its box to the table.
+        for (const part of parts) take(part, type === 'list' || type === 'index' ? undefined : (box ?? undefined))
+        return
+      }
+      if (type === 'table_body') {
+        const box = boxOf(block, parent)
+        const html = typeof block.content === 'string' ? block.content.trim() : ''
+        if (box && /<t[dh]\b/i.test(html) && /\p{L}/u.test(html.replace(/<eq>[\s\S]*?<\/eq>|<[^>]*>/g, ''))) add('table', box, html)
+        return
+      }
+      if (type === 'equation') {
+        const box = boxOf(block)
+        const latex = typeof block.content === 'string' ? block.content.trim() : ''
+        if (box && WORDS_IN_FORMULA.test(latex)) add('formula', box, latex)
+        return
+      }
+      if (!PARAGRAPHS.has(type)) return
+      // A caption has a box of its own or none: the picture's is not where it stands.
+      const box = boxOf(block)
+      if (!box) return
+      const joined = said(block.content).replace(/\s+/g, ' ').trim()
+      const bullet = BULLET.test(joined) && joined.replace(BULLET, '') !== ''
+      const text = (bullet ? joined.replace(BULLET, '') : joined).replace(UNPRINTABLE, '').trim()
+      if (!/\p{L}/u.test(text.replace(/\$[^$]*\$/g, ''))) return
+      add(type === 'doc_title' || type === 'paragraph_title' ? 'title' : 'text', box, text, bullet)
+    }
+    if (Array.isArray(page.blocks)) page.blocks.forEach((block) => take(block))
+  }
+  return pages
+}
+
+/** Reads a layout in either form MinerU gives it: the one of its hosted service, or the one of MinerU 4. */
+export function readLayout(data: unknown): PageLayout[] | null {
+  return readMinerU(data) ?? readMiddle(data)
 }
 
 const clamp = (value: number): number => Math.min(1, Math.max(0, Number(value.toFixed(5))))

@@ -3,7 +3,7 @@ import { CACHE_TTLS, fitCache } from '../../../shared/cache'
 import { LANGUAGE_NAMES, LOCALES, type LocaleSetting } from '../../../shared/i18n'
 import { t } from '../i18n'
 import { moved } from '../order'
-import type { ApiType, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings } from '../../../shared/types'
+import type { ApiType, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings, MinerUSettings } from '../../../shared/types'
 import { Icon } from './Icon'
 import { KeyInput } from './KeyInput'
 import { UsageStats } from './UsageStats'
@@ -78,6 +78,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [searchKeys, setSearchKeys] = useState<Partial<Record<SearchProvider, string | null>>>({})
   // The MinerU token being typed, in the same way.
   const [mineruKey, setMineruKey] = useState<string | null | undefined>(undefined)
+  const [mineru, setMineru] = useState<MinerUSettings>({ service: 'cloud', url: '' })
+  const [mineruLocalKey, setMineruLocalKey] = useState<string | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -96,6 +98,9 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       setSystemPrompt(loaded.systemPrompt)
       setPagePrompt(loaded.pagePrompt)
       setTranslationPrompt(loaded.translationPrompt)
+      setMineru(loaded.mineru)
+      setMineruKey(undefined)
+      setMineruLocalKey(undefined)
       setLocaleSetting(loaded.locale)
       setGeneration(loaded.generation)
       setSummary(loaded.summary)
@@ -197,6 +202,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       web,
       searchKeys,
       mineruKey,
+      mineru,
+      mineruLocalKey,
       revision: view?.revision,
     })
     setSaving(false)
@@ -613,7 +620,48 @@ export function SettingsPage({ onClose, onSaved }: Props) {
           <p className="muted">
             {t('翻译会把译文盖在课件原来的位置上。为此要先知道每段文字在页面上的位置，这一步由 MinerU 完成。')}
           </p>
-          {(() => {
+          <label className="field inline">
+            <span>{t('解析服务')}</span>
+            <select value={mineru.service} onChange={(e) => setMineru({ ...mineru, service: e.target.value === 'local' ? 'local' : 'cloud' })}>
+              <option value="cloud">{t('MinerU 云端')}</option>
+              <option value="local">{t('本机的 MinerU 服务')}</option>
+            </select>
+          </label>
+          {mineru.service === 'local' && (() => {
+            const saved = view.mineruLocalKey && mineruLocalKey !== null
+            return (
+              <>
+                <label className="field">
+                  <span>{t('服务地址')}</span>
+                  <input value={mineru.url} onChange={(e) => setMineru({ ...mineru, url: e.target.value })} placeholder={view.defaults.mineruUrl} spellCheck={false} />
+                  <small className="muted">
+                    {withParts(t('需要你自己装好 MinerU 4 并启动它的接口服务（{command}），应用只负责连接。课件只发给这个地址，不经过 MinerU 的服务器。'), {
+                      command: <code>mineru-kit api-server</code>,
+                    })}
+                  </small>
+                </label>
+                <label className="field">
+                  <span>{t('服务密钥（可不填）')}</span>
+                  <KeyInput
+                    key={`mineru-local:${view.revision}`}
+                    typed={mineruLocalKey ?? undefined}
+                    saved={Boolean(saved)}
+                    stored={() => window.tutor.revealKey({ service: 'mineru-local' })}
+                    onChange={setMineruLocalKey}
+                    placeholder={saved ? t('已保存，留空则不修改') : mineruLocalKey === null ? t('保存后将清除已保存的密钥') : t('只有启动服务时设了密钥才需要')}
+                  />
+                </label>
+                {saved && (
+                  <div className="profile-actions">
+                    <button className="link" onClick={() => setMineruLocalKey(null)}>
+                      {t('清除已保存的密钥')}
+                    </button>
+                  </div>
+                )}
+              </>
+            )
+          })()}
+          {mineru.service === 'cloud' && (() => {
             const saved = view.mineruKey && mineruKey !== null
             return (
               <>

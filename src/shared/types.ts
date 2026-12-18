@@ -341,6 +341,14 @@ export interface SummarySettings {
 
 export type SearchProvider = 'tavily' | 'brave'
 
+/** Which MinerU analyses the layout of a PDF before it is translated. */
+export interface MinerUSettings {
+  /** `cloud`: MinerU's hosted service, with a token. `local`: a MinerU service the reader runs themselves. */
+  service: 'cloud' | 'local'
+  /** Where the reader's own service listens. */
+  url: string
+}
+
 /** Tools that reach the internet. Both are off unless the reader turns them on. */
 export interface WebSettings {
   /**
@@ -367,6 +375,7 @@ export interface Settings {
   generation: GenerationSettings
   summary: SummarySettings
   web: WebSettings
+  mineru: MinerUSettings
 }
 
 export interface SettingsView extends Settings {
@@ -376,7 +385,9 @@ export interface SettingsView extends Settings {
   searchKeys: Record<SearchProvider, boolean>
   /** Whether a token for MinerU's layout analysis is saved. */
   mineruKey: boolean
-  defaults: { systemPrompt: string; pagePrompt: string; translationPrompt: string; model: string; effort: Effort }
+  /** Whether a key for the reader's own MinerU service is saved. Such a service often needs none. */
+  mineruLocalKey: boolean
+  defaults: { systemPrompt: string; pagePrompt: string; translationPrompt: string; mineruUrl: string; model: string; effort: Effort }
 }
 
 /** `key`: a string sets it, `null` removes it, leaving it out keeps the stored one. */
@@ -390,6 +401,8 @@ export interface SettingsDraft extends Omit<Settings, 'profiles'> {
   searchKeys?: Partial<Record<SearchProvider, string | null>>
   /** The token for MinerU's layout analysis, like the other keys: a string sets it, `null` removes it, leaving it out keeps it. */
   mineruKey?: string | null
+  /** The key of the reader's own MinerU service, in the same way. */
+  mineruLocalKey?: string | null
   /**
    * The `revision` of the settings this draft was edited from. When the settings were saved from another
    * window since, the draft is refused instead of undoing that save. Left out: saved whatever happened.
@@ -490,7 +503,7 @@ export interface TutorApi {
   copyText(text: string): Promise<void>
   getSettings(): Promise<SettingsView>
   /** A saved key, for the reader to look at in the settings. Null: none is saved. */
-  revealKey(of: { profile: string } | { search: SearchProvider } | { service: 'mineru' }): Promise<string | null>
+  revealKey(of: { profile: string } | { search: SearchProvider } | { service: 'mineru' | 'mineru-local' }): Promise<string | null>
   saveSettings(draft: SettingsDraft): Promise<ApiResult<SettingsView>>
   /** Asks the profile's endpoint which models it offers. */
   listModels(profileId: string): Promise<ApiResult<ModelInfo[]>>

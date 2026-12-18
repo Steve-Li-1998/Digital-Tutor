@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Entry } from '@napi-rs/keyring'
 import type {
   Effort,
-  ApiResult, DocState, TranslationState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
+  ApiResult, DocState, LayoutProgress, TranslationState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
 import { envKey, makeBackend, type Backend, unusable } from './backend'
 import { classifyError, noKey } from './claude'
@@ -13,7 +13,7 @@ import { DEFAULT_SEARCH_RESULTS, fillTranslationPrompt } from './config'
 import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
 import { Untranslated, saveAnalysis, translatePage, translationState } from './translation'
-import { MINERU_URL, analyse } from './mineru'
+import { MINERU_URL, analyse, analyseLocal } from './mineru'
 import { SettingsStore, type SecretStore, type StoredProfile } from './settings'
 import { LANGUAGE_NAMES } from '../shared/i18n'
 import { locale, setLocale, t } from './i18n'
@@ -276,8 +276,9 @@ function registerIpc(): void {
   ipcMain.handle('analyseLayout', async (e, args: { numPages: number }): Promise<ApiResult<TranslationState>> => {
     const pane = paneOf(e)
     if (!pane?.session) return noSession()
+    const { service, url } = settings.get().mineru
     const token = settings.mineruKey()
-    if (!token) return { ok: false, code: 'error', message: t('还没有填写 MinerU 的令牌，请在设置里填写。') }
+    if (service === 'cloud' && !token) return { ok: false, code: 'error', message: t('还没有填写 MinerU 的令牌，请在设置里填写。') }
     const pdfPath = pane.session.pdfPath
     analyses.get(pane)?.abort()
     const running = new AbortController()
@@ -285,21 +286,24 @@ function registerIpc(): void {
     const close = (): void => running.abort()
     pane.window.once('closed', close)
     try {
-      const { archive, layout } = await analyse({
-        token,
+      const common = {
         pdf: readFileSync(pdfPath),
         signal: running.signal,
-        onProgress: (progress) => send(pane, 'layoutProgress', progress),
-        // Another address only where a test says so.
-        base: process.env['DIGITAL_TUTOR_MINERU_URL'] || MINERU_URL,
+        onProgress: (progress: LayoutProgress) => send(pane, 'layoutProgress', progress),
         texts: {
-          refused: (detail) => t('MinerU 没有接受这次请求：{detail}', { detail }),
+          refused: (detail: string) => t('MinerU 没有接受这次请求：{detail}', { detail }),
           badToken: t('MinerU 不接受这个令牌，可能填错了或者已经过期。'),
-          failed: (detail) => t('MinerU 解析失败：{detail}', { detail }),
+          failed: (detail: string) => t('MinerU 解析失败：{detail}', { detail }),
           tooLong: t('MinerU 解析了很久还没有完成，已经停止等待。'),
           unreadable: t('MinerU 返回的结果里没有找到可用的版面信息。'),
+          unreachable: t('连不上本机的 MinerU 服务（{url}）。请确认它已经启动，地址也没有填错。', { url }),
         },
-      })
+      }
+      const { archive, layout } =
+        service === 'local'
+          ? await analyseLocal({ ...common, url, key: settings.mineruLocalKey() })
+          : // Another address only where a test says so.
+            await analyse({ ...common, token: token ?? '', base: process.env['DIGITAL_TUTOR_MINERU_URL'] || MINERU_URL })
       if (layout.length !== args.numPages) {
         return { ok: false, code: 'error', message: t('解析结果有 {found} 页，这份课件有 {pages} 页，不是同一份文件。', { found: layout.length, pages: args.numPages }) }
       }
@@ -557,6 +561,7 @@ function registerIpc(): void {
   ipcMain.handle('revealKey', (_e, of: { profile?: unknown; search?: unknown } | null): string | null => {
     if (typeof of?.profile === 'string') return settings.profile(of.profile) ? settings.keyOf(of.profile) : null
     if ((of as { service?: unknown } | null)?.service === 'mineru') return settings.mineruKey()
+    if ((of as { service?: unknown } | null)?.service === 'mineru-local') return settings.mineruLocalKey()
     return of?.search === 'tavily' || of?.search === 'brave' ? settings.searchKey(of.search) : null
   })
 

@@ -33,7 +33,7 @@ interface Props {
   onTranslate: () => void
   onDismissTranslationError: () => void
   /** MinerU's analysis of this PDF: whether there is a token for it, and how far a running one is. */
-  mineru: { hasKey: boolean; progress: string | null }
+  mineru: { hasKey: boolean; local: boolean; progress: string | null }
   onAnalyse: () => void
   onCancelAnalysis: () => void
   onOpenSettings: () => void
@@ -228,7 +228,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
     ? analysing
       ? mineru.progress ?? ''
       : mineru.hasKey
-        ? t('翻译这份课件：先用 MinerU 解析版面，课件会上传到 MinerU 的服务器')
+        ? mineru.local ? t('翻译这份课件：先用本机的 MinerU 服务解析版面') : t('翻译这份课件：先用 MinerU 解析版面，课件会上传到 MinerU 的服务器')
         : t('翻译这份课件：先在设置里填写 MinerU 令牌')
     : nothing
       ? t('这一页没有需要翻译的文字')
