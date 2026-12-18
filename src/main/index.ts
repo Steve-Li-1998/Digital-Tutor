@@ -455,6 +455,12 @@ function registerIpc(): void {
 
   ipcMain.handle('getSettings', (e): SettingsView => viewFor(paneOf(e)))
 
+  // A saved key goes to a window only when the reader asks to see it there.
+  ipcMain.handle('revealKey', (_e, of: { profile?: unknown; search?: unknown } | null): string | null => {
+    if (typeof of?.profile === 'string') return settings.profile(of.profile) ? settings.keyOf(of.profile) : null
+    return of?.search === 'tavily' || of?.search === 'brave' ? settings.searchKey(of.search) : null
+  })
+
   ipcMain.handle('listModels', async (_e, profileId: string): Promise<ApiResult<ModelInfo[]>> => {
     const profile = settings.profile(profileId)
     if (!profile) return failure(t('找不到这组配置。'))

@@ -21,6 +21,7 @@ const api: TutorApi = {
   switchVersion: (args) => ipcRenderer.invoke('switchVersion', args),
   copyText: (text) => ipcRenderer.invoke('copyText', text),
   getSettings: () => ipcRenderer.invoke('getSettings'),
+  revealKey: (of) => ipcRenderer.invoke('revealKey', of),
   saveSettings: (draft) => ipcRenderer.invoke('saveSettings', draft),
   listModels: (profileId) => ipcRenderer.invoke('listModels', profileId),
   selectModel: (args) => ipcRenderer.invoke('selectModel', args),

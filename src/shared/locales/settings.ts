@@ -64,6 +64,8 @@ export const en: Dictionary = {
     'With this API the server caches automatically, for about 30 minutes; there is no switch or lifetime to set.',
   设为使用中: 'Use this profile',
   清除已保存的密钥: 'Clear the saved key',
+  显示密钥: 'Show the key',
+  隐藏密钥: 'Hide the key',
   删除这组配置: 'Delete this profile',
 
   // Generation
@@ -240,6 +242,8 @@ export const de: Dictionary = {
     'Bei dieser API legt der Server den Cache automatisch an und bewahrt ihn etwa 30 Minuten auf; es gibt weder einen Schalter noch eine einstellbare Dauer.',
   设为使用中: 'Dieses Profil verwenden',
   清除已保存的密钥: 'Gespeicherten Schlüssel löschen',
+  显示密钥: 'Schlüssel anzeigen',
+  隐藏密钥: 'Schlüssel verbergen',
   删除这组配置: 'Dieses Profil löschen',
 
   // Generation

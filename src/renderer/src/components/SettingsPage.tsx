@@ -5,6 +5,7 @@ import { t } from '../i18n'
 import { moved } from '../order'
 import type { ApiType, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings } from '../../../shared/types'
 import { Icon } from './Icon'
+import { KeyInput } from './KeyInput'
 import { UsageStats } from './UsageStats'
 
 /** A profile being edited. `key` follows ProfileDraft: undefined keeps, null clears, a string sets. */
@@ -53,7 +54,6 @@ const API_HINTS: Record<ApiType, { note: string; official: string; path: string;
 }
 
 /** Shown as dots in the key field when a key is saved. It is not the key and is never sent anywhere. */
-const SAVED_KEY_MASK = '•'.repeat(24)
 
 interface Props {
   onClose: () => void
@@ -77,8 +77,6 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [searchKeys, setSearchKeys] = useState<Partial<Record<SearchProvider, string | null>>>({})
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [keyFocused, setKeyFocused] = useState(false)
-  const [searchKeyFocused, setSearchKeyFocused] = useState(false)
 
   // Set when the settings were saved from another window while this page was open.
   const [stale, setStale] = useState(false)
@@ -216,7 +214,6 @@ export function SettingsPage({ onClose, onSaved }: Props) {
 
   // A saved key never comes back to the interface. Its field shows a row of dots as a stand-in,
   // which gives way to an empty box as soon as the field is focused to type a new key.
-  const showMask = selected.hasKey && selected.key === undefined && !keyFocused
   const keyPlaceholder =
     selected.key === null ? t('保存后将清除') : selected.hasKey ? t('输入新密钥以替换；留空则保持不变') : t('未保存；留空则使用环境变量')
 
@@ -343,15 +340,14 @@ export function SettingsPage({ onClose, onSaved }: Props) {
 
               <label className="field">
                 <span>{t('API Key')}</span>
-                <input
-                  type="password"
-                  value={showMask ? SAVED_KEY_MASK : (selected.key ?? '')}
-                  onFocus={() => setKeyFocused(true)}
-                  onBlur={() => setKeyFocused(false)}
-                  onChange={(e) => patch({ key: e.target.value === '' ? undefined : e.target.value })}
+                <KeyInput
+                  key={`${selected.id}:${view.revision}`}
+                  typed={selected.key ?? undefined}
+                  saved={selected.hasKey && selected.key !== null}
+                  stored={() => window.tutor.revealKey({ profile: selected.id })}
+                  onChange={(key) => patch({ key })}
                   placeholder={keyPlaceholder}
-                  autoComplete="off"
-                  aria-describedby="key-note"
+                  describedBy="key-note"
                 />
                 <small className="muted" id="key-note">
                   {selected.hasKey && selected.key === undefined
@@ -531,26 +527,24 @@ export function SettingsPage({ onClose, onSaved }: Props) {
             const typed = searchKeys[provider]
             // Same as a profile's key: a saved key shows as dots until the field is entered or a new one typed.
             const saved = view.searchKeys[provider] && typed !== null
-            const masked = saved && typed === undefined && !searchKeyFocused
             return (
               <>
                 <label className="field">
                   <span>{t('{name} API Key', { name: provider === 'tavily' ? 'Tavily' : 'Brave Search' })}</span>
-                  <input
-                    type="password"
-                    value={masked ? SAVED_KEY_MASK : (typed ?? '')}
-                    onFocus={() => setSearchKeyFocused(true)}
-                    onBlur={() => setSearchKeyFocused(false)}
-                    onChange={(e) =>
+                  <KeyInput
+                    key={`${provider}:${view.revision}`}
+                    typed={typed ?? undefined}
+                    saved={Boolean(saved)}
+                    stored={() => window.tutor.revealKey({ search: provider })}
+                    onChange={(key) =>
                       setSearchKeys((keys) => {
                         const next = { ...keys }
-                        if (e.target.value === '') delete next[provider]
-                        else next[provider] = e.target.value
+                        if (key === undefined) delete next[provider]
+                        else next[provider] = key
                         return next
                       })
                     }
                     placeholder={saved ? t('已保存，留空则不修改') : typed === null ? t('保存后将清除已保存的密钥') : t('填入后才会向模型提供搜索工具')}
-                    autoComplete="off"
                   />
                   <small className="muted">
                     {saved && typed === undefined

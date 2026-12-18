@@ -458,6 +458,8 @@ export interface TutorApi {
   switchVersion(args: { page: number; messageId: string; direction: -1 | 1 }): Promise<ApiResult<QaView[]>>
   copyText(text: string): Promise<void>
   getSettings(): Promise<SettingsView>
+  /** A saved key, for the reader to look at in the settings. Null: none is saved. */
+  revealKey(of: { profile: string } | { search: SearchProvider }): Promise<string | null>
   saveSettings(draft: SettingsDraft): Promise<ApiResult<SettingsView>>
   /** Asks the profile's endpoint which models it offers. */
   listModels(profileId: string): Promise<ApiResult<ModelInfo[]>>
