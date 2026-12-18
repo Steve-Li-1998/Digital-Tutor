@@ -242,9 +242,12 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
       <button className="picker-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         {switching && <Icon name="loader" size={12} spin />}
         <span className="picker-label">
-          <span className="muted">{active.name} ·</span> {active.model || t('未选模型')} {active.effortEnabled && <span className="muted">· {active.effort}</span>}
+          <span className="picker-name muted">{active.name} ·</span>
+          <span className="picker-model">{active.model || t('未选模型')}</span>
+          {/* The effort stays whole: where there is too little room, the model's name is cut short, then the profile's. */}
+          {active.effortEnabled && <span className="picker-effort muted">· {active.effort}</span>}
         </span>
-        <Icon name="chevron-down" size={13} />
+        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={13} />
       </button>
     </div>
   )

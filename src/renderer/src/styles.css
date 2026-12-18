@@ -303,7 +303,11 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .picker-toggle { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 8px; border: 0; border-radius: 6px; background: none; font-size: 12px; color: var(--ink-2); }
 .picker-toggle:hover { background: var(--surface); }
 .picker-toggle > .icon { flex: none; }
-.picker-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-label { min-width: 0; display: flex; gap: 0.3em; white-space: nowrap; }
+.picker-label > span { flex: none; }
+.picker-label > .picker-name, .picker-label > .picker-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.picker-label > .picker-name { flex: 0 1 auto; }
+.picker-label > .picker-model { flex: 0 1000000 auto; min-width: min(9ch, 100%); }
 .picker-pop {
   position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; z-index: 5;
   display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
