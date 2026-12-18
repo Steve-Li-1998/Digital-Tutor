@@ -1,12 +1,13 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { fileFor, ready } from './files'
 
-// The reader's notes for one PDF: a Markdown file next to it. The reader
+// The reader's notes for one PDF: a Markdown file in the folder kept for it. The reader
 // edits it in the app (or in any editor), and the model reads and changes it
 // through its tools. The file is the only copy; nothing about it is cached.
 
-/** `lecture.pdf` -> `lecture.notes.md`, next to the PDF. */
+/** The notes of a PDF: `notes.md` in the folder kept for it. */
 export function notesPathFor(pdfPath: string): string {
-  return pdfPath.replace(/\.pdf$/i, '') + '.notes.md'
+  return fileFor(pdfPath, 'notes.md')
 }
 
 /** The most the notes may hold, in characters. Keeps one tool call from filling the disk or the context. */
@@ -22,7 +23,7 @@ export function readNotes(path: string): string {
 /** Replaces the file. Written to a temporary file first, so a crash cannot leave half the notes. */
 export function writeNotes(path: string, text: string): void {
   if (text.length > MAX_NOTES_CHARS) throw new Error('笔记太长了，无法保存。')
-  const temp = `${path}.tmp`
+  const temp = `${ready(path)}.tmp`
   writeFileSync(temp, text, 'utf8')
   renameSync(temp, path)
 }

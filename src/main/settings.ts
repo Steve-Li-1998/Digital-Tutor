@@ -35,6 +35,8 @@ export const MAX_SEARCH_RESULTS = 20
 export const SEARCH_PROVIDERS: SearchProvider[] = ['tavily', 'brave']
 /** Where a search service's key is kept in the secret store, next to the profiles' keys. */
 const searchKeyId = (provider: SearchProvider): string => `search-${provider}`
+/** Where the token for MinerU's service is kept in the secret store. */
+const MINERU_KEY_ID = 'mineru'
 
 /** Bounds of the segment length a reader can set. */
 export const MIN_SEGMENT_PAGES = 5
@@ -204,6 +206,7 @@ export class SettingsStore {
       revision: this.revision,
       profiles: this.current.profiles.map((p) => ({ ...p, hasKey: this.secrets.get(p.id) !== null })),
       searchKeys: { tavily: this.searchKey('tavily') !== null, brave: this.searchKey('brave') !== null },
+      mineruKey: this.mineruKey() !== null,
       defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, model: '', effort: DEFAULT_EFFORT },
     }
   }
@@ -214,6 +217,11 @@ export class SettingsStore {
 
   searchKey(provider: SearchProvider): string | null {
     return this.secrets.get(searchKeyId(provider))
+  }
+
+  /** The token for MinerU's layout analysis, if one is saved. */
+  mineruKey(): string | null {
+    return this.secrets.get(MINERU_KEY_ID)
   }
 
   keyOf(id: string): string | null {
@@ -240,6 +248,7 @@ export class SettingsStore {
       ...draft,
       profiles: draft.profiles.map(({ key: _key, ...profile }) => profile),
       searchKeys: undefined,
+      mineruKey: undefined,
       revision: undefined,
     })
     // Write through a temporary file so a crash cannot leave half a settings file.
@@ -258,6 +267,8 @@ export class SettingsStore {
       if (key === null || key?.trim() === '') this.secrets.delete(searchKeyId(provider))
       else if (typeof key === 'string') this.secrets.set(searchKeyId(provider), key.trim())
     }
+    if (draft.mineruKey === null || draft.mineruKey?.trim() === '') this.secrets.delete(MINERU_KEY_ID)
+    else if (typeof draft.mineruKey === 'string') this.secrets.set(MINERU_KEY_ID, draft.mineruKey.trim())
     this.current = next
     this.revision += 1
     return this.view()

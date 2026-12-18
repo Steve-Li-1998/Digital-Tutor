@@ -1,9 +1,20 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { NotesChange, SettingsView, StreamEvent, TutorApi } from '../shared/types'
+import type { LayoutProgress, NotesChange, SettingsView, StreamEvent, TutorApi } from '../shared/types'
 
 const api: TutorApi = {
   chooseModel: () => ipcRenderer.invoke('chooseModel'),
   newWindow: () => ipcRenderer.invoke('newWindow'),
+  showWindow: () => ipcRenderer.invoke('showWindow'),
+  translation: () => ipcRenderer.invoke('translation'),
+  importLayout: (args) => ipcRenderer.invoke('importLayout', args),
+  translatePage: (args) => ipcRenderer.invoke('translatePage', args),
+  analyseLayout: (args) => ipcRenderer.invoke('analyseLayout', args),
+  cancelLayout: () => ipcRenderer.invoke('cancelLayout'),
+  onLayoutProgress: (listener) => {
+    const handler = (_event: unknown, progress: LayoutProgress): void => listener(progress)
+    ipcRenderer.on('layoutProgress', handler)
+    return () => ipcRenderer.removeListener('layoutProgress', handler)
+  },
   pickPdf: () => ipcRenderer.invoke('pickPdf'),
   initialPdf: () => ipcRenderer.invoke('initialPdf'),
   openDocument: (pdfPath) => ipcRenderer.invoke('openDocument', pdfPath),

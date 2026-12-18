@@ -2,7 +2,7 @@ import type { LocaleSetting } from './i18n'
 // Types shared by the main process, the preload bridge and the renderer.
 
 /**
- * First line of a `.tutor.jsonl` file. It describes the file as a whole: the
+ * First line of a context file (`context.jsonl`). It describes the file as a whole: the
  * message format and the PDF it belongs to. Which API profile and model wrote
  * a reply is recorded on that reply, since both can change along the way.
  */
@@ -372,6 +372,8 @@ export interface SettingsView extends Settings {
   revision: number
   /** Which search services have a key saved. */
   searchKeys: Record<SearchProvider, boolean>
+  /** Whether a token for MinerU's layout analysis is saved. */
+  mineruKey: boolean
   defaults: { systemPrompt: string; pagePrompt: string; model: string; effort: Effort }
 }
 
@@ -384,6 +386,8 @@ export interface SettingsDraft extends Omit<Settings, 'profiles'> {
   profiles: ProfileDraft[]
   /** Search service keys, like a profile's `key`: a string sets it, `null` removes it, leaving it out keeps it. */
   searchKeys?: Partial<Record<SearchProvider, string | null>>
+  /** The token for MinerU's layout analysis, like the other keys: a string sets it, `null` removes it, leaving it out keeps it. */
+  mineruKey?: string | null
   /**
    * The `revision` of the settings this draft was edited from. When the settings were saved from another
    * window since, the draft is refused instead of undoing that save. Left out: saved whatever happened.
@@ -404,6 +408,17 @@ export interface UsageDay {
   cacheWrite: number
 }
 
+/** How far a layout analysis is. `parsing` says how many pages are done, once the service tells. */
+export type LayoutProgress = { stage: 'uploading' | 'waiting' | 'downloading' } | { stage: 'parsing'; done: number; total: number }
+
+/** The translation of the PDF, as the interface shows it. */
+export interface TranslationState {
+  /** Where the text sits, page by page, read from the analysis kept next to the PDF. Null: there is none yet. */
+  layout: import('./layout').PageLayout[] | null
+  /** By page number: the translation of each block by its id. A page that is not in it was not translated. */
+  pages: Record<number, Record<string, string>>
+}
+
 export interface ModelInfo {
   id: string
   name: string
@@ -419,6 +434,22 @@ export interface TutorApi {
   chooseModel(): Promise<ApiResult<SettingsView>>
   /** Opens another window. Each window shows its own PDF; settings, keys and usage are shared. */
   newWindow(): Promise<void>
+  /** The translation of the PDF in this window, as far as there is one. */
+  translation(): Promise<ApiResult<TranslationState>>
+  /** Lets the reader pick the result of a layout analysis (MinerU's JSON or archive) for the PDF, which is kept as it is. Null: nothing was picked. */
+  importLayout(args: { numPages: number }): Promise<ApiResult<TranslationState | null>>
+  /**
+   * Has MinerU's service analyse the PDF in this window, which uploads it there, and takes the layout it
+   * answers with. Progress comes through `onLayoutProgress`.
+   */
+  analyseLayout(args: { numPages: number }): Promise<ApiResult<TranslationState>>
+  /** Calls a running analysis off. */
+  cancelLayout(): Promise<void>
+  onLayoutProgress(listener: (progress: LayoutProgress) => void): () => void
+  /** Translates one page, given as an image, and answers with the translation of its blocks. */
+  translatePage(args: { page: number; imageBase64: string }): Promise<ApiResult<Record<string, string>>>
+  /** Brings this window to the front. */
+  showWindow(): Promise<void>
   /** The PDF this window was opened for, if any. Answered once. */
   initialPdf(): Promise<string | null>
   openDocument(pdfPath: string): Promise<ApiResult<OpenResult>>
@@ -459,7 +490,7 @@ export interface TutorApi {
   copyText(text: string): Promise<void>
   getSettings(): Promise<SettingsView>
   /** A saved key, for the reader to look at in the settings. Null: none is saved. */
-  revealKey(of: { profile: string } | { search: SearchProvider }): Promise<string | null>
+  revealKey(of: { profile: string } | { search: SearchProvider } | { service: 'mineru' }): Promise<string | null>
   saveSettings(draft: SettingsDraft): Promise<ApiResult<SettingsView>>
   /** Asks the profile's endpoint which models it offers. */
   listModels(profileId: string): Promise<ApiResult<ModelInfo[]>>

@@ -1,10 +1,10 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Entry } from '@napi-rs/keyring'
 import type {
   Effort,
-  ApiResult, DocState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
+  ApiResult, DocState, TranslationState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
 import { envKey, makeBackend, type Backend, unusable } from './backend'
 import { classifyError, noKey } from './claude'
@@ -12,6 +12,8 @@ import { opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS } from './config'
 import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
+import { Untranslated, layoutOf, saveAnalysis, translatePage, translationState } from './translation'
+import { MINERU_URL, analyse } from './mineru'
 import { SettingsStore, type SecretStore, type StoredProfile } from './settings'
 import { LANGUAGE_NAMES } from '../shared/i18n'
 import { locale, setLocale, t } from './i18n'
@@ -242,6 +244,9 @@ function approveNotes(pane: Pane, page: number, change: NotesChange, signal: Abo
   })
 }
 
+/** The layout analysis a window has under way, to call it off. */
+const analyses = new Map<Pane, AbortController>()
+
 function registerIpc(): void {
   ipcMain.on('notesApproved', (_e, args: { id: number; approved: boolean }) => approvals.get(args.id)?.(args.approved === true))
   ipcMain.on('waitingTaken', (_e, args: { id: number; questions: Question[] }) => takes.get(args.id)?.(args.questions))
@@ -260,6 +265,119 @@ function registerIpc(): void {
 
   ipcMain.handle('newWindow', (): void => {
     createWindow(null)
+  })
+
+  ipcMain.handle('translation', (e): ApiResult<TranslationState> => {
+    const session = paneOf(e)?.session
+    if (!session) return noSession()
+    return { ok: true, value: translationState(session.pdfPath) }
+  })
+
+  ipcMain.handle('importLayout', async (e, args: { numPages: number }): Promise<ApiResult<TranslationState | null>> => {
+    const pane = paneOf(e)
+    if (!pane?.session) return noSession()
+    const picked = await dialog.showOpenDialog(pane.window, {
+      title: t('选择 MinerU 的解析结果'),
+      properties: ['openFile'],
+      filters: [{ name: 'MinerU', extensions: ['json', 'zip'] }],
+    })
+    const file = picked.filePaths[0]
+    if (picked.canceled || !file) return { ok: true, value: null }
+    try {
+      const data = readFileSync(file)
+      const layout = layoutOf(data)
+      if (!layout) return { ok: false, code: 'error', message: t('这个文件不是 MinerU 的解析结果（需要带版面信息的 JSON，或者它的结果压缩包）。') }
+      if (layout.length !== args.numPages) {
+        return { ok: false, code: 'error', message: t('解析结果有 {found} 页，这份课件有 {pages} 页，不是同一份文件。', { found: layout.length, pages: args.numPages }) }
+      }
+      // Kept as it is, under the PDF's name.
+      return { ok: true, value: saveAnalysis(pane.session.pdfPath, data) }
+    } catch (error) {
+      return failure(error)
+    }
+  })
+
+  ipcMain.handle('analyseLayout', async (e, args: { numPages: number }): Promise<ApiResult<TranslationState>> => {
+    const pane = paneOf(e)
+    if (!pane?.session) return noSession()
+    const token = settings.mineruKey()
+    if (!token) return { ok: false, code: 'error', message: t('还没有填写 MinerU 的令牌，请在设置里填写。') }
+    const pdfPath = pane.session.pdfPath
+    analyses.get(pane)?.abort()
+    const running = new AbortController()
+    analyses.set(pane, running)
+    const close = (): void => running.abort()
+    pane.window.once('closed', close)
+    try {
+      const { archive, layout } = await analyse({
+        token,
+        pdf: readFileSync(pdfPath),
+        signal: running.signal,
+        onProgress: (progress) => send(pane, 'layoutProgress', progress),
+        // Another address only where a test says so.
+        base: process.env['DIGITAL_TUTOR_MINERU_URL'] || MINERU_URL,
+        texts: {
+          refused: (detail) => t('MinerU 没有接受这次请求：{detail}', { detail }),
+          badToken: t('MinerU 不接受这个令牌，可能填错了或者已经过期。'),
+          failed: (detail) => t('MinerU 解析失败：{detail}', { detail }),
+          tooLong: t('MinerU 解析了很久还没有完成，已经停止等待。'),
+          unreadable: t('MinerU 返回的结果里没有找到可用的版面信息。'),
+        },
+      })
+      if (layout.length !== args.numPages) {
+        return { ok: false, code: 'error', message: t('解析结果有 {found} 页，这份课件有 {pages} 页，不是同一份文件。', { found: layout.length, pages: args.numPages }) }
+      }
+      // Another PDF was opened in this window meanwhile: the layout still belongs to the one it was made for.
+      return { ok: true, value: saveAnalysis(pdfPath, archive) }
+    } catch (error) {
+      if (running.signal.aborted) return { ok: false, code: 'aborted', message: t('已取消解析。') }
+      return failure(error)
+    } finally {
+      if (analyses.get(pane) === running) analyses.delete(pane)
+      if (!pane.window.isDestroyed()) pane.window.removeListener('closed', close)
+    }
+  })
+
+  ipcMain.handle('cancelLayout', (e): void => {
+    const pane = paneOf(e)
+    if (pane) analyses.get(pane)?.abort()
+  })
+
+  ipcMain.handle('translatePage', async (e, args: { page: number; imageBase64: string }): Promise<ApiResult<Record<string, string>>> => {
+    const pane = paneOf(e)
+    if (!pane?.session) return noSession()
+    if (!hasKey(pane)) return noKey()
+    const missing = await noModel(pane)
+    if (missing) return missing
+    const { model, effort, effortEnabled, cache } = profileOf(pane)
+    const gone = new AbortController()
+    const close = (): void => gone.abort()
+    pane.window.once('closed', close)
+    try {
+      const translated = await translatePage(
+        getClient(pane),
+        {
+          pdfPath: pane.session.pdfPath, page: args.page, imageBase64: args.imageBase64, language: LANGUAGE_NAMES[locale()], model,
+          // Putting sentences into another language takes little thought, whatever the explanations are given.
+          effort: effortEnabled && effort ? 'low' : null,
+          cache, signal: gone.signal, onUsage: (used, usage) => usageLog.add(recordOf(used, usage)),
+        },
+        { noLayout: t('还没有这份课件的版面解析结果。'), unreadable: t('模型返回的译文无法识别，请再试一次。') },
+      )
+      return { ok: true, value: translated }
+    } catch (error) {
+      return error instanceof Untranslated ? failure(error) : { ok: false, ...classifyError(error) }
+    } finally {
+      if (!pane.window.isDestroyed()) pane.window.removeListener('closed', close)
+    }
+  })
+
+  ipcMain.handle('showWindow', (e): void => {
+    const window = paneOf(e)?.window
+    if (!window) return
+    if (window.isMinimized()) window.restore()
+    window.show()
+    window.focus()
   })
 
   ipcMain.handle('pickPdf', async (e): Promise<string | null> => {
@@ -458,6 +576,7 @@ function registerIpc(): void {
   // A saved key goes to a window only when the reader asks to see it there.
   ipcMain.handle('revealKey', (_e, of: { profile?: unknown; search?: unknown } | null): string | null => {
     if (typeof of?.profile === 'string') return settings.profile(of.profile) ? settings.keyOf(of.profile) : null
+    if ((of as { service?: unknown } | null)?.service === 'mineru') return settings.mineruKey()
     return of?.search === 'tavily' || of?.search === 'brave' ? settings.searchKey(of.search) : null
   })
 
@@ -574,6 +693,9 @@ else {
 
 void app.whenReady().then(() => {
   if (!first) return
+  // Windows shows notifications only for an app it knows by this name: the one the installer registers,
+  // and when run from the sources the program itself.
+  if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'local.digitaltutor.app' : process.execPath)
   settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), keyring)
   setLocale(settings.get().locale, app.getLocale())
   usageLog = new UsageLog(join(app.getPath('userData'), 'usage.jsonl'))

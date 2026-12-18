@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Delta, Effort,
-  ApiResult, DocState, ImageAttachment, PageView, QaView, Question, SettingsView,
+  ApiResult, DocState, ImageAttachment, LayoutProgress, PageView, QaView, Question, SettingsView, TranslationState,
 } from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply, type WaitingQuestions } from './components/AiPanel'
 
@@ -81,11 +81,22 @@ export function App() {
   // Text selected in the PDF or in the AI column that the reader wants to ask about.
   const [quote, setQuote] = useState<{ n: number; item: QuoteItem; send: boolean } | null>(null)
   const quoteSelection = useCallback(
-    (item: QuoteItem, send: boolean): void => setQuote((q) => ({ n: (q?.n ?? 0) + 1, item, send })),
+    (item: QuoteItem, send: boolean): void => {
+      // What was picked goes to the question box, so that has to be in view.
+      setLayout((current) => (current.ai ? current : { ...current, ai: true }))
+      setQuote((q) => ({ n: (q?.n ?? 0) + 1, item, send }))
+    },
     [],
   )
   // How the reader arranged the columns, for as long as the app stays open.
   const [layout, setLayout] = useState<Layout>(DEFAULT_LAYOUT)
+  // The translation of the PDF: where its text sits, and the pages translated so far.
+  const [translation, setTranslation] = useState<TranslationState>({ layout: null, pages: {} })
+  const [translating, setTranslating] = useState<ReadonlySet<number>>(new Set())
+  const [translateError, setTranslateError] = useState<string | null>(null)
+  // How far MinerU's analysis of this PDF is. Null: none is under way.
+  const [analysis, setAnalysis] = useState<LayoutProgress | null>(null)
+  useEffect(() => window.tutor.onLayoutProgress((progress) => setAnalysis((current) => current && progress)), [])
   const [windowWidth, setWindowWidth] = useState(window.innerWidth)
   useEffect(() => {
     const onResize = (): void => setWindowWidth(window.innerWidth)
@@ -238,6 +249,15 @@ export function App() {
       const first = (await loaded.getPage(1)).getViewport({ scale: 1 })
       setAspect(first.height / first.width)
       applyState(result.value.state)
+      setTranslation({ layout: null, pages: {} })
+      setTranslateError(null)
+      // An analysis under way was for the PDF before.
+      void window.tutor.cancelLayout()
+      setAnalysis(null)
+      const seq = docSeq.current
+      void window.tutor.translation().then((found) => {
+        if (found.ok && seq === docSeq.current) setTranslation(found.value)
+      })
       setPaused(result.value.paused)
       setStopAtSegment(false)
       loadNotes(result.value.notes)
@@ -635,6 +655,54 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [numPages, showSettings])
 
+  const importLayout = async (): Promise<void> => {
+    if (!pdf) return
+    setTranslateError(null)
+    const result = await window.tutor.importLayout({ numPages: pdf.numPages })
+    if (!result.ok) setTranslateError(result.message)
+    else if (result.value) setTranslation(result.value)
+  }
+
+  // MinerU analyses the whole PDF once, which uploads it to the service.
+  const analyseLayout = async (): Promise<void> => {
+    if (!pdf || analysis) return
+    const seq = docSeq.current
+    setTranslateError(null)
+    setAnalysis({ stage: 'uploading' })
+    const result = await window.tutor.analyseLayout({ numPages: pdf.numPages })
+    if (seq !== docSeq.current) return
+    setAnalysis(null)
+    if (result.ok) setTranslation(result.value)
+    else if (result.code !== 'aborted') setTranslateError(result.message)
+  }
+
+  // One page is translated by a request of its own. Several pages can be under way at once.
+  const translatePage = async (): Promise<void> => {
+    if (!pdf || translating.has(page)) return
+    const target = page
+    const seq = docSeq.current
+    const done = (): void =>
+      setTranslating((current) => {
+        const next = new Set(current)
+        next.delete(target)
+        return next
+      })
+    setTranslateError(null)
+    setTranslating((current) => new Set(current).add(target))
+    try {
+      const imageBase64 = await pageToJpegBase64(pdf, target)
+      const result = await window.tutor.translatePage({ page: target, imageBase64 })
+      // Another document was opened meanwhile.
+      if (seq !== docSeq.current) return
+      if (result.ok) setTranslation((current) => ({ ...current, pages: { ...current.pages, [target]: result.value } }))
+      else setTranslateError(t('翻译没有完成：{error}', { error: result.message }))
+    } catch (error) {
+      if (seq === docSeq.current) setTranslateError(t('翻译没有完成：{error}', { error: error instanceof Error ? error.message : String(error) }))
+    } finally {
+      done()
+    }
+  }
+
   const regenerateAll = async (): Promise<void> => {
     if (!window.confirm(t('将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？'))) return
     const result = await window.tutor.resetDocument()
@@ -703,6 +771,43 @@ export function App() {
   // The language is set before anything below is drawn. The `key` makes everything draw itself anew
   // when it changes, so no text of the language before is left standing.
   const language = setLocale(settings?.locale)
+
+  // What waits for the reader to act. The column of explanations says it; with that column put away it is
+  // said over the PDF, and with the window behind others by a notification of the system.
+  const waitingFor: string | null =
+    !doc || !pdf
+      ? null
+      : staleThinking
+        ? t('接口拒绝了之前的思考内容，需要你确认后才能继续')
+        : needKey
+          ? t('当前这组 API 配置没有可用的密钥，或密钥无效。')
+          : genError
+            ? t('讲解生成已暂停：{error}', { error: genError })
+            : askError
+              ? t('回答没有完成：{error}', { error: askError })
+              : liveQuestion?.approval
+                ? t('AI 想修改笔记，等待你批准')
+                : null
+  const finished = !doc || !pdf || readonly ? null : nextPage > numPages
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  const told = useRef<{ waiting: string | null; path: string | null; finished: boolean | null }>({ waiting: null, path: null, finished: null })
+  useEffect(() => {
+    const before = told.current
+    const path = doc?.pdfPath ?? null
+    told.current = { waiting: waitingFor, path, finished }
+    if (!waitingFor) setDismissed(null)
+    const notify = (body: string): void => {
+      if (document.hasFocus() || !doc) return
+      const notification = new Notification(doc.name, { body })
+      notification.onclick = () => {
+        setLayout((current) => ({ ...current, ai: true }))
+        void window.tutor.showWindow()
+      }
+    }
+    if (waitingFor && waitingFor !== before.waiting) notify(waitingFor)
+    // Only a course that was seen unfinished in this window is reported as finished.
+    else if (finished && before.finished === false && before.path === path) notify(t('全部讲解已生成完'))
+  }, [waitingFor, finished, doc])
 
   if (!doc || !pdf) {
     return (
@@ -855,6 +960,35 @@ export function App() {
         <Viewer
           thumbsShown={layout.thumbs}
           onToggleThumbs={() => changeLayout({ thumbs: !layout.thumbs })}
+          aiShown={layout.ai}
+          onToggleAi={() => changeLayout({ ai: !layout.ai })}
+          aiWaiting={layout.ai ? null : waitingFor}
+          aiBanner={dismissed !== waitingFor}
+          onDismissBanner={() => setDismissed(waitingFor)}
+          translation={{
+            blocks: translation.layout ? (translation.layout[page - 1]?.blocks ?? []) : null,
+            translated: translation.pages[page] ?? null,
+            busy: translating.has(page),
+            error: translateError,
+          }}
+          onTranslate={() => void translatePage()}
+          onImportLayout={() => void importLayout()}
+          onDismissTranslationError={() => setTranslateError(null)}
+          mineru={{
+            hasKey: settings?.mineruKey ?? false,
+            progress: !analysis
+              ? null
+              : analysis.stage === 'uploading'
+                ? t('正在把课件上传到 MinerU…')
+                : analysis.stage === 'waiting'
+                  ? t('已上传，等待 MinerU 开始解析…')
+                  : analysis.stage === 'parsing'
+                    ? t('MinerU 正在解析：{done} / {total} 页', { done: analysis.done, total: analysis.total })
+                    : t('正在取回解析结果…'),
+          }}
+          onAnalyse={() => void analyseLayout()}
+          onCancelAnalysis={() => void window.tutor.cancelLayout()}
+          onOpenSettings={() => setShowSettings(true)}
           pdf={pdf}
           page={page}
           numPages={numPages}
@@ -862,13 +996,16 @@ export function App() {
           canAsk={canAsk}
           onQuote={quoteSelection}
         />
-        <Splitter
-          label={t('讲解栏的宽度')}
-          onDrag={(x) => changeLayout({ aiWidth: clampTo(window.innerWidth - x, AI_RANGE) })}
-          onReset={() => changeLayout({ aiWidth: DEFAULT_LAYOUT.aiWidth })}
-        />
+        {layout.ai && (
+          <Splitter
+            label={t('讲解栏的宽度')}
+            onDrag={(x) => changeLayout({ aiWidth: clampTo(window.innerWidth - x, AI_RANGE) })}
+            onReset={() => changeLayout({ aiWidth: DEFAULT_LAYOUT.aiWidth })}
+          />
+        )}
         <AiPanel
           width={columns.aiWidth}
+          hidden={!layout.ai}
           page={page}
           numPages={numPages}
           explanation={trunk.find((p) => p.page === page)}
@@ -918,7 +1055,7 @@ export function App() {
               onChange={editNotes}
               onUndo={notes.past.length ? () => stepNotes(undone) : null}
               onRedo={notes.future.length ? () => stepNotes(redone) : null}
-              fileName={(doc?.name ?? '').replace(/\.pdf$/i, '') + '.notes.md'}
+              fileName={`.tutor/${(doc?.name ?? '').replace(/\.pdf$/i, '')}/notes.md`}
               page={page}
               notice={notesNotice}
             />

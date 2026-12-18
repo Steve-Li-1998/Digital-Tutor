@@ -119,7 +119,28 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 @keyframes pulse { 50% { opacity: 0.25; } }
 
 /* ---- PDF viewer ---- */
-.viewer { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-canvas); }
+.viewer { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-canvas); }
+.icon-btn.dot { position: relative; }
+.icon-btn.dot::after {
+  content: ''; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--danger); box-shadow: 0 0 0 2px var(--surface);
+}
+.viewer-banners {
+  position: absolute; top: 52px; right: 12px; z-index: 5; max-width: min(380px, calc(100% - 24px));
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+}
+.viewer-banner {
+  display: flex; align-items: flex-start; gap: 2px; padding: 4px 4px 4px 0;
+  background: var(--danger-soft); border: 1px solid #f4c7c3; border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12); font-size: 13px;
+}
+.viewer-banner-text {
+  flex: 1; min-width: 0; display: flex; gap: 8px; padding: 8px 4px 8px 12px; border: 0; background: none;
+  color: var(--ink); text-align: left; font: inherit; line-height: 1.5;
+}
+.viewer-banner-text > .icon { flex: none; margin-top: 2px; color: var(--danger); }
+.viewer-banner-text > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
+.viewer-banner .icon-btn:hover { background: rgba(0, 0, 0, 0.06); }
 .toolbar {
   flex: none; height: 44px; padding: 0 12px;
   display: flex; align-items: center; justify-content: space-between;
@@ -141,12 +162,37 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
    the scrollbar goes, which makes the page bigger, which brings the scrollbar back: an endless flicker. */
 .canvas-area { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; padding: 20px 12px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 /* Centred by its margins, not by the area: a page wider than the area can then be scrolled to its left edge. */
-.page-sheet { position: relative; margin: auto auto 0; background: var(--surface); border-radius: 4px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.1); flex: none; }
+.page-pair { display: flex; gap: 12px; margin: auto auto 0; flex: none; }
+.page-sheet { position: relative; background: var(--surface); border-radius: 4px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.1); flex: none; }
 .page-sheet canvas { display: block; border-radius: 4px; }
+/* The translation over the page: each block covers its original. */
+.tr-layer { position: absolute; inset: 0; z-index: 2; overflow: hidden; border-radius: 4px; pointer-events: none; }
+.tr-block { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; pointer-events: auto; user-select: text; cursor: text; }
+.tr-text { width: 100%; min-width: 0; line-height: 1.18; overflow-wrap: anywhere; font-family: inherit; }
+.tr-text .katex { font-size: 1em; }
+.tr-block.original { background: transparent !important; box-shadow: none !important; pointer-events: none; }
+.tr-block.original .tr-text { visibility: hidden; }
+.tr-layer.ctrl .tr-block { pointer-events: auto; cursor: pointer; }
+.tr-layer.ctrl .tr-block:hover { outline: 1.5px dashed var(--accent); outline-offset: 3px; }
+.page-untranslated { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: rgba(255, 255, 255, 0.72); border-radius: 4px; }
+.tool-menu-anchor { position: relative; display: flex; }
+.tool-menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 6; width: 300px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+}
+.tool-menu-note { margin: 0; padding: 6px 10px 4px; font-size: 12px; color: var(--ink-3); line-height: 1.5; }
+.tool-menu > button { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 0; border-radius: 7px; background: none; text-align: left; font: inherit; color: var(--ink); }
+.tool-menu > button:hover { background: var(--bg-app); }
+.tool-menu > button strong { font-size: 13px; font-weight: 500; }
+.tool-menu > button small { font-size: 12px; color: var(--ink-3); line-height: 1.45; }
+.viewer-banner.info { background: var(--surface); border-color: var(--border); }
+.viewer-banner.info .viewer-banner-text > .icon { color: var(--accent-ink); }
 .page-caption { margin: 0 0 auto; height: 18px; line-height: 18px; font-size: 12px; color: var(--ink-3); flex: none; }
 
 /* ---- AI panel ---- */
 .ai { flex: none; display: flex; flex-direction: column; background: var(--surface); }
+.ai.away { display: none; }
 .ai-head {
   flex: none; height: 56px; padding: 0 16px;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;

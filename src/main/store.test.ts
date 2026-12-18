@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, readdirSync, appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, basename } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { StoreHeader } from '../shared/types'
 import {
@@ -29,9 +29,11 @@ function sample() {
 }
 
 describe('store path', () => {
-  it('sits next to the PDF', () => {
-    expect(storePathFor('D:\\课件\\第3讲 梯度下降.pdf')).toBe('D:\\课件\\第3讲 梯度下降.tutor.jsonl')
-    expect(storePathFor('/a/b.PDF')).toBe('/a/b.tutor.jsonl')
+  it('is in the folder kept for the PDF, inside the one folder its directory has for that', () => {
+    expect(storePathFor(join('course', '第3讲 梯度下降.pdf'))).toBe(join('course', '.tutor', '第3讲 梯度下降', 'context.jsonl'))
+    expect(storePathFor(join('a', 'b.PDF'))).toBe(join('a', '.tutor', 'b', 'context.jsonl'))
+    // A name no folder can have on Windows.
+    expect(storePathFor(join('a', 'Lecture 1..pdf'))).toBe(join('a', '.tutor', 'Lecture 1._', 'context.jsonl'))
   })
 })
 
@@ -77,6 +79,8 @@ describe('jsonl round trip', () => {
     const backup = archiveStore(path)
     expect(existsSync(path)).toBe(false)
     expect(backup && existsSync(backup)).toBe(true)
+    // In the folder `old` beside it, like what an upgrade leaves behind.
+    expect(backup && dirname(backup)).toBe(join(dirname(path), 'old'))
     expect(archiveStore(path)).toBeNull()
   })
 })
@@ -174,10 +178,11 @@ describe('upgradeStore', () => {
     const { path, text } = write(3)
     expect(upgradeStore(path, 5, steps)).toBe(true)
     expect(read(path)).toEqual([{ ...header, version: 5 }, { type: 'kind', now: 1 }, { type: 'kind', now: 2 }])
-    const old = join(dirname(path), '.old')
-    expect(files(path)).toEqual(['.old', 'lecture.tutor.jsonl'])
-    expect(readdirSync(old)).toEqual(['lecture.v3.tutor.jsonl'])
-    expect(readFileSync(join(old, 'lecture.v3.tutor.jsonl'), 'utf8')).toBe(text)
+    const old = join(dirname(path), 'old')
+    expect(files(path)).toEqual([basename(path), 'old'])
+    const kept = basename(path).replace(/\.jsonl$/, '.v3.jsonl')
+    expect(readdirSync(old)).toEqual([kept])
+    expect(readFileSync(join(old, kept), 'utf8')).toBe(text)
     // Done once.
     expect(upgradeStore(path, 5, steps)).toBe(false)
     expect(readdirSync(old)).toHaveLength(1)

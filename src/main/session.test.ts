@@ -7,6 +7,7 @@ import type { ImageAttachment, NotesChange, Question, StreamEvent } from '../sha
 import { anthropicBackend, unusable, type Backend } from './backend'
 import { Session, type ApproveNotes, type RunConfig } from './session'
 import { notesPathFor } from './notes'
+import { ready } from './files'
 import { Stopped } from './replies'
 import { loadStore, storePathFor } from './store'
 
@@ -1245,7 +1246,7 @@ describe('Session', () => {
 
     it('opens with the notes on disk and always offers the notes tools', async () => {
       const pdf = tmpPdf()
-      writeFileSync(notesPathFor(pdf), '# 我的笔记\n')
+      writeFileSync(ready(notesPathFor(pdf)), '# 我的笔记\n')
       const seen: SeenRequest[] = []
       const opened = Session.open(pdf, config())
       expect(opened.result.notes).toBe('# 我的笔记\n')
@@ -1292,7 +1293,7 @@ describe('Session', () => {
 
     it('tells the model when an edit does not match, and leaves the notes alone', async () => {
       const pdf = tmpPdf()
-      writeFileSync(notesPathFor(pdf), '原来的内容\n')
+      writeFileSync(ready(notesPathFor(pdf)), '原来的内容\n')
       const { session } = Session.open(pdf, config())
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
       const seen: SeenRequest[] = []
@@ -1340,7 +1341,7 @@ describe('Session', () => {
 
     it('leaves the notes alone when the reader says no, tells the model, and shows it', async () => {
       const pdf = tmpPdf()
-      writeFileSync(notesPathFor(pdf), '原来的内容\n')
+      writeFileSync(ready(notesPathFor(pdf)), '原来的内容\n')
       const session = approving(pdf, async () => false)
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
       const seen: SeenRequest[] = []
@@ -1357,7 +1358,7 @@ describe('Session', () => {
 
     it('asks about several changes one after the other, each on what the one before left', async () => {
       const pdf = tmpPdf()
-      writeFileSync(notesPathFor(pdf), '甲\n')
+      writeFileSync(ready(notesPathFor(pdf)), '甲\n')
       let open = 0
       const session = approving(pdf, async (_page, change) => {
         expect(++open).toBe(1)
@@ -1396,10 +1397,10 @@ describe('Session', () => {
 
     it('applies an approved change to the notes as they are by then, or not at all', async () => {
       const pdf = tmpPdf()
-      writeFileSync(notesPathFor(pdf), '甲\n乙\n')
+      writeFileSync(ready(notesPathFor(pdf)), '甲\n乙\n')
       const meanwhile = ['新\n甲\n乙\n', '全都换了\n']
       const session = approving(pdf, async () => {
-        writeFileSync(notesPathFor(pdf), meanwhile.shift() ?? '')
+        writeFileSync(ready(notesPathFor(pdf)), meanwhile.shift() ?? '')
         return true
       })
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
@@ -1414,7 +1415,7 @@ describe('Session', () => {
 
     it('lets the notes be read but not changed while a page is explained', async () => {
       const pdf = tmpPdf()
-      writeFileSync(notesPathFor(pdf), '原来的内容\n')
+      writeFileSync(ready(notesPathFor(pdf)), '原来的内容\n')
       const session = approving(pdf, async () => {
         throw new Error('asked')
       })

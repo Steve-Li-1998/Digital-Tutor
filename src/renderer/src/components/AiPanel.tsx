@@ -100,6 +100,8 @@ interface Props {
   onDeleteAnswer: (messageId: string) => void
   /** Width of the column, in pixels. */
   width: number
+  /** Put away by the reader: it keeps what it holds, and takes no room. */
+  hidden: boolean
   /** The reader's notes, shown in place of the explanation while the notes tab is open. */
   notes: ReactNode
   /** Banner shown above the content (errors, read-only notice). */
@@ -164,7 +166,7 @@ export function AiPanel(props: Props) {
   const generationRunning = props.pausing || (!props.paused && !props.generationIdle && !props.generationStopped)
 
   return (
-    <aside className="ai" style={{ width: props.width }}>
+    <aside className={props.hidden ? 'ai away' : 'ai'} style={{ width: props.width }}>
       <header className="ai-head">
         <div className="tabs" role="tablist" aria-label={t('右侧显示的内容')}>
           <button role="tab" aria-selected={tab === 'explain'} className={tab === 'explain' ? 'tab on' : 'tab'} onClick={() => setTab('explain')}>

@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest'
 import { mergeSave, notesPathFor, readNotes, writeNotes } from './notes'
 
 describe('notes file', () => {
-  it('lives next to the PDF and is empty until written', () => {
+  it('lives in the folder kept for the PDF and is empty until written', () => {
     const path = notesPathFor(join(mkdtempSync(join(tmpdir(), 'tutor-notes-')), 'Lecture 3.PDF'))
-    expect(path.endsWith('Lecture 3.notes.md')).toBe(true)
+    expect(path.endsWith(join('.tutor', 'Lecture 3', 'notes.md'))).toBe(true)
     expect(readNotes(path)).toBe('')
     expect(existsSync(path)).toBe(false)
     writeNotes(path, '# 笔记\n')

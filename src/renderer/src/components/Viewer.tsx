@@ -6,6 +6,9 @@ import { usePageCanvas } from '../usePageCanvas'
 import { t } from '../i18n'
 import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
+import { TranslationLayer } from './TranslationLayer'
+import { pageColours, type BlockColours } from '../translation'
+import type { LayoutBlock } from '../../../shared/layout'
 
 interface Props {
   pdf: Pdf
@@ -18,6 +21,33 @@ interface Props {
   /** Whether the column of page thumbnails is showing, and the button that switches it. */
   thumbsShown: boolean
   onToggleThumbs: () => void
+  /** The same for the column with explanations and notes. */
+  aiShown: boolean
+  onToggleAi: () => void
+  /** What waits for the reader in that column while it is put away, and whether to say so in a banner. */
+  aiWaiting: string | null
+  aiBanner: boolean
+  onDismissBanner: () => void
+  /** The translation of the page in view. */
+  translation: PageTranslation
+  onTranslate: () => void
+  onImportLayout: () => void
+  onDismissTranslationError: () => void
+  /** MinerU's analysis of this PDF: whether there is a token for it, and how far a running one is. */
+  mineru: { hasKey: boolean; progress: string | null }
+  onAnalyse: () => void
+  onCancelAnalysis: () => void
+  onOpenSettings: () => void
+}
+
+export interface PageTranslation {
+  /** The page's blocks of text. Null: there is no layout analysis for this PDF yet. */
+  blocks: LayoutBlock[] | null
+  /** The translation of each block by its id. Null: the page was not translated yet. */
+  translated: Record<string, string> | null
+  /** A request for this page's translation is under way. */
+  busy: boolean
+  error: string | null
 }
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -27,8 +57,33 @@ const MAX_ZOOM = 3
 const AROUND_PAGE = 2 * 20 + 12 + 18
 /** Shortest time between two page turns by wheel, so one flick turns one page. */
 const WHEEL_PAGE_GAP_MS = 350
+/** Between the two pages shown side by side; the same number is in styles.css (.page-pair). */
+const PAIR_GAP = 12
 
-export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs }: Props) {
+export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, translation, onTranslate, onImportLayout, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings }: Props) {
+  // The original on the left and the translation on the right, in place of one page that shows either.
+  const [side, setSide] = useState(false)
+  // The ways to get a layout, offered while there is none.
+  const [menu, setMenu] = useState(false)
+  const menuRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const away = (event: MouseEvent): void => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenu(false)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setMenu(false)
+    }
+    window.addEventListener('mousedown', away)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', away)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [menu])
+  // Whether translated pages show their translation or the original. Kept while turning pages.
+  const [showTranslated, setShowTranslated] = useState(true)
+  const [colours, setColours] = useState<{ pdf: Pdf; page: number; of: Record<string, BlockColours> } | null>(null)
   const areaRef = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState({ width: 0, height: 0 })
   const [shape, setShape] = useState<{ pdf: Pdf; page: number; ratio: number } | null>(null)
@@ -68,8 +123,11 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
 
   // At 100% the whole page is in view. Until its shape is known the width is 0, which leaves the last page standing.
   const known = shape?.pdf === pdf && shape.page === page
-  const width = known ? Math.round(fitPage(room, shape.ratio) * zoom) : 0
+  const paired = side && translation.blocks !== null
+  const width = known ? Math.round(fitPage(paired ? { width: (room.width - PAIR_GAP) / 2, height: room.height } : room, shape.ratio) * zoom) : 0
   const canvasRef = usePageCanvas(pdf, page, width)
+  // The same page once more, for the translation to lie on.
+  const secondRef = usePageCanvas(pdf, page, width, paired)
 
   // Wheel: turn pages; with Ctrl held: zoom. Registered by hand because the
   // handler must be able to cancel the event, which React's onWheel cannot.
@@ -137,6 +195,37 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
     }
   }, [pdf, page, width])
 
+  // What a page with a translation needs before it is laid over: the colours its text is written in.
+  const { blocks, translated } = translation
+  const nothing = blocks !== null && (blocks.length === 0 || (translated !== null && Object.keys(translated).length === 0))
+  const has = blocks !== null && translated !== null && !nothing
+  useEffect(() => {
+    if (!has || !blocks) return
+    let stale = false
+    pageColours(pdf, page, blocks)
+      .then((of) => {
+        if (!stale) setColours({ pdf, page, of })
+      })
+      .catch((error: unknown) => {
+        if (!stale) console.error(error)
+      })
+    return () => {
+      stale = true
+    }
+  }, [pdf, page, has, blocks])
+  const coloured = colours?.pdf === pdf && colours.page === page ? colours.of : null
+
+  const analysing = mineru.progress !== null
+  const translateTitle = blocks === null
+    ? analysing ? mineru.progress ?? '' : t('翻译这份课件')
+    : nothing
+      ? t('这一页没有需要翻译的文字')
+      : translated === null
+        ? translation.busy ? t('正在翻译这一页…') : t('翻译这一页')
+        : paired
+          ? t('左边是原文，右边是译文（按住 Ctrl 点击某一段，可以只切换那一段）')
+          : showTranslated ? t('显示原文（按住 Ctrl 点击某一段，可以只切换那一段）') : t('显示译文')
+
   const commitDraft = (): void => {
     const n = Number.parseInt(draft, 10)
     if (Number.isFinite(n)) onPage(Math.min(numPages, Math.max(1, n)))
@@ -186,12 +275,127 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           <button className="icon-btn" onClick={() => step(1)} disabled={zoom >= ZOOMS[ZOOMS.length - 1] - 0.001} aria-label={t('放大')}>
             <Icon name="plus" />
           </button>
+          <span className="tool-menu-anchor" ref={menuRef}>
+            <button
+              className={has && (showTranslated || paired) ? 'icon-btn on' : 'icon-btn'}
+              onClick={() => (blocks === null ? setMenu((open) => !open) : translated === null ? onTranslate() : setShowTranslated((shown) => !shown))}
+              disabled={nothing || translation.busy || analysing || (has && paired)}
+              aria-pressed={has ? showTranslated || paired : undefined}
+              aria-expanded={blocks === null ? menu : undefined}
+              aria-label={translateTitle}
+              title={translateTitle}
+            >
+              <Icon name={translation.busy || analysing ? 'loader' : 'languages'} spin={translation.busy || analysing} />
+            </button>
+            {menu && blocks === null && !analysing && (
+              <div className="tool-menu" role="menu">
+                <p className="tool-menu-note">{t('翻译前要先解析这份课件的版面：每段文字在页面上的位置。')}</p>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenu(false)
+                    if (mineru.hasKey) onAnalyse()
+                    else onOpenSettings()
+                  }}
+                >
+                  <strong>{mineru.hasKey ? t('用 MinerU 解析') : t('用 MinerU 解析：先在设置里填写令牌')}</strong>
+                  <small>{t('课件会上传到 MinerU 的服务器，通常需要一两分钟。')}</small>
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenu(false)
+                    onImportLayout()
+                  }}
+                >
+                  <strong>{t('导入解析结果文件…')}</strong>
+                  <small>{t('已经在 MinerU 的网站或客户端解析过时，选它导出的 JSON 或结果压缩包。')}</small>
+                </button>
+              </div>
+            )}
+          </span>
+          {blocks !== null && (
+            <button
+              className={side ? 'icon-btn on' : 'icon-btn'}
+              onClick={() => setSide((on) => !on)}
+              aria-pressed={side}
+              aria-label={side ? t('只显示一页') : t('原文和译文并排显示')}
+              title={side ? t('只显示一页') : t('原文和译文并排显示')}
+            >
+              <Icon name="columns" />
+            </button>
+          )}
+          <button
+            className={aiShown ? 'icon-btn on' : aiWaiting ? 'icon-btn dot' : 'icon-btn'}
+            onClick={onToggleAi}
+            aria-pressed={aiShown}
+            aria-label={aiShown ? t('隐藏讲解栏') : t('显示讲解栏')}
+            title={aiShown ? t('隐藏讲解栏') : t('显示讲解栏')}
+          >
+            <Icon name="sidebar-right" />
+          </button>
         </div>
       </div>
+      <div className="viewer-banners">
+        {aiWaiting && aiBanner && (
+          <div className="viewer-banner" role="alert">
+            <button className="viewer-banner-text" onClick={onToggleAi} title={t('显示讲解栏')}>
+              <Icon name="alert" size={16} />
+              <span>{aiWaiting}</span>
+            </button>
+            <button className="icon-btn" onClick={onDismissBanner} aria-label={t('关闭提示')} title={t('关闭提示')}>
+              <Icon name="x" size={15} />
+            </button>
+          </div>
+        )}
+        {mineru.progress && (
+          <div className="viewer-banner info" role="status">
+            <div className="viewer-banner-text">
+              <Icon name="loader" size={16} spin />
+              <span>{mineru.progress}</span>
+            </div>
+            <button className="icon-btn" onClick={onCancelAnalysis} aria-label={t('取消解析')} title={t('取消解析')}>
+              <Icon name="x" size={15} />
+            </button>
+          </div>
+        )}
+        {translation.error && (
+          <div className="viewer-banner" role="alert">
+            <div className="viewer-banner-text">
+              <Icon name="alert" size={16} />
+              <span>{translation.error}</span>
+            </div>
+            <button className="icon-btn" onClick={onDismissTranslationError} aria-label={t('关闭提示')} title={t('关闭提示')}>
+              <Icon name="x" size={15} />
+            </button>
+          </div>
+        )}
+      </div>
       <div className="canvas-area" ref={areaRef}>
-        <div className="page-sheet">
-          <canvas ref={canvasRef} />
-          <div className="textLayer" ref={textRef} />
+        <div className="page-pair">
+          <div className="page-sheet">
+            <canvas ref={canvasRef} />
+            <div className="textLayer" ref={textRef} />
+            {!paired && has && showTranslated && known && coloured && blocks && translated && width > 0 && (
+              <TranslationLayer key={page} blocks={blocks} translated={translated} colours={coloured} height={width / shape.ratio} />
+            )}
+          </div>
+          {paired && (
+            <div className="page-sheet">
+              <canvas ref={secondRef} />
+              {has && known && coloured && blocks && translated && width > 0 && (
+                <TranslationLayer key={page} blocks={blocks} translated={translated} colours={coloured} height={width / shape.ratio} />
+              )}
+              {!nothing && translated === null && (
+                <div className="page-untranslated">
+                  <button className="secondary" onClick={onTranslate} disabled={translation.busy}>
+                    <Icon name={translation.busy ? 'loader' : 'languages'} size={15} spin={translation.busy} />
+                    {translation.busy ? t('正在翻译这一页…') : t('翻译这一页')}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <div className="page-caption">
           {t('第 {page} 页，共 {numPages} 页', { page, numPages })}

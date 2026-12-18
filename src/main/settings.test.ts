@@ -208,6 +208,20 @@ describe('SettingsStore', () => {
     expect(secrets.keys.has('proxy')).toBe(false)
   })
 
+  it('keeps the MinerU token in the secret store only, and sets, keeps and clears it like the other keys', () => {
+    const file = tmpFile()
+    const secrets = new MemorySecrets()
+    const store = new SettingsStore(file, secrets)
+    expect(store.view().mineruKey).toBe(false)
+    expect(store.save(draft({ mineruKey: ' tok-123 ' })).mineruKey).toBe(true)
+    expect(store.mineruKey()).toBe('tok-123')
+    expect(readFileSync(file, 'utf8')).not.toContain('tok-123')
+    expect(readFileSync(file, 'utf8')).not.toContain('mineruKey')
+    expect(store.save(draft()).mineruKey).toBe(true)
+    expect(store.save(draft({ mineruKey: null })).mineruKey).toBe(false)
+    expect(secrets.keys.has('mineru')).toBe(false)
+  })
+
   it('removes the key of a deleted profile', () => {
     const secrets = new MemorySecrets()
     const store = new SettingsStore(tmpFile(), secrets)

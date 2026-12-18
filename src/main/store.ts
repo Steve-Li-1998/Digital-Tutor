@@ -2,10 +2,11 @@ import { appendFileSync, constants, copyFileSync, existsSync, mkdirSync, readFil
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import type { Lane, StoreHead, StoreSkips, StoreHeader, StoreLine } from '../shared/types'
+import { fileFor, ready } from './files'
 
-/** `lecture.pdf` -> `lecture.tutor.jsonl`, next to the PDF. */
+/** The context file of a PDF: `context.jsonl` in the folder kept for it. */
 export function storePathFor(pdfPath: string): string {
-  return pdfPath.replace(/\.pdf$/i, '') + '.tutor.jsonl'
+  return fileFor(pdfPath, 'context.jsonl')
 }
 
 export interface LoadedStore {
@@ -35,7 +36,7 @@ export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => Store
 
 /**
  * Brings a file of an earlier format to the one this app writes, step by step. The file as it was goes to the
- * folder `.old` beside it, as `lecture.v3.tutor.jsonl`. Returns whether it was converted; throws when that does not work, and the file is then
+ * folder `old` beside it, as `context.v3.jsonl`. Returns whether it was converted; throws when that does not work, and the file is then
  * as it was.
  */
 export function upgradeStore(path: string, target: number = STORE_VERSION, upgrades = UPGRADES): boolean {
@@ -60,14 +61,17 @@ export function upgradeStore(path: string, target: number = STORE_VERSION, upgra
   const temp = `${path}.tmp`
   writeFileSync(temp, records.map((record) => JSON.stringify(record) + '\n').join(''), 'utf8')
   // Copied, not moved: at no moment is there no file in its place.
-  const folder = join(dirname(path), '.old')
+  const folder = join(dirname(path), OLD_FOLDER)
   mkdirSync(folder, { recursive: true })
-  const name = basename(path).replace(/\.tutor\.jsonl$/, '')
-  const kept = join(folder, `${name}.v${from}.tutor.jsonl`)
-  copyFileSync(path, existsSync(kept) ? join(folder, `${name}.v${from}.${stamp()}.tutor.jsonl`) : kept, constants.COPYFILE_EXCL)
+  const name = basename(path).replace(/\.jsonl$/, '')
+  const kept = join(folder, `${name}.v${from}.jsonl`)
+  copyFileSync(path, existsSync(kept) ? join(folder, `${name}.v${from}.${stamp()}.jsonl`) : kept, constants.COPYFILE_EXCL)
   renameSync(temp, path)
   return true
 }
+
+/** Where the files a newer one took the place of are kept, within the folder of the PDF. */
+export const OLD_FOLDER = 'old'
 
 /** The time as it stands in the name of a backup. */
 const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-')
@@ -123,7 +127,7 @@ function isLine(value: unknown): value is StoreLine {
 
 /** Appends records, one JSON document per line. Existing lines are never rewritten. */
 export function appendRecords(path: string, records: Array<StoreHeader | StoreLine | StoreHead | StoreSkips>): void {
-  appendFileSync(path, records.map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
+  appendFileSync(ready(path), records.map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
 }
 
 /**
@@ -133,7 +137,7 @@ export function appendRecords(path: string, records: Array<StoreHeader | StoreLi
 export function rewriteStore(path: string, header: StoreHeader, lines: StoreLine[], heads: Map<number, string>, skipped: ReadonlySet<number> = new Set()): void {
   const now = new Date().toISOString()
   const headRecords: StoreHead[] = [...heads].map(([page, leaf]) => ({ type: 'head', page, leaf, at: now }))
-  const temp = `${path}.tmp`
+  const temp = `${ready(path)}.tmp`
   writeFileSync(temp, [header, ...lines, ...headRecords, ...(skipped.size ? [skipsRecord(skipped)] : [])].map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
   renameSync(temp, path)
 }
@@ -146,10 +150,10 @@ export function newLine(parent: string | null, lane: Lane, page: number | null, 
   return { id: randomUUID(), parent, at: new Date().toISOString(), meta: { lane, page }, raw }
 }
 
-/** Moves a context file out of the way instead of deleting it. Returns the backup path. */
+/** Moves a context file out of the way, to the folder `old` beside it, instead of deleting it. Returns the backup path. */
 export function archiveStore(path: string): string | null {
   if (!existsSync(path)) return null
-  const backup = `${path}.${stamp()}.bak`
+  const backup = ready(join(dirname(path), OLD_FOLDER, `${basename(path).replace(/\.jsonl$/, '')}.${stamp()}.jsonl`))
   renameSync(path, backup)
   return backup
 }

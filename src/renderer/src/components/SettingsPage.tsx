@@ -75,6 +75,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [web, setWeb] = useState<WebSettings>({ search: 'off', maxResults: 5, fetch: false })
   // A search key being typed: undefined keeps the saved one, null clears it.
   const [searchKeys, setSearchKeys] = useState<Partial<Record<SearchProvider, string | null>>>({})
+  // The MinerU token being typed, in the same way.
+  const [mineruKey, setMineruKey] = useState<string | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -191,6 +193,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       summary,
       web,
       searchKeys,
+      mineruKey,
       revision: view?.revision,
     })
     setSaving(false)
@@ -600,6 +603,41 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               {t('开关这里的工具会改变发给模型的工具列表。对已经生成了一部分的课件，这会让已有的上下文缓存不再命中（前文按原价重新计费一次），并可能使模型丢失之前的思考内容；遇到后一种情况时会先询问你。')}
             </span>
           </p>
+        </section>
+
+        <section className="settings-section">
+          <h2>{t('课件翻译')}</h2>
+          <p className="muted">
+            {t('翻译会把译文盖在课件原来的位置上。为此要先知道每段文字在页面上的位置，这一步由 MinerU 完成。')}
+          </p>
+          {(() => {
+            const saved = view.mineruKey && mineruKey !== null
+            return (
+              <>
+                <label className="field">
+                  <span>{t('MinerU 令牌')}</span>
+                  <KeyInput
+                    key={`mineru:${view.revision}`}
+                    typed={mineruKey ?? undefined}
+                    saved={Boolean(saved)}
+                    stored={() => window.tutor.revealKey({ service: 'mineru' })}
+                    onChange={setMineruKey}
+                    placeholder={saved ? t('已保存，留空则不修改') : mineruKey === null ? t('保存后将清除已保存的密钥') : t('在 mineru.net 的 API 管理页申请')}
+                  />
+                  <small className="muted">
+                    {t('令牌保存在系统凭据管理器里，不会写入设置文件。只有在你点“用 MinerU 解析”时，课件才会上传到 MinerU 的服务器；不填令牌也可以导入已经解析好的结果文件。')}
+                  </small>
+                </label>
+                {saved && (
+                  <div className="profile-actions">
+                    <button className="link" onClick={() => setMineruKey(null)}>
+                      {t('清除已保存的密钥')}
+                    </button>
+                  </div>
+                )}
+              </>
+            )
+          })()}
         </section>
 
         <section className="settings-section">
