@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { isCancelled, renderTextLayer, type Pdf } from '../pdf'
 import { fitPage } from '../layout'
 import { copyFormulasAsSource, type QuoteItem } from '../quote'
@@ -64,6 +64,57 @@ const AROUND_PAGE = 2 * 20 + 12 + 18
 const WHEEL_PAGE_GAP_MS = 350
 /** Between the two pages shown side by side; the same number is in styles.css (.page-pair). */
 const PAIR_GAP = 12
+
+const NONE: Box[] = []
+/** Whether the middle of a box lies in one of the others. */
+const within = ([left, top, right, bottom]: Box, others: Box[]): boolean => {
+  const x = (left + right) / 2
+  const y = (top + bottom) / 2
+  return others.some(([l, t, r, b]) => x >= l && x <= r && y >= t && y <= b)
+}
+
+/**
+ * The page's own text, laid over its picture to be selected. Pieces under one of the `covered` parts of the
+ * page (as fractions of it) are taken out: something else is written there.
+ */
+function usePageText(pdf: Pdf, page: number, width: number, on: boolean, covered: Box[]): RefObject<HTMLDivElement | null> {
+  const ref = useRef<HTMLDivElement>(null)
+  const [laid, setLaid] = useState(0)
+  useEffect(() => {
+    const container = ref.current
+    if (!container || !on || width <= 0) return
+    let stale = false
+    let layer: { cancel(): void } | null = null
+    renderTextLayer(pdf, page, container, width)
+      .then((rendered) => {
+        layer = rendered
+        if (stale) rendered.cancel()
+        else setLaid((count) => count + 1)
+      })
+      .catch((error: unknown) => {
+        if (!stale && !isCancelled(error)) console.error(error)
+      })
+    return () => {
+      stale = true
+      layer?.cancel()
+      container.replaceChildren()
+    }
+  }, [pdf, page, width, on])
+  useLayoutEffect(() => {
+    const container = ref.current
+    if (!container) return
+    const area = container.getBoundingClientRect()
+    if (area.width <= 0 || area.height <= 0) return
+    for (const piece of Array.from(container.querySelectorAll<HTMLElement>('span:not(.markedContent)'))) {
+      // Measured as it is laid out: a piece that was taken out before has no place to measure.
+      piece.style.display = ''
+      const { left, top, right, bottom } = piece.getBoundingClientRect()
+      const box: Box = [(left - area.left) / area.width, (top - area.top) / area.height, (right - area.left) / area.width, (bottom - area.top) / area.height]
+      if (within(box, covered)) piece.style.display = 'none'
+    }
+  }, [laid, covered])
+  return ref
+}
 
 export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, translation, onTranslate, all, onTranslateAll, onCancelTranslateAll, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings }: Props) {
   // The original on the left and the translation on the right, in place of one page that shows either.
@@ -160,30 +211,16 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
     wheel.current.landAtBottom = false
   }, [page])
 
-  // Selectable text on top of the page image.
-  const textRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const container = textRef.current
-    if (!container || width <= 0) return
-    let stale = false
-    let layer: { cancel(): void } | null = null
-    renderTextLayer(pdf, page, container, width)
-      .then((rendered) => {
-        layer = rendered
-        if (stale) rendered.cancel()
-      })
-      .catch((error: unknown) => {
-        if (!stale && !isCancelled(error)) console.error(error)
-      })
-    return () => {
-      stale = true
-      layer?.cancel()
-      container.replaceChildren()
-    }
-  }, [pdf, page, width])
-
   // What a page with a translation needs before it is laid over: the colours its text is written in.
   const { blocks, translated, kept } = translation
+  // Where the translation lies on its page. The original's text under it is out of sight there, and must not be
+  // selected along with what stands beside it.
+  const covered = useMemo(() => (blocks && translated ? blocks.filter((block) => translated[block.id]).map((block) => block.box) : []), [blocks, translated])
+
+  // Selectable text on top of the page image, and on the page the translation lies on: what was left
+  // untranslated there is the original, and can be selected like it.
+  const textRef = usePageText(pdf, page, width, true, NONE)
+  const secondTextRef = usePageText(pdf, page, width, paired, covered)
   const nothing = blocks !== null && (blocks.length === 0 || (translated !== null && Object.keys(translated).length === 0))
   const has = blocks !== null && translated !== null && !nothing
   useEffect(() => {
@@ -233,6 +270,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
     }
   }, [pdf, page, blocks])
   const readLines = read?.pdf === pdf && read.page === page && blocks?.length ? read.lines : []
+  const secondReadLines = useMemo(() => readLines.filter(({ box }) => !within(box, covered)), [readLines, covered])
 
   // With the two pages side by side, the block under the pointer is marked on both: the original and its
   // translation are found in each other. Only blocks that were translated have a counterpart to show.
@@ -272,8 +310,8 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
     ? analysing
       ? mineru.progress ?? ''
       : mineru.hasKey
-        ? mineru.local ? t('翻译这份课件：先用本机的 MinerU 服务解析版面') : t('翻译这份课件：先用 MinerU 解析版面，课件会上传到 MinerU 的服务器')
-        : t('翻译这份课件：先在设置里填写 MinerU 令牌')
+        ? mineru.local ? t('用本机的 MinerU 服务解析这份课件的版面：之后可以翻译') : t('解析这份课件的版面：之后可以选中画出来的文字，也可以翻译。课件会上传到 MinerU 的服务器')
+        : t('解析这份课件的版面：先在设置里填写 MinerU 令牌')
     : nothing
       ? t('这一页没有需要翻译的文字')
       : translated === null
@@ -344,7 +382,8 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
             aria-label={translateTitle}
             title={translateTitle}
           >
-            <Icon name={translation.busy || analysing ? 'loader' : 'languages'} spin={translation.busy || analysing} />
+            {/* Until the layout is known the button analyses it, and says so: only then is there something to translate. */}
+            <Icon name={translation.busy || analysing ? 'loader' : blocks === null ? 'scan' : 'languages'} spin={translation.busy || analysing} />
           </button>
           {blocks !== null && (all.left > 0 || all.progress) && (
             <button
@@ -440,6 +479,8 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
             // Given its size here: the translation is measured against it before the page is drawn into it.
             <div className="page-sheet" style={known && width > 0 ? { width, height: Math.round(width / shape.ratio) } : undefined} {...pointing}>
               <canvas ref={secondRef} />
+              <div className="textLayer" ref={secondTextRef} />
+              {secondReadLines.length > 0 && known && width > 0 && <ReadTextLayer lines={secondReadLines} width={width} height={width / shape.ratio} />}
               {has && known && coloured && blocks && translated && width > 0 && (
                 <TranslationLayer key={page} blocks={blocks} translated={translated} colours={coloured} height={width / shape.ratio} />
               )}
