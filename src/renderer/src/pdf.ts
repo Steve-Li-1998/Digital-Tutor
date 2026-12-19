@@ -46,8 +46,13 @@ export async function renderTextLayer(
   container.replaceChildren()
   // pdf.js sizes the layer and its text from this variable.
   container.style.setProperty('--total-scale-factor', String(scale))
+  // pdf.js measures each piece of text in the language the PDF names, to stretch it to the width it has on
+  // the page. The layer has to be written in that language too: under a Chinese interface the same family
+  // is another typeface with wider letters, and what is marked would run ahead of what is seen.
+  const content = await page.getTextContent()
+  container.lang = content.lang ?? ''
   const layer = new pdfjs.TextLayer({
-    textContentSource: page.streamTextContent(),
+    textContentSource: content,
     container,
     viewport: page.getViewport({ scale }),
   })

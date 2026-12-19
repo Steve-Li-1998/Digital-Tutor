@@ -111,7 +111,10 @@ export function ReadTextLayer({ lines, width, height }: { lines: ReadLine[]; wid
       const span = child as HTMLElement
       span.style.transform = ''
       const natural = span.offsetWidth
-      if (natural > 0) span.style.transform = `scaleX(${(Number(span.dataset.width) * width) / natural})`
+      if (natural <= 0) continue
+      const across = (Number(span.dataset.width) * width) / natural
+      // What is marked whole is written small on one line and stretched both ways over all of its place.
+      span.style.transform = span.dataset.height ? `scale(${across}, ${(Number(span.dataset.height) * height) / span.offsetHeight})` : `scaleX(${across})`
     }
   }, [lines, width, height])
   // Before anything else looks at what was marked: the pointer let go, or a key that moves the end of it.
@@ -132,7 +135,12 @@ export function ReadTextLayer({ lines, width, height }: { lines: ReadLine[]; wid
           <span
             className={whole ? 'whole' : undefined}
             data-width={right - left}
-            style={{ left: `${left * 100}%`, top: `${top * 100}%`, fontSize: (bottom - top) * height * 0.86, lineHeight: `${(bottom - top) * height}px` }}
+            data-height={whole ? bottom - top : undefined}
+            style={
+              whole
+                ? { left: `${left * 100}%`, top: `${top * 100}%` }
+                : { left: `${left * 100}%`, top: `${top * 100}%`, fontSize: (bottom - top) * height * 0.86, lineHeight: `${(bottom - top) * height}px` }
+            }
           >
             {text}
           </span>

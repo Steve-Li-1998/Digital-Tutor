@@ -7,7 +7,7 @@ import { t } from '../i18n'
 import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
 import { ReadTextLayer, TranslationLayer } from './TranslationLayer'
-import { blockAt, linesOnlyRead, pageColours, pageMeasuredLines, type BlockColours, type ReadLine } from '../translation'
+import { blockAt, linesOnlyRead, pageColours, pageTableLines, type BlockColours, type ReadLine } from '../translation'
 import type { Box, LayoutBlock } from '../../../shared/layout'
 
 interface Props {
@@ -257,19 +257,22 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           const [x, y] = viewport.convertToViewportPoint(item.transform[4] + item.width / 2, item.transform[5] + item.height / 2)
           middles.push([x / viewport.width, y / viewport.height])
         }
-        // A table has no lines of its own, and some analyses give none for any block: what the PDF has no
-        // text for is then found on the page itself, a table cell by cell and other text line by line.
+        // A table has no lines of its own, and some analyses give none for any block. What the PDF has no text
+        // for is then one piece to mark, whole: a table cell by cell, found on the page itself, and other
+        // text block by block. Where the words of a block stand within it, nothing says.
         const unplaced = blocks.filter(
           ({ kind, lines, text, box: [left, top, right, bottom] }) =>
             (kind === 'table' || ((kind === 'text' || kind === 'title') && lines.length === 0 && text.trim() !== '')) &&
             !middles.some(([x, y]) => x >= left && x <= right && y >= top && y <= bottom),
         )
-        const cells = unplaced.length ? await pageMeasuredLines(pdf, page, unplaced) : []
+        const tables = unplaced.filter(({ kind }) => kind === 'table')
+        const cells = tables.length ? await pageTableLines(pdf, page, tables) : []
+        const whole = unplaced.filter(({ kind }) => kind !== 'table').map(({ id, box, text }) => ({ key: `${id}:whole`, box, text, whole: true }))
         // A formula is one line, as tall as it stands: marked, it is quoted as its LaTeX.
         const drawn = formulas
           .filter(({ box: [left, top, right, bottom] }) => !middles.some(([x, y]) => x >= left && x <= right && y >= top && y <= bottom))
           .map(({ box, text }, index) => ({ key: `formula:${index}`, box, text, whole: true }))
-        if (!stale) setRead({ pdf, page, lines: [...linesOnlyRead(blocks, middles), ...cells, ...drawn] })
+        if (!stale) setRead({ pdf, page, lines: [...linesOnlyRead(blocks, middles), ...cells, ...whole, ...drawn] })
       })
       .catch((error: unknown) => {
         if (!stale) console.error(error)

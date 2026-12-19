@@ -59,6 +59,12 @@
     "win": {
       "target": [
         "nsis"
+      ],
+      "extraResources": [
+        {
+          "from": "build/win/vcruntime140.dll",
+          "to": "app.asar.unpacked/node_modules/@napi-rs/keyring-win32-x64-msvc/vcruntime140.dll"
+        }
       ]
     },
     "nsis": {

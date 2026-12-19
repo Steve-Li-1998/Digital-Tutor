@@ -262,79 +262,6 @@ export function lineHeightOf(pixels: Uint8ClampedArray, width: number): number |
   return heights.length ? heights[Math.floor(heights.length / 2)] : null
 }
 
-const WIDE_SIGN = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]/
-/** What a text may be broken into at the end of a line: its words, and each sign of writing that has none. */
-const PIECES = /\$[^$\n]+\$|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]|[^\s\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]+/g
-
-/** How wide a piece of writing is, in any measure: only how the pieces compare counts. */
-export type WidthOf = (piece: string) => number
-
-/** By the number of its signs, where nothing can measure it: a sign of Chinese, Japanese or Korean is two wide. */
-const widthBySigns: WidthOf = (piece) => (piece.length === 1 && WIDE_SIGN.test(piece) ? 2 : piece.length)
-
-/** A formula as wide as about what it shows: its source is far longer than what is written on the page. */
-const shownOf = (piece: string): string =>
-  piece.startsWith('$') ? piece.replace(/\\[a-zA-Z]+/g, 'x').replace(/[{}^_$\\\s]/g, '') || 'x' : piece
-
-/**
- * A text shared out among the lines it is written in, by how long each of them is and how wide each word:
- * what stands in each line, in their order. Which word ends a line is thus a guess, near enough for marking
- * and copying a passage. A formula is never parted.
- */
-function sharedOut(text: string, lengths: number[], widthOf: WidthOf = widthBySigns): string[] {
-  const pieces = text.replace(/\s+/g, ' ').trim().match(PIECES) ?? []
-  const wide = (piece: string): boolean => piece.length === 1 && WIDE_SIGN.test(piece)
-  // A word with the space after it; signs that stand without spaces between them have none.
-  const space = widthOf(' ')
-  const weights = pieces.map((piece) => widthOf(shownOf(piece)) + (wide(piece) ? 0 : space))
-  const all = weights.reduce((sum, weight) => sum + weight, 0)
-  const long = lengths.reduce((sum, length) => sum + length, 0)
-  const shares: string[] = []
-  let at = 0
-  let weighed = 0
-  let reached = 0
-  for (const [index, length] of lengths.entries()) {
-    reached += length
-    // Up to the share of the text that is written by the end of this line; the last line takes what is left.
-    const goal = index === lengths.length - 1 || !long ? Infinity : (reached / long) * all
-    let words = ''
-    let last = ''
-    while (at < pieces.length && (weighed + weights[at] / 2 <= goal || !words)) {
-      words += words && !(wide(pieces[at]) && wide(last)) ? ` ${pieces[at]}` : pieces[at]
-      last = pieces[at]
-      weighed += weights[at]
-      at += 1
-    }
-    shares.push(words)
-  }
-  return shares
-}
-
-/**
- * The lines of a block whose analysis gave its text but not where its lines are: found in the block's pixels
- * (RGBA, `width` to a row), with the text shared out among them.
- */
-export function measuredLines(block: LayoutBlock, pixels: Uint8ClampedArray, width: number, widthOf?: WidthOf): ReadLine[] {
-  const found = writtenLines(pixels, width)
-  const height = width > 0 ? Math.floor(pixels.length / 4 / width) : 0
-  if (!block.text.trim() || !found.length || height <= 0) return []
-  const [left, top, right, bottom] = block.box
-  const lines: ReadLine[] = []
-  for (const [index, words] of sharedOut(block.text, found.map((line) => line.right - line.left), widthOf).entries()) {
-    const line = found[index]
-    if (!words) continue
-    lines.push({
-      key: `${block.id}:line${index}`,
-      box: [
-        left + (line.left / width) * (right - left), top + (line.top / height) * (bottom - top),
-        left + (line.right / width) * (right - left), top + (line.bottom / height) * (bottom - top),
-      ],
-      text: words,
-    })
-  }
-  return lines
-}
-
 /** Stretches along one side of a table, in pixels: its rows from top to bottom, or its columns from the left. */
 type Bands = Array<[number, number]>
 
@@ -387,9 +314,10 @@ function bandsOf(size: number, count: number, ruled: boolean[], bare: boolean[])
  * The cells of a table that is only drawn on the page, each with the place its writing has there: so that a
  * table of shapes or a picture of one can be selected cell by cell. `pixels` (RGBA, `width` to a row) are
  * the table's own, and `box` is where it lies on the page. The rows and columns are found by the table's
- * rulings, or else by the bare paper between them; the text comes from the analysis.
+ * rulings, or else by the bare paper between them; the text comes from the analysis. A cell is one piece, as
+ * large as its writing and marked whole: nothing says which of its words stands in which of its lines.
  */
-export function tableLines(block: LayoutBlock, pixels: Uint8ClampedArray, width: number, widthOf?: WidthOf): ReadLine[] {
+export function tableLines(block: LayoutBlock, pixels: Uint8ClampedArray, width: number): ReadLine[] {
   const rows = readTable(block.text)
   const height = width > 0 ? Math.floor(pixels.length / 4 / width) : 0
   if (!rows || height < 3 || width < 3) return []
@@ -455,47 +383,31 @@ export function tableLines(block: LayoutBlock, pixels: Uint8ClampedArray, width:
     const lastRow = rowBands[Math.min(rowBands.length - 1, row + cell.rows - 1)]
     const lastColumn = columnBands[Math.min(columnBands.length - 1, column + cell.columns - 1)]
     if (!text || !rowBands[row] || !columnBands[column]) continue
-    // The writing of the cell: everything in it that is neither paper nor ruling, row by row.
-    const from = rowBands[row][0]
-    const written: boolean[] = []
-    const reach: Array<[number, number]> = []
+    // The writing of the cell: everything in it that is neither paper nor ruling.
     let x0 = width
     let y0 = height
     let x1 = -1
     let y1 = -1
-    for (let y = from; y < lastRow[1]; y++) {
-      let first = width
-      let last = -1
-      if (!ruledRows[y])
-        for (let x = columnBands[column][0]; x < lastColumn[1]; x++) {
-          if (!ink[y * width + x] || ruledColumns[x]) continue
-          if (x < first) first = x
-          last = x
-        }
-      written.push(last >= 0)
-      reach.push([first, last])
-      if (last < 0) continue
-      if (first < x0) x0 = first
-      if (last > x1) x1 = last
-      if (y < y0) y0 = y
-      y1 = y
+    for (let y = rowBands[row][0]; y < lastRow[1]; y++) {
+      if (ruledRows[y]) continue
+      for (let x = columnBands[column][0]; x < lastColumn[1]; x++) {
+        if (!ink[y * width + x] || ruledColumns[x]) continue
+        if (x < x0) x0 = x
+        if (x > x1) x1 = x
+        if (y < y0) y0 = y
+        y1 = y
+      }
     }
     if (x1 < 0) continue
-    const place = (x: number, y: number, toX: number, toY: number): Box => [
-      left + (x / width) * (right - left), top + (y / height) * (bottom - top),
-      left + (toX / width) * (right - left), top + (toY / height) * (bottom - top),
-    ]
-    // A cell written in several lines gives each of them its share of the text; one whose lines cannot be
-    // told apart is one piece, as large as its writing.
-    const found = linesAmong(written, reach)
-    if (found.length < 2) {
-      lines.push({ key: `${block.id}:cell${index}`, box: place(x0, y0, x1 + 1, y1 + 1), text })
-      continue
-    }
-    for (const [n, words] of sharedOut(text, found.map((line) => line.right - line.left), widthOf).entries()) {
-      const line = found[n]
-      if (words) lines.push({ key: `${block.id}:cell${index}:${n}`, box: place(line.left, from + line.top, line.right, from + line.bottom), text: words })
-    }
+    lines.push({
+      key: `${block.id}:cell${index}`,
+      box: [
+        left + (x0 / width) * (right - left), top + (y0 / height) * (bottom - top),
+        left + ((x1 + 1) / width) * (right - left), top + ((y1 + 1) / height) * (bottom - top),
+      ],
+      text,
+      whole: true,
+    })
   }
   return lines
 }
@@ -536,22 +448,13 @@ async function drawn(pdf: Pdf, pageNumber: number, longEdge = 1400): Promise<((b
   }
 }
 
-/**
- * What the given blocks hold, each piece where it is written on the page, measured on a drawing of it: the
- * cells of a table (see `tableLines`), and the lines of any other block (see `measuredLines`).
- */
-export async function pageMeasuredLines(pdf: Pdf, pageNumber: number, blocks: LayoutBlock[]): Promise<ReadLine[]> {
+/** The cells of the given tables, each where it is written on the page, measured on a drawing of it (see `tableLines`). */
+export async function pageTableLines(pdf: Pdf, pageNumber: number, tables: LayoutBlock[]): Promise<ReadLine[]> {
   const pixelsOf = await drawn(pdf, pageNumber, 2800)
   if (!pixelsOf) return []
-  // Words are measured as the browser would write them: an i is far narrower than an m, and counting
-  // signs would give both the same room. The page's own type is not known; any with letters of unlike
-  // widths comes near enough.
-  const pen = document.createElement('canvas').getContext('2d')
-  if (pen) pen.font = '16px serif'
-  const widthOf: WidthOf | undefined = pen ? (piece) => pen.measureText(piece).width : undefined
-  return blocks.flatMap((block) => {
-    const { data, width } = pixelsOf(block)
-    return block.kind === 'table' ? tableLines(block, data, width, widthOf) : measuredLines(block, data, width, widthOf)
+  return tables.flatMap((table) => {
+    const { data, width } = pixelsOf(table)
+    return tableLines(table, data, width)
   })
 }
 
