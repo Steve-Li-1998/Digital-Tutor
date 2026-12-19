@@ -1,5 +1,5 @@
 import katex from 'katex'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { LayoutBlock } from '../../../shared/layout'
 import { evenSizes, readTable, splitFormulas, type BlockColours, type ReadLine, type TableCell } from '../translation'
 
@@ -79,6 +79,27 @@ export function TranslationLayer({ blocks, translated, colours, height }: Props)
 }
 
 /**
+ * Widens what is marked so that a formula is in it whole or not at all: where it begins or ends inside one,
+ * it takes in all of that one. The browser's own way of marking a thing whole does not hold when the pointer
+ * is dragged from one formula to the next.
+ */
+function markWhole(): void {
+  const marked = document.getSelection()
+  if (!marked || marked.isCollapsed || marked.rangeCount === 0) return
+  const range = marked.getRangeAt(0)
+  const formulaAt = (node: Node): Element | null => (node instanceof Element ? node : node.parentElement)?.closest('.read-layer .whole') ?? null
+  const first = formulaAt(range.startContainer)
+  const last = formulaAt(range.endContainer)
+  if (!first && !last) return
+  const wider = range.cloneRange()
+  if (first) wider.setStart(first, 0)
+  if (last) wider.setEnd(last, last.childNodes.length)
+  if (wider.compareBoundaryPoints(Range.START_TO_START, range) === 0 && wider.compareBoundaryPoints(Range.END_TO_END, range) === 0) return
+  marked.removeAllRanges()
+  marked.addRange(wider)
+}
+
+/**
  * Text a layout analysis read where the PDF holds only a picture of it, laid over the page invisibly and
  * line by line, so that the original can be selected, quoted and copied there too.
  */
@@ -93,17 +114,29 @@ export function ReadTextLayer({ lines, width, height }: { lines: ReadLine[]; wid
       if (natural > 0) span.style.transform = `scaleX(${(Number(span.dataset.width) * width) / natural})`
     }
   }, [lines, width, height])
+  // Before anything else looks at what was marked: the pointer let go, or a key that moves the end of it.
+  useEffect(() => {
+    document.addEventListener('pointerup', markWhole, true)
+    document.addEventListener('keyup', markWhole, true)
+    return () => {
+      document.removeEventListener('pointerup', markWhole, true)
+      document.removeEventListener('keyup', markWhole, true)
+    }
+  }, [])
   return (
     <div className="read-layer" ref={ref}>
       {lines.map(({ key, box: [left, top, right, bottom], text, whole }) => (
-        <span
-          key={key}
-          className={whole ? 'whole' : undefined}
-          data-width={right - left}
-          style={{ left: `${left * 100}%`, top: `${top * 100}%`, fontSize: (bottom - top) * height * 0.86, lineHeight: `${(bottom - top) * height}px` }}
-        >
-          {text}
-        </span>
+        <Fragment key={key}>
+          {/* Copied with what stands before it, a formula begins a line of its own. */}
+          {whole && <br />}
+          <span
+            className={whole ? 'whole' : undefined}
+            data-width={right - left}
+            style={{ left: `${left * 100}%`, top: `${top * 100}%`, fontSize: (bottom - top) * height * 0.86, lineHeight: `${(bottom - top) * height}px` }}
+          >
+            {text}
+          </span>
+        </Fragment>
       ))}
     </div>
   )

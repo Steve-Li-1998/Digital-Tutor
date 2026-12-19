@@ -168,7 +168,6 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 /* Text read from a page that holds it as a picture: invisible, there to be selected. */
 .read-layer { position: absolute; inset: 0; z-index: 1; overflow: hidden; }
 .read-layer span { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; user-select: text; }
-.read-layer span.whole { user-select: all; }
 .read-layer ::selection { background: rgba(14, 124, 107, 0.28); color: transparent; }
 /* The translation over the page: each block covers its original. */
 .tr-layer { position: absolute; inset: 0; z-index: 2; overflow: hidden; border-radius: 4px; pointer-events: none; }
