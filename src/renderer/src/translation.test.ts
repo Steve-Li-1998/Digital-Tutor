@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LayoutBlock } from '../../shared/layout'
-import { blockAt, coloursOf, evenSizes, lineBoxOf, lineHeightOf, linesOnlyRead, readTable, splitFormulas, tableLines } from './translation'
+import { blockAt, coloursOf, evenSizes, lineBoxOf, lineHeightOf, linesOnlyRead, measuredLines, readTable, splitFormulas, tableLines } from './translation'
 
 const pixels = (...runs: Array<[number, [number, number, number]]>): Uint8ClampedArray =>
   new Uint8ClampedArray(runs.flatMap(([count, [r, g, b]]) => Array.from({ length: count }, () => [r, g, b, 255]).flat()))
@@ -145,7 +145,49 @@ describe('tableLines', () => {
     const lines = tableLines(table('<table><tr><td colspan="2">甲</td></tr><tr><td>乙</td><td>丙</td></tr></table>'), draw([[20, 10, 70, 20], [10, 40, 20, 50], [60, 40, 70, 50]]), 100)
     expect(lines.map((line) => [line.text, line.box[0], line.box[2]])).toEqual([['甲', 0.1, 0.35], ['乙', 0.05, 0.1], ['丙', 0.3, 0.35]])
   })
+  it('does not take a line of dense print for a ruling', () => {
+    // Two rows parted by a ruling; the upper one holds two lines of print that is ink for most of its length.
+    const print = (y: number): Array<[number, number, number, number]> => Array.from({ length: 22 }, (_, n) => [6 + n * 4, y, 9 + n * 4, y + 6])
+    const rulings: Array<[number, number, number, number]> = [[0, 0, 100, 1], [0, 34, 100, 35], [0, 59, 100, 60]]
+    const lines = tableLines(table('<table><tr><td>one two three four</td></tr><tr><td>乙</td></tr></table>'), draw([...rulings, ...print(6), ...print(20), [10, 42, 30, 50]]), 100)
+    // The cell of two lines gives each of them its half of the text.
+    expect(lines.map((line) => [line.text, line.box[1], line.box[3]])).toEqual([['one two', 6 / 120, 12 / 120], ['three four', 20 / 120, 26 / 120], ['乙', 42 / 120, 50 / 120]])
+  })
   it('reads nothing where there is no table', () => {
     expect(tableLines(table('不是表格'), draw(writing), 100)).toEqual([])
+  })
+})
+
+describe('measuredLines', () => {
+  // A block 100 by 40 pixels in the left top quarter of the page, white with black writing.
+  const draw = (marks: Array<[number, number, number, number]>): Uint8ClampedArray => {
+    const data = new Uint8ClampedArray(100 * 40 * 4).fill(255)
+    for (const [x0, y0, x1, y1] of marks)
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.fill(0, (y * 100 + x) * 4, (y * 100 + x) * 4 + 3)
+    return data
+  }
+  const block = (text: string): LayoutBlock => ({ id: 'b', kind: 'text', box: [0, 0, 0.5, 0.5], lines: [], text, bullet: false })
+
+  it('shares the text out among the lines by how long each is written', () => {
+    const lines = measuredLines(block('one two three four five six'), draw([[0, 4, 100, 12], [0, 20, 50, 28]]), 100)
+    expect(lines.map((line) => line.text)).toEqual(['one two three four', 'five six'])
+    expect(lines[0].box).toEqual([0, 4 / 80, 0.5, 12 / 80])
+    expect(lines[1].box).toEqual([0, 20 / 80, 0.25, 28 / 80])
+  })
+  it('breaks writing without spaces between its signs', () => {
+    const lines = measuredLines(block('线性回归模型'), draw([[0, 4, 60, 12], [0, 20, 60, 28]]), 100)
+    expect(lines.map((line) => line.text)).toEqual(['线性回', '归模型'])
+  })
+  it('goes by how wide the words are where that can be measured', () => {
+    // Two lines of the same length: by their signs "illicit" and "mammoth" are as long as each other, but
+    // written, three narrow words fill a line that one wide word fills.
+    const widthOf = (piece: string): number => [...piece].reduce((sum, sign) => sum + ('il'.includes(sign) ? 1 : sign === 'm' ? 6 : 3), 0)
+    const lines = measuredLines(block('illi lili illi mmmm'), draw([[0, 4, 80, 12], [0, 20, 80, 28]]), 100, widthOf)
+    expect(lines.map((line) => line.text)).toEqual(['illi lili illi', 'mmmm'])
+    expect(measuredLines(block('illi lili illi mmmm'), draw([[0, 4, 80, 12], [0, 20, 80, 28]]), 100).map((line) => line.text)).toEqual(['illi lili', 'illi mmmm'])
+  })
+  it('gives one line the whole text, and bare paper nothing', () => {
+    expect(measuredLines(block('one two'), draw([[10, 4, 60, 12]]), 100).map((line) => line.text)).toEqual(['one two'])
+    expect(measuredLines(block('one two'), draw([]), 100)).toEqual([])
   })
 })

@@ -7,7 +7,7 @@ import { t } from '../i18n'
 import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
 import { ReadTextLayer, TranslationLayer } from './TranslationLayer'
-import { blockAt, linesOnlyRead, pageColours, pageTableLines, type BlockColours, type ReadLine } from '../translation'
+import { blockAt, linesOnlyRead, pageColours, pageMeasuredLines, type BlockColours, type ReadLine } from '../translation'
 import type { Box, LayoutBlock } from '../../../shared/layout'
 
 interface Props {
@@ -255,11 +255,14 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           const [x, y] = viewport.convertToViewportPoint(item.transform[4] + item.width / 2, item.transform[5] + item.height / 2)
           middles.push([x / viewport.width, y / viewport.height])
         }
-        // A table has no lines of its own: one the PDF has no text for is read cell by cell from the page.
-        const drawnTables = blocks.filter(
-          ({ kind, box: [left, top, right, bottom] }) => kind === 'table' && !middles.some(([x, y]) => x >= left && x <= right && y >= top && y <= bottom),
+        // A table has no lines of its own, and some analyses give none for any block: what the PDF has no
+        // text for is then found on the page itself, a table cell by cell and other text line by line.
+        const unplaced = blocks.filter(
+          ({ kind, lines, text, box: [left, top, right, bottom] }) =>
+            (kind === 'table' || ((kind === 'text' || kind === 'title') && lines.length === 0 && text.trim() !== '')) &&
+            !middles.some(([x, y]) => x >= left && x <= right && y >= top && y <= bottom),
         )
-        const cells = drawnTables.length ? await pageTableLines(pdf, page, drawnTables) : []
+        const cells = unplaced.length ? await pageMeasuredLines(pdf, page, unplaced) : []
         if (!stale) setRead({ pdf, page, lines: [...linesOnlyRead(blocks, middles), ...cells] })
       })
       .catch((error: unknown) => {
