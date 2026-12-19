@@ -136,6 +136,12 @@ describe('tableLines', () => {
     expect(lines[1].box).toEqual([0.3, 8 / 120, 0.45, 22 / 120])
     expect(lines[2].box).toEqual([0.05, 40 / 120, 0.1, 50 / 120])
   })
+  it('takes the narrow room between the two lines of a double frame for no row or column', () => {
+    const frame: Array<[number, number, number, number]> = [[0, 0, 100, 1], [0, 59, 100, 60], [0, 0, 1, 60], [99, 0, 100, 60]]
+    const inner: Array<[number, number, number, number]> = [[5, 5, 95, 6], [5, 29, 95, 31], [5, 54, 95, 55], [5, 5, 6, 55], [49, 5, 51, 55], [94, 5, 95, 55]]
+    const lines = tableLines(table(html), draw([...frame, ...inner, ...writing]), 100)
+    expect(lines.map((line) => [line.text, line.box[0], line.box[2]])).toEqual([['甲', 0.05, 0.15], ['$x^2$ 乙', 0.3, 0.45], ['丙', 0.05, 0.1]])
+  })
   it('finds them by the bare paper between where nothing is ruled', () => {
     const lines = tableLines(table(html), draw(writing), 100)
     expect(lines.map((line) => line.text)).toEqual(['甲', '$x^2$ 乙', '丙'])

@@ -267,7 +267,7 @@ type Bands = Array<[number, number]>
 
 /**
  * `count` stretches of `size` pixels. `ruled` marks the pixels a ruling runs along: where the rulings part
- * just that many stretches, those are taken. Otherwise the widest runs of `bare` pixels, which hold no
+ * just that many stretches, those are taken, and so are the widest where the rest are far narrower. Otherwise the widest runs of `bare` pixels, which hold no
  * writing, are taken for what parts them; and where there are too few of those, the stretches are made even.
  */
 function bandsOf(size: number, count: number, ruled: boolean[], bare: boolean[]): Bands {
@@ -283,6 +283,14 @@ function bandsOf(size: number, count: number, ruled: boolean[], bare: boolean[])
     at = end + 1
   }
   if (between.length === count) return between
+  // A table framed twice, or with a line under its heading drawn double, has narrow stretches between
+  // those lines that are no row or column: the widest ones are the rows or columns then.
+  if (between.length > count && count > 0) {
+    const widest = [...between].sort((x, y) => y[1] - y[0] - (x[1] - x[0]))
+    const least = widest[count - 1][1] - widest[count - 1][0]
+    const next = widest[count][1] - widest[count][0]
+    if (next * 3 <= least) return widest.slice(0, count).sort((x, y) => x[0] - y[0])
+  }
 
   let first = 0
   let last = size - 1
@@ -376,6 +384,17 @@ export function tableLines(block: LayoutBlock, pixels: Uint8ClampedArray, width:
   const rowBands = bandsOf(height, rows.length, ruledRows, bareRows)
   const columnBands = bandsOf(width, columns, ruledColumns, bareColumns)
 
+  // A ruling fades out at its sides over a pixel or two, in specks too scattered to be taken for a ruling
+  // themselves: what lies that close beside one is no writing either.
+  const beside = (ruled: boolean[], reach: number): boolean[] =>
+    ruled.map((_, at) => {
+      for (let near = Math.max(0, at - reach); near <= Math.min(ruled.length - 1, at + reach); near++) if (ruled[near]) return true
+      return false
+    })
+  const reach = Math.max(1, Math.round(Math.min(width, height) * 0.004))
+  const atRuledRow = beside(ruledRows, reach)
+  const atRuledColumn = beside(ruledColumns, reach)
+
   const [left, top, right, bottom] = block.box
   const lines: ReadLine[] = []
   for (const [index, { cell, row, column }] of placed.entries()) {
@@ -389,9 +408,9 @@ export function tableLines(block: LayoutBlock, pixels: Uint8ClampedArray, width:
     let x1 = -1
     let y1 = -1
     for (let y = rowBands[row][0]; y < lastRow[1]; y++) {
-      if (ruledRows[y]) continue
+      if (atRuledRow[y]) continue
       for (let x = columnBands[column][0]; x < lastColumn[1]; x++) {
-        if (!ink[y * width + x] || ruledColumns[x]) continue
+        if (!ink[y * width + x] || atRuledColumn[x]) continue
         if (x < x0) x0 = x
         if (x > x1) x1 = x
         if (y < y0) y0 = y
