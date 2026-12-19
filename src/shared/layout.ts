@@ -35,7 +35,16 @@ export interface PageLayout {
    * are no part of a translation, and are known only so that they can be pointed at like the blocks.
    */
   kept: Box[]
+  /**
+   * What was read of the things that say the same in every language: each formula on a line of its own as
+   * `$$…$$`, with words in it or without, and text without a letter. Laid over the page unseen, it lets them
+   * be selected where the PDF holds only their picture.
+   */
+  formulas: Array<{ box: Box; text: string }>
 }
+
+/** A formula on a line of its own as it is quoted, on one line. */
+const displayed = (latex: string): string => `$$${latex.replace(/\s+/g, ' ').trim()}$$`
 
 /** The blocks whose own text is not for translating: they are left as they stand on the page. */
 const LEFT_ALONE = new Set(['image_body', 'chart_body', 'code', 'code_body'])
@@ -67,6 +76,7 @@ export function readMinerU(data: unknown): PageLayout[] | null {
     const [width, height] = [Number(size[0]), Number(size[1])]
     const blocks: LayoutBlock[] = []
     const kept: Box[] = []
+    const formulas: PageLayout['formulas'] = []
     if (width > 0 && height > 0 && Array.isArray(page.para_blocks)) {
       const fraction = ([left, top, right, bottom]: number[]): Box => [
         clamp(left / width), clamp(top / height), clamp(right / width), clamp(bottom / height),
@@ -91,6 +101,7 @@ export function readMinerU(data: unknown): PageLayout[] | null {
             else kept.push(fraction(box))
           } else {
             const latex = spans.find((span) => span.type === 'interline_equation' && typeof span.content === 'string')?.content as string | undefined
+            if (latex?.trim()) formulas.push({ box: fraction(box), text: displayed(latex) })
             if (latex && WORDS_IN_FORMULA.test(latex)) add('formula', latex.trim())
             else kept.push(fraction(box))
           }
@@ -115,14 +126,17 @@ export function readMinerU(data: unknown): PageLayout[] | null {
         const text = (bullet ? joined.replace(BULLET, '') : joined).replace(UNPRINTABLE, '').trim()
         // Outside of the formulas there has to be a letter: digits and signs alone read the same in every language.
         if (!/\p{L}/u.test(text.replace(/\$[^$]*\$/g, ''))) {
-          if (text) kept.push(fraction(box))
+          if (text) {
+            kept.push(fraction(box))
+            formulas.push({ box: fraction(box), text })
+          }
           return
         }
         blocks.push({ id: `${index + 1}-${blocks.length + 1}`, kind: type === 'title' ? 'title' : 'text', box: fraction(box), lines, text, bullet })
       }
       page.para_blocks.forEach(take)
     }
-    pages.push({ blocks, kept })
+    pages.push({ blocks, kept, formulas })
   }
   return pages
 }
@@ -159,7 +173,7 @@ export function readMiddle(data: unknown): PageLayout[] | null {
   const sized = isRecord(data.extensions) && isRecord(data.extensions.docvortex_layout) && Array.isArray(data.extensions.docvortex_layout.pages) ? data.extensions.docvortex_layout.pages.length : 0
   const pages: PageLayout[] = []
   const pageAt = (index: number): PageLayout => {
-    while (pages.length <= index) pages.push({ blocks: [], kept: [] })
+    while (pages.length <= index) pages.push({ blocks: [], kept: [], formulas: [] })
     return pages[index]
   }
   // Pages without a block may not be listed at all: the page sizes say how many there are.
@@ -167,7 +181,7 @@ export function readMiddle(data: unknown): PageLayout[] | null {
   for (const page of data.pages) {
     if (!isRecord(page) || !Number.isInteger(page.page_idx) || (page.page_idx as number) < 0 || (page.page_idx as number) > 100000) return null
     const index = page.page_idx as number
-    const { blocks, kept } = pageAt(index)
+    const { blocks, kept, formulas } = pageAt(index)
     const add = (kind: LayoutBlock['kind'], box: Box, text: string, bullet = false): void => {
       blocks.push({ id: `${index + 1}-${blocks.length + 1}`, kind, box, lines: [], text, bullet })
     }
@@ -202,6 +216,7 @@ export function readMiddle(data: unknown): PageLayout[] | null {
       if (type === 'equation') {
         const box = boxOf(block)
         const latex = typeof block.content === 'string' ? block.content.trim() : ''
+        if (box && latex) formulas.push({ box, text: displayed(latex) })
         if (box && WORDS_IN_FORMULA.test(latex)) add('formula', box, latex)
         else if (box) kept.push(box)
         return
@@ -219,7 +234,10 @@ export function readMiddle(data: unknown): PageLayout[] | null {
       const bullet = BULLET.test(joined) && joined.replace(BULLET, '') !== ''
       const text = (bullet ? joined.replace(BULLET, '') : joined).replace(UNPRINTABLE, '').trim()
       if (!/\p{L}/u.test(text.replace(/\$[^$]*\$/g, ''))) {
-        if (text) kept.push(box)
+        if (text) {
+          kept.push(box)
+          formulas.push({ box, text })
+        }
         return
       }
       add(type === 'doc_title' || type === 'paragraph_title' ? 'title' : 'text', box, text, bullet)

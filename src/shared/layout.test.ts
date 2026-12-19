@@ -23,6 +23,8 @@ describe('readMinerU', () => {
     expect(first.blocks.map((b) => b.text)).toEqual(['$( 3 \\times 3 )$ matrix'])
     // Where the formula lies is known all the same, so that it can be pointed at.
     expect(first.kept).toEqual([[0, 0.04, 0.1, 0.08]])
+    // And what it says, so that it can be selected.
+    expect(first.formulas).toEqual([{ box: [0, 0.04, 0.1, 0.08], text: '$$a = b$$' }])
   })
   it('takes a list bullet off the text and remembers it', () => {
     const [first] = readMinerU({ pdf_info: [page([block('text', [0, 0, 100, 10], [[span('text', '\uf0a7 Taylor expansion')]])])] })!
@@ -92,6 +94,11 @@ describe('readMiddle', () => {
     expect(first.blocks.map((b) => [b.kind, b.text])).toEqual([['formula', 'x = 5 \\text{ if } y > 0'], ['text', 'Listing 1: an example'], ['text', 'Maine Coon']])
     // Where what is left as it stands lies is known all the same: the formula, the code and the picture.
     expect(first.kept).toEqual([[0.2, 0.2, 0.8, 0.3], [0.1, 0.5, 0.9, 0.6], [0.1, 0.7, 0.5, 0.85]])
+    // Every formula is known by what it says, the one with words too: on the original it is as much a picture.
+    expect(first.formulas).toEqual([
+      { box: [0.2, 0.2, 0.8, 0.3], text: '$$\\mathbf{x} = \\mathbf{J} \\dot{q}$$' },
+      { box: [0.2, 0.3, 0.8, 0.4], text: '$$x = 5 \\text{ if } y > 0$$' },
+    ])
   })
   it('reads a table as its HTML, at the box of its body or else of the table', () => {
     const html = '<table><tr><td>Property</td><td>Uses <eq>\\omega</eq></td></tr></table>'
@@ -117,7 +124,7 @@ describe('readMiddle', () => {
     expect(readMiddle({ pdf_info: [] })).toBeNull()
     expect(readMiddle({ schema: 'docvortex.middle', pages: [{ page_idx: -1, blocks: [] }] })).toBeNull()
     expect(readLayout({ pdf_info: [] })).toEqual([])
-    expect(readLayout(middle([], 2))).toEqual([{ blocks: [], kept: [] }, { blocks: [], kept: [] }])
+    expect(readLayout(middle([], 2))).toEqual([{ blocks: [], kept: [], formulas: [] }, { blocks: [], kept: [], formulas: [] }])
     expect(readLayout({ something: 'else' })).toBeNull()
   })
 })

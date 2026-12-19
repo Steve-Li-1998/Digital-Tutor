@@ -48,6 +48,8 @@ export interface PageTranslation {
   blocks: LayoutBlock[] | null
   /** Where the things lie that are left as they stand on this page: formulas without words, pictures. */
   kept: Box[]
+  /** What was read of the formulas of this page and of its text without words, to be selected. */
+  formulas: Array<{ box: Box; text: string }>
   /** The translation of each block by its id. Null: the page was not translated yet. */
   translated: Record<string, string> | null
   /** A request for this page's translation is under way. */
@@ -212,7 +214,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
   }, [page])
 
   // What a page with a translation needs before it is laid over: the colours its text is written in.
-  const { blocks, translated, kept } = translation
+  const { blocks, translated, kept, formulas } = translation
   // Where the translation lies on its page. The original's text under it is out of sight there, and must not be
   // selected along with what stands beside it.
   const covered = useMemo(() => (blocks && translated ? blocks.filter((block) => translated[block.id]).map((block) => block.box) : []), [blocks, translated])
@@ -242,7 +244,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
   // Where the analysis read text that the PDF holds only as a picture, the original gets it as text to select.
   const [read, setRead] = useState<{ pdf: Pdf; page: number; lines: ReadLine[] } | null>(null)
   useEffect(() => {
-    if (!blocks?.length) return
+    if (!blocks || blocks.length + formulas.length === 0) return
     let stale = false
     pdf
       .getPage(page)
@@ -263,7 +265,11 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
             !middles.some(([x, y]) => x >= left && x <= right && y >= top && y <= bottom),
         )
         const cells = unplaced.length ? await pageMeasuredLines(pdf, page, unplaced) : []
-        if (!stale) setRead({ pdf, page, lines: [...linesOnlyRead(blocks, middles), ...cells] })
+        // A formula is one line, as tall as it stands: marked, it is quoted as its LaTeX.
+        const drawn = formulas
+          .filter(({ box: [left, top, right, bottom] }) => !middles.some(([x, y]) => x >= left && x <= right && y >= top && y <= bottom))
+          .map(({ box, text }, index) => ({ key: `formula:${index}`, box, text, whole: true }))
+        if (!stale) setRead({ pdf, page, lines: [...linesOnlyRead(blocks, middles), ...cells, ...drawn] })
       })
       .catch((error: unknown) => {
         if (!stale) console.error(error)
@@ -271,8 +277,8 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
     return () => {
       stale = true
     }
-  }, [pdf, page, blocks])
-  const readLines = read?.pdf === pdf && read.page === page && blocks?.length ? read.lines : []
+  }, [pdf, page, blocks, formulas])
+  const readLines = read?.pdf === pdf && read.page === page && blocks ? read.lines : []
   const secondReadLines = useMemo(() => readLines.filter(({ box }) => !within(box, covered)), [readLines, covered])
 
   // With the two pages side by side, the block under the pointer is marked on both: the original and its

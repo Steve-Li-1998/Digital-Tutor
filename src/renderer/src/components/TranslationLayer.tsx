@@ -95,9 +95,10 @@ export function ReadTextLayer({ lines, width, height }: { lines: ReadLine[]; wid
   }, [lines, width, height])
   return (
     <div className="read-layer" ref={ref}>
-      {lines.map(({ key, box: [left, top, right, bottom], text }) => (
+      {lines.map(({ key, box: [left, top, right, bottom], text, whole }) => (
         <span
           key={key}
+          className={whole ? 'whole' : undefined}
           data-width={right - left}
           style={{ left: `${left * 100}%`, top: `${top * 100}%`, fontSize: (bottom - top) * height * 0.86, lineHeight: `${(bottom - top) * height}px` }}
         >

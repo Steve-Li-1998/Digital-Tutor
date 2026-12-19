@@ -5,6 +5,9 @@ import type {
 } from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply, type WaitingQuestions } from './components/AiPanel'
 
+/** A page nothing was read of: the same list every time, so that nothing is taken to have changed. */
+const NO_FORMULAS: Array<{ box: [number, number, number, number]; text: string }> = []
+
 /** Questions just sent, as they are shown: only the last one is being answered. */
 function sent(page: number, questions: Question[], earlier: LiveQuestion[] = []): LiveQuestion {
   const all = questions.map((q): LiveQuestion => ({ page, question: q.text, questionImages: q.images, thinking: '', text: '', earlier: [] }))
@@ -1006,6 +1009,7 @@ export function App() {
           translation={{
             blocks: translation.layout ? (translation.layout[page - 1]?.blocks ?? []) : null,
             kept: translation.layout?.[page - 1]?.kept ?? [],
+            formulas: translation.layout?.[page - 1]?.formulas ?? NO_FORMULAS,
             translated: translation.pages[page] ?? null,
             busy: translating.has(page),
             error: translateError,

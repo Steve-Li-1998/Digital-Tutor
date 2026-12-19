@@ -116,6 +116,8 @@ export interface ReadLine {
   key: string
   box: Box
   text: string
+  /** It is marked whole or not at all: half of a formula's source says nothing. */
+  whole?: boolean
 }
 
 /**
