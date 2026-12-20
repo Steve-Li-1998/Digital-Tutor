@@ -772,8 +772,7 @@ export function App() {
         setSettings(view)
         setShowSettings(false)
         setNeedKey(false)
-        // Generation that had stopped on an error is tried again: the settings are often where it is put right.
-        if (gen.current.failed) retry()
+        // Generation that had stopped on an error stays stopped: the reader goes on with it when they choose to.
       }}
     />
   )
@@ -788,8 +787,7 @@ export function App() {
     }
     setSettings(result.value)
     setNeedKey(false)
-    // Generation that had stopped on an error is tried again: another model is often the remedy.
-    if (gen.current.failed) retry()
+    // Generation that had stopped on an error stays stopped: the reader goes on with it when they choose to.
   }
 
   // Effort is read fresh for every request as well.
