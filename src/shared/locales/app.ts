@@ -19,8 +19,11 @@ export const en: Dictionary = {
   // Notices
   '这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。':
     'These explanations were written by a newer version of Digital Tutor. To avoid damage they are read-only for now; update the app to go on.',
-  '这份讲解是旧格式，没能转换成新格式。文件没有改动，目前为只读。':
-    'These explanations are in an older format and could not be converted. The file has not been changed; it is read-only for now.',
+  '这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后，旧版本的 Digital Tutor 只能查看它。':
+    'These explanations are in the format of an earlier version and are read-only for now. Once converted to the new format they can be continued; the file as it was is kept in the folder "old" beside the records of the slides. After that, earlier versions of Digital Tutor can only view it.',
+  '这份讲解的格式太旧，无法转换，只能查看。': 'The format of these explanations is too old to be converted: they can only be viewed.',
+  转换: 'Convert',
+  '转换没有成功，文件没有改动：{message}': 'The conversion did not work, and the file has not been changed: {message}',
   '课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。':
     'The PDF was changed after its explanations were written, so they may no longer match it. It is read-only for now.',
   重新生成: 'Regenerate',
@@ -117,8 +120,11 @@ export const de: Dictionary = {
   // Notices
   '这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。':
     'Diese Erklärungen stammen aus einer neueren Version von Digital Tutor. Damit nichts beschädigt wird, sind sie vorerst schreibgeschützt; nach einem Update der App geht es weiter.',
-  '这份讲解是旧格式，没能转换成新格式。文件没有改动，目前为只读。':
-    'Diese Erklärungen haben ein älteres Format und konnten nicht umgewandelt werden. Die Datei wurde nicht verändert; sie ist vorerst schreibgeschützt.',
+  '这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后，旧版本的 Digital Tutor 只能查看它。':
+    'Diese Erklärungen haben das Format einer früheren Version und sind vorerst schreibgeschützt. Nach der Umwandlung in das neue Format können sie fortgesetzt werden; die Datei im bisherigen Zustand bleibt im Ordner „old“ bei den Aufzeichnungen zu den Folien erhalten. Frühere Versionen von Digital Tutor können sie danach nur noch anzeigen.',
+  '这份讲解的格式太旧，无法转换，只能查看。': 'Das Format dieser Erklärungen ist zu alt, um umgewandelt zu werden: Sie können nur angezeigt werden.',
+  转换: 'Umwandeln',
+  '转换没有成功，文件没有改动：{message}': 'Die Umwandlung ist nicht gelungen, die Datei wurde nicht verändert: {message}',
   '课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。':
     'Das PDF wurde geändert, nachdem die Erklärungen erstellt wurden; sie passen möglicherweise nicht mehr dazu. Es ist vorerst schreibgeschützt.',
   重新生成: 'Neu erstellen',

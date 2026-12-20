@@ -380,7 +380,10 @@ function inCharacters<T extends { start_index?: unknown; end_index?: unknown }>(
   return annotations.map((annotation) => ({ ...annotation, start_index: place(annotation.start_index), end_index: place(annotation.end_index) }))
 }
 
-/** An interaction of Gemini's Interactions API: a list of steps, some of them thoughts, text, searches or tool calls. */
+/**
+ * An interaction of Gemini's Interactions API: a list of steps, some of them thoughts, text, searches or tool
+ * calls. One that reached the most a request may write is cut off like one that reached its own limit: it is not gone on with.
+ */
 function readInteraction(raw: unknown): Reply {
   type Annotation = { type?: unknown; url?: unknown; title?: unknown; start_index?: unknown; end_index?: unknown }
   const interaction = raw as {
@@ -399,7 +402,7 @@ function readInteraction(raw: unknown): Reply {
     usage?: { total_input_tokens?: unknown; total_cached_tokens?: unknown; total_output_tokens?: unknown; total_thought_tokens?: unknown; total_tool_use_tokens?: unknown; cost?: unknown } | null
   }
   const blocked = (Array.isArray(interaction.errors) ? interaction.errors : []).some((error) => typeof error?.code === 'string' && GEMINI_BLOCKED.has(error.code))
-  const reply: Reply = { thinking: '', text: '', calls: [], refused: blocked, wantsTools: false, web: [], sources: [], trail: [], paused: false, cutOff: interaction.status === 'incomplete' }
+  const reply: Reply = { thinking: '', text: '', calls: [], refused: blocked, wantsTools: false, web: [], sources: [], trail: [], paused: false, cutOff: interaction.status === 'incomplete' || interaction.status === 'requires_continuation' }
   if (typeof interaction.model === 'string') reply.model = interaction.model
   const summaries: string[] = []
   for (const step of Array.isArray(interaction.steps) ? interaction.steps : []) {

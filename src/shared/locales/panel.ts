@@ -191,6 +191,10 @@ export const en: Dictionary = {
   '缓存已过期，下次请求会把前面的内容按原价重新计费一次。{tokens}':
     'The cache has expired: the next request is charged the full price once more for everything before it. {tokens}',
   '{minutes} 分 {seconds} 秒': '{minutes} min {seconds} s',
+  '{days} 天 {hours} 小时': '{days}d {hours}h',
+  '{hours} 小时 {minutes} 分': '{hours}h {minutes}m',
+  '{minutes} 分': '{minutes}m',
+  '提示词缓存大概已过期（已空闲 {time}）。': 'Prompt cache likely expired (idle {time}).',
   '{seconds} 秒': '{seconds} s',
 
   // Images, links, code and diagrams.
@@ -403,6 +407,10 @@ export const de: Dictionary = {
   '缓存已过期，下次请求会把前面的内容按原价重新计费一次。{tokens}':
     'Der Cache ist abgelaufen: Bei der nächsten Anfrage wird der bisherige Inhalt einmal erneut zum vollen Preis berechnet. {tokens}',
   '{minutes} 分 {seconds} 秒': '{minutes} Min. {seconds} Sek.',
+  '{days} 天 {hours} 小时': '{days} T. {hours} Std.',
+  '{hours} 小时 {minutes} 分': '{hours} Std. {minutes} Min.',
+  '{minutes} 分': '{minutes} Min.',
+  '提示词缓存大概已过期（已空闲 {time}）。': 'Der Prompt-Cache ist wahrscheinlich abgelaufen (seit {time} ungenutzt).',
   '{seconds} 秒': '{seconds} Sek.',
 
   // Images, links, code and diagrams.

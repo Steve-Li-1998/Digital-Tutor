@@ -110,6 +110,8 @@ interface Props {
   picker: ReactNode
   /** The prompt-cache clock shown next to the send button. */
   cacheIndicator: ReactNode
+  /** A line above the question box, once the cache has most likely gone. */
+  cacheNote: ReactNode
   /** A passage (from this column or from the PDF) to add to the question box, with the remark on it. */
   quote: { n: number; item: QuoteItem; send: boolean } | null
   onQuote: (item: QuoteItem, send: boolean) => void
@@ -253,6 +255,7 @@ export function AiPanel(props: Props) {
         onStop={props.onStop}
         picker={props.picker}
         cacheIndicator={props.cacheIndicator}
+        cacheNote={props.cacheNote}
         quote={props.quote}
       />
     </aside>
@@ -901,7 +904,7 @@ interface Waiting {
 }
 
 function Composer({
-  page, canAsk, canWrite, ready, docKey, waitingRef, hint, onAsk, answering, onStop, picker, cacheIndicator, quote,
+  page, canAsk, canWrite, ready, docKey, waitingRef, hint, onAsk, answering, onStop, picker, cacheIndicator, cacheNote, quote,
 }: {
   answering: boolean
   onStop: () => void
@@ -915,6 +918,7 @@ function Composer({
   onAsk: Props['onAsk']
   picker: ReactNode
   cacheIndicator: ReactNode
+  cacheNote: ReactNode
   /** A passage to add to the box; `n` changes each time, so the same text can be quoted twice. */
   quote: { n: number; item: QuoteItem; send: boolean } | null
 }) {
@@ -1001,6 +1005,7 @@ function Composer({
   const here = waiting.filter((item) => item.page === page && item.docKey === docKey)
   return (
     <footer className="composer">
+      {canWrite && cacheNote}
       {here.map((item) => (
         <div className="ask-waiting" key={item.id}>
           <Icon name="clock" size={14} />

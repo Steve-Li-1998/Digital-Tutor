@@ -213,7 +213,7 @@ export interface QaView extends ReplyView {
 
 /**
  * `newer`: written by a later version of the app than this one, which may not understand all of it.
- * `older`: of an earlier format, and converting it did not work.
+ * `older`: of an earlier format. It is only read until the reader has it converted, where it can be.
  */
 export type OpenStatus = 'new' | 'ok' | 'pdf-changed' | 'newer' | 'older'
 
@@ -222,6 +222,8 @@ export interface DocState {
   name: string
   storePath: string
   status: OpenStatus
+  /** With `older`: this app can convert the file to the format it writes. */
+  convertible?: boolean
   /** Model that new pages and answers will be generated with. */
   model: string
   /** The explained pages, in order. A page the reader removed or skipped is missing. */
@@ -500,6 +502,8 @@ export interface TutorApi {
   openDocument(pdfPath: string): Promise<ApiResult<OpenResult>>
   /** Moves the existing context file aside and starts a fresh one. */
   resetDocument(): Promise<ApiResult<DocState>>
+  /** Converts a context file of an earlier format to the one this app writes. The file as it was is kept beside it. */
+  convertDocument(): Promise<ApiResult<DocState>>
   generatePage(args: { page: number; total: number; imageBase64: string }): Promise<ApiResult<PageView>>
   /** How far the segment being written has got. */
   segmentState(): Promise<SegmentState>

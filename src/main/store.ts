@@ -29,8 +29,8 @@ export type StoreRecord = Record<string, unknown>
 
 /**
  * How a file gets from one format to the next: the entry under 3 turns the lines of a file of format 3 into
- * those of format 4. The number in the header is changed by `upgradeStore`. Formats 1 and 2 are not converted;
- * their files are read, and added to, as they are.
+ * those of format 4. The number in the header is changed by `upgradeStore`. Formats 1 and 2 are not converted:
+ * their files can only be read.
  */
 export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => StoreRecord[]>> = {
   // Every reply says which API wrote it, by the name the API has now. One that said nothing was Anthropic's.
@@ -40,6 +40,13 @@ export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => Store
       if (typeof meta !== 'object' || meta === null || (record['raw'] as { role?: unknown } | null)?.role !== 'assistant') return record
       return { ...record, meta: { ...meta, api_type: apiTypeOf(meta['api_type']) ?? 'anthropic-messages' } }
     }),
+}
+
+/** Whether a file of format `from` can be brought to the one this app writes. */
+export function canUpgrade(from: number, target: number = STORE_VERSION, upgrades = UPGRADES): boolean {
+  if (from < 3 || from >= target) return false
+  for (let version = from; version < target; version++) if (!upgrades[version]) return false
+  return true
 }
 
 /**

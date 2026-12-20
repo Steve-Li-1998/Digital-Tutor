@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cacheActivityAt, cacheStatus, formatRemaining } from './cacheStatus'
+import { cacheActivityAt, cacheStatus, formatIdle, formatRemaining } from './cacheStatus'
 
 const at = (iso: string, read = 1, write = 0) => ({ at: iso, read, write })
 
@@ -56,5 +56,10 @@ describe('formatRemaining', () => {
     expect(formatRemaining(252_000)).toBe('4 分 12 秒')
     expect(formatRemaining(45_000)).toBe('45 秒')
     expect(formatRemaining(400)).toBe('1 秒')
+  })
+  it('says how long nothing was asked by its two largest parts', () => {
+    expect(formatIdle((2 * 24 + 19) * 3_600_000 + 5 * 60_000)).toBe('2 天 19 小时')
+    expect(formatIdle(75 * 60_000 + 20_000)).toBe('1 小时 15 分')
+    expect(formatIdle(7 * 60_000 + 59_000)).toBe('7 分')
   })
 })

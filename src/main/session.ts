@@ -20,7 +20,7 @@ import { formatHits, formatPage, sourcesIn, type SearchHit } from './sources'
 import { MAX_NOTES_READ, mergeSave, notesPathFor, readNotes, writeNotes } from './notes'
 import { appendTo, applyPatch } from './notesPatch'
 import {
-  STORE_VERSION, appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, skipsRecord, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf, upgradeStore,
+  STORE_VERSION, appendRecords, archiveStore, canUpgrade, chainTo, loadStore, newLine, rewriteStore, skipsRecord, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf, upgradeStore,
   pagesIn, trunkReplies, type Segment,
 } from './store'
 
@@ -171,13 +171,6 @@ export class Session {
   }
 
   private load(): void {
-    let converted = true
-    try {
-      upgradeStore(this.storePath)
-    } catch (error) {
-      console.error('The context file could not be converted:', error)
-      converted = false
-    }
     const { header, lines, heads, skipped } = loadStore(this.storePath)
     this.skipped = skipped
     this.header = header
@@ -186,12 +179,12 @@ export class Session {
     this.totalPages = header?.pdf.pages ?? 0
     if (!header) this.status = 'new'
     else if (header.version > STORE_VERSION) this.status = 'newer'
-    else if (!converted) this.status = 'older'
+    else if (header.version < STORE_VERSION) this.status = 'older'
     else if (header.pdf.sha256 !== this.sha256) this.status = 'pdf-changed'
     else this.status = 'ok'
   }
 
-  /** A context made for another version of the PDF, or by a later version of the app, can be read but not continued. */
+  /** A context made for another version of the PDF, or by another version of the app, can be read but not continued. */
   private get readonly(): boolean {
     return this.status === 'pdf-changed' || this.status === 'newer' || this.status === 'older'
   }
@@ -208,6 +201,7 @@ export class Session {
       name: basename(this.pdfPath),
       storePath: this.storePath,
       status: this.status,
+      ...(this.status === 'older' ? { convertible: canUpgrade(this.header?.version ?? 0) } : {}),
       model: this.config().model,
       trunk,
       skipped: [...this.skipped],
@@ -330,6 +324,16 @@ export class Session {
    */
   stopAnswer(): void {
     this.askAborter.abort()
+  }
+
+  /**
+   * Brings a context file of an earlier format to the one this app writes, when the reader asks for it. The
+   * file as it was is kept in a folder beside it. Throws when it cannot be done: the file is as it was then.
+   */
+  convert(): DocState {
+    if (this.status === 'older') upgradeStore(this.storePath)
+    this.load()
+    return this.state()
   }
 
   reset(): DocState {

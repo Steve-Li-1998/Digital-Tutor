@@ -52,9 +52,9 @@ const API_HINTS: Record<ApiType, { note: string; official: string; path: string;
   },
   'gemini-interactions': {
     note: 'Google 的 Interactions 接口，用于 Gemini 3 及以后的模型。对话不保存在 Google 一侧，每次请求都发送完整内容。',
-    official: 'https://generativelanguage.googleapis.com/v1beta',
+    official: 'https://generativelanguage.googleapis.com/v1',
     path: '/interactions',
-    full: 'https://example.com/v1beta/interactions',
+    full: 'https://example.com/v1/interactions',
   },
 }
 
@@ -368,8 +368,6 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                 <small className="muted">
                   {selected.urlMode !== 'base'
                     ? t('请求会原样发到这个地址，不做任何拼接。')
-                    : selected.apiType === 'gemini-interactions'
-                      ? t('程序会在后面自动加上 {path}。地址通常以 /v1beta 结尾。', { path: API_HINTS[selected.apiType].path })
                     : selected.apiType === 'anthropic-messages'
                       ? t('程序会在后面自动加上 {path}。', { path: API_HINTS[selected.apiType].path })
                       : t('程序会在后面自动加上 {path}。地址通常以 /v1 结尾。', { path: API_HINTS[selected.apiType].path })}

@@ -36,7 +36,7 @@ function grown<T extends LiveReply>(reply: T, more: Delta): T {
   return { ...reply, [kind]: reply[kind] + delta, parts }
 }
 import { cacheActivityAt } from './cacheStatus'
-import { CacheIndicator } from './components/CacheIndicator'
+import { CacheIndicator, CacheNote } from './components/CacheIndicator'
 import { generationTarget, pageAfter } from './generation'
 import { Icon } from './components/Icon'
 import { ModelPicker } from './components/ModelPicker'
@@ -734,6 +734,15 @@ export function App() {
     setTranslatingAll(null)
   }
 
+  const convert = async (): Promise<void> => {
+    const result = await window.tutor.convertDocument()
+    if (!result.ok) {
+      setGenError(t('转换没有成功，文件没有改动：{message}', { message: result.message }))
+      return
+    }
+    applyState(result.value)
+  }
+
   const regenerateAll = async (): Promise<void> => {
     if (!window.confirm(t('将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？'))) return
     const result = await window.tutor.resetDocument()
@@ -895,8 +904,15 @@ export function App() {
             <p>
               {doc.status === 'newer'
                 ? t('这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。')
-                : t('这份讲解是旧格式，没能转换成新格式。文件没有改动，目前为只读。')}
+                : doc.convertible
+                  ? t('这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后，旧版本的 Digital Tutor 只能查看它。')
+                  : t('这份讲解的格式太旧，无法转换，只能查看。')}
             </p>
+            {doc.status === 'older' && doc.convertible && (
+              <button className="link" onClick={() => void convert()}>
+                {t('转换')}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1115,6 +1131,7 @@ export function App() {
           onQuote={quoteSelection}
           picker={settings && <ModelPicker settings={settings} onSelect={selectModel} onEffort={selectEffort} />}
           cacheIndicator={activeCache && <CacheIndicator settings={activeCache} last={lastCache} />}
+          cacheNote={activeCache && <CacheNote settings={activeCache} last={lastCache} />}
         />
       </main>
       {settingsLayer}

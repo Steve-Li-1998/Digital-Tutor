@@ -35,7 +35,6 @@ export const en: Dictionary = {
   '留空使用官方地址 {url}': 'Leave empty to use the official address {url}',
   '程序会在后面自动加上 {path}。': 'The app appends {path} automatically.',
   '程序会在后面自动加上 {path}。地址通常以 /v1 结尾。': 'The app appends {path} automatically. The address usually ends in /v1.',
-  '程序会在后面自动加上 {path}。地址通常以 /v1beta 结尾。': 'The app appends {path} automatically. The address usually ends in /v1beta.',
   'Gemini（Interactions）': 'Gemini (Interactions)',
   'Google 的 Interactions 接口，用于 Gemini 3 及以后的模型。对话不保存在 Google 一侧，每次请求都发送完整内容。':
     "Google's Interactions API, for Gemini 3 and later models. The conversation is not kept on Google's side: every request sends all of it.",
@@ -246,7 +245,6 @@ export const de: Dictionary = {
   '留空使用官方地址 {url}': 'Leer lassen für die offizielle Adresse {url}',
   '程序会在后面自动加上 {path}。': 'Das Programm hängt {path} automatisch an.',
   '程序会在后面自动加上 {path}。地址通常以 /v1 结尾。': 'Das Programm hängt {path} automatisch an. Die Adresse endet in der Regel auf /v1.',
-  '程序会在后面自动加上 {path}。地址通常以 /v1beta 结尾。': 'Das Programm hängt {path} automatisch an. Die Adresse endet in der Regel auf /v1beta.',
   'Gemini（Interactions）': 'Gemini (Interactions)',
   'Google 的 Interactions 接口，用于 Gemini 3 及以后的模型。对话不保存在 Google 一侧，每次请求都发送完整内容。':
     'Die Interactions-API von Google, für Gemini 3 und neuere Modelle. Das Gespräch wird nicht bei Google gespeichert: Jede Anfrage sendet es vollständig.',

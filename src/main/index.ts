@@ -464,6 +464,16 @@ function registerIpc(): void {
     }
   })
 
+  ipcMain.handle('convertDocument', (e): ApiResult<DocState> => {
+    const session = paneOf(e)?.session
+    if (!session) return noSession()
+    try {
+      return { ok: true, value: session.convert() }
+    } catch (error) {
+      return failure(error)
+    }
+  })
+
   ipcMain.handle('resetDocument', (e): ApiResult<DocState> => {
     const session = paneOf(e)?.session
     if (!session) return noSession()

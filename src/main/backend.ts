@@ -3,7 +3,8 @@ import type OpenAI from 'openai'
 import type { ApiType, CacheSettings, Delta, Effort, ModelInfo, ReplyUsage, StoreLine } from '../shared/types'
 import { makeClient, streamReply, toRequest, type ToolDefinition } from './claude'
 import { makeOpenAI, streamChat, streamResponse } from './openai'
-import { listModels, makeGemini, streamInteraction, type Gemini } from './gemini'
+import type { GoogleGenAI } from '@google/genai'
+import { listModels, makeGemini, streamInteraction } from './gemini'
 import { Unsendable, readReply, type Call } from './replies'
 
 /** One request for a reply to the conversation in `chain`. */
@@ -102,7 +103,7 @@ export function openAiBackend(client: OpenAI, api: 'openai-chat-completions' | '
   }
 }
 
-export function geminiBackend(client: Gemini): Backend {
+export function geminiBackend(client: GoogleGenAI): Backend {
   return {
     api: 'gemini-interactions',
     async send(args) {

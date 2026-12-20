@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { describe, expect, it } from 'vitest'
 import type { ImageAttachment, NotesChange, Question, StreamEvent } from '../shared/types'
@@ -125,7 +125,7 @@ describe('Session', () => {
     expect(reopened.result.state.model).toBe('model-b')
   })
 
-  it('says which format the file has, and goes on with a file of format 2 as it is', async () => {
+  it('says which format the file has, and only reads a file of an earlier one until the reader has it converted', async () => {
     const pdf = tmpPdf()
     const file = storePathFor(pdf)
     const header = () => JSON.parse(readFileSync(file, 'utf8').split('\n')[0])
@@ -133,16 +133,36 @@ describe('Session', () => {
     await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
     expect(header().version).toBe(4)
 
-    const now = header()
-    const [, ...lines] = readFileSync(file, 'utf8').split('\n')
-    const old = [JSON.stringify({ ...now, version: 2 }), ...lines].join('\n')
+    // As format 3 had it: the reply names its API by the earlier name.
+    const now = readFileSync(file, 'utf8')
+    const old = now.replace('"version":4', '"version":3').replaceAll('"api_type":"anthropic-messages"', '"api_type":"anthropic"')
+    expect(old).not.toBe(now)
     writeFileSync(file, old)
-    const again = Session.open(pdf, config()).session
+    const opened = Session.open(pdf, config())
+    expect(opened.result.state).toMatchObject({ status: 'older', convertible: true, trunk: [{ text: 'E1' }] })
+    // Nothing is written to it, and nothing was converted by opening it.
+    expect(await opened.session.generatePage(fakeClient(['E2'], []), page(2), noEmit)).toMatchObject({ ok: false })
     expect(readFileSync(file, 'utf8')).toBe(old)
-    await again.generatePage(fakeClient(['E2'], []), page(2), noEmit)
-    expect(header()).toEqual({ ...now, version: 2 })
-    expect(readFileSync(file, 'utf8').split('\n').slice(1, lines.length)).toEqual(lines.slice(0, -1))
+
+    expect(opened.session.convert()).toMatchObject({ status: 'ok', trunk: [{ text: 'E1' }] })
+    expect(readFileSync(file, 'utf8')).toBe(now)
+    expect(readFileSync(join(dirname(file), 'old', 'context.v3.jsonl'), 'utf8')).toBe(old)
+    await opened.session.generatePage(fakeClient(['E2'], []), page(2), noEmit)
     expect(Session.open(pdf, config()).result.state.trunk.map((p) => p.text)).toEqual(['E1', 'E2'])
+  })
+
+  it('only reads a file of a format too old to convert', async () => {
+    const pdf = tmpPdf()
+    const file = storePathFor(pdf)
+    await Session.open(pdf, config()).session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+    const old = readFileSync(file, 'utf8').replace('"version":4', '"version":2')
+    writeFileSync(file, old)
+    const { session, result } = Session.open(pdf, config())
+    expect(result.state).toMatchObject({ status: 'older', convertible: false, trunk: [{ text: 'E1' }] })
+    expect(await session.generatePage(fakeClient(['E2'], []), page(2), noEmit)).toMatchObject({ ok: false })
+    expect(() => session.convert()).not.toThrow()
+    expect(session.state().status).toBe('older')
+    expect(readFileSync(file, 'utf8')).toBe(old)
   })
 
   it('writes header, segment start, page and reply together on the first success', async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { CacheActivity, CacheSettings } from '../../../shared/types'
-import { cacheStatus, formatRemaining } from '../cacheStatus'
+import { cacheStatus, formatIdle, formatRemaining } from '../cacheStatus'
 import { formatTokens } from '../usageStats'
 import { t } from '../i18n'
 
@@ -9,6 +9,23 @@ const R = 8
 // radius: a dash of that stroke is a filled wedge.
 const PIE_R = (R - 2.2) / 2
 const PIE_C = 2 * Math.PI * PIE_R
+
+/**
+ * A line above the question box once the cached context has most likely gone, saying how long nothing was
+ * asked here: the next request pays for all that came before at the full price again.
+ */
+export function CacheNote({ settings, last }: { settings: CacheSettings; last: CacheActivity | null }) {
+  const [now, setNow] = useState(() => Date.now())
+  // It counts in minutes: looked at twice a minute.
+  useEffect(() => {
+    setNow(Date.now())
+    if (!last) return
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [last, settings.ttl])
+  if (!settings.enabled || cacheStatus(last, settings.ttl, now).state !== 'expired' || !last) return null
+  return <p className="cache-note">{t('提示词缓存大概已过期（已空闲 {time}）。', { time: formatIdle(now - new Date(last.at).getTime()) })}</p>
+}
 
 /**
  * A small timer next to the send button, shown while prompt caching is on.

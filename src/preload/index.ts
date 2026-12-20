@@ -26,6 +26,7 @@ const api: TutorApi = {
   initialPdf: () => ipcRenderer.invoke('initialPdf'),
   openDocument: (pdfPath) => ipcRenderer.invoke('openDocument', pdfPath),
   resetDocument: () => ipcRenderer.invoke('resetDocument'),
+  convertDocument: () => ipcRenderer.invoke('convertDocument'),
   generatePage: (args) => ipcRenderer.invoke('generatePage', args),
   segmentState: () => ipcRenderer.invoke('segmentState'),
   summarizeSegment: () => ipcRenderer.invoke('summarizeSegment'),

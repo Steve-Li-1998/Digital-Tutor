@@ -59,3 +59,13 @@ export function formatRemaining(ms: number): string {
   const minutes = Math.floor(seconds / 60)
   return minutes > 0 ? t('{minutes} 分 {seconds} 秒', { minutes, seconds: seconds % 60 }) : t('{seconds} 秒', { seconds })
 }
+
+/** How long nothing was asked, by its two largest parts: 241_200_000 -> "2 天 19 小时", 4_500_000 -> "1 小时 15 分", 420_000 -> "7 分" */
+export function formatIdle(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000))
+  const hours = Math.floor(minutes / 60)
+  const days = Math.floor(hours / 24)
+  if (days > 0) return t('{days} 天 {hours} 小时', { days, hours: hours % 24 })
+  if (hours > 0) return t('{hours} 小时 {minutes} 分', { hours, minutes: minutes % 60 })
+  return t('{minutes} 分', { minutes })
+}

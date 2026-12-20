@@ -1,44 +1,33 @@
+import { GoogleGenAI } from '@google/genai'
 import type { CacheSettings, Delta, Effort, ModelInfo, StoreLine } from '../shared/types'
 import { ApiFailure, Stopped, apiOf, broken, readReply, replyOf, type Reply } from './replies'
 import type { ToolDefinition } from './claude'
 import { t } from './i18n'
 
-// Adapter between the stored conversation and Gemini's Interactions API, spoken to directly: no SDK.
+// Adapter between the stored conversation and Gemini's Interactions API, spoken through Google's SDK.
 // Nothing is kept on Google's side (`store: false`): the conversation lives in the context file and all of
 // it is sent each time. Messages the app writes itself are stored in one form whatever the API, so they are
 // translated here on the way out. A reply is stored as the API returned it and goes back step for step,
 // its thoughts with their signatures among them; one written by another API goes as its text and tool calls.
 
-/** Where the requests of one API profile go, and the key they carry. */
-export interface Gemini {
-  interactions: string
-  models: string
-  key: string | null
-  fetcher: typeof fetch
-}
-
-const OFFICIAL = 'https://generativelanguage.googleapis.com/v1beta'
-
 /**
- * The addresses for one API profile.
+ * Builds a client for one API profile.
  * - no URL: the official endpoint;
- * - base URL: `/interactions` is appended to it (so it usually ends in `/v1beta`);
- * - full URL: every request for a reply is sent to exactly that address, and the models are asked for beside it.
+ * - base URL: used as it is, the SDK appends `/interactions` (so it usually ends in `/v1`);
+ * - full URL: every request is sent to exactly that address.
  */
-export function makeGemini(profile: { urlMode: 'base' | 'full'; url: string }, apiKey: string | null, fetcher: typeof fetch = fetch): Gemini {
-  const key = apiKey || process.env['GEMINI_API_KEY'] || process.env['GOOGLE_API_KEY'] || null
+export function makeGemini(profile: { urlMode: 'base' | 'full'; url: string }, apiKey: string | null, fetcher: typeof fetch = fetch): GoogleGenAI {
   const url = profile.url.trim()
-  if (url && profile.urlMode === 'full') {
-    let models = url
-    try {
-      models = new URL('models', url).toString()
-    } catch {
-      // Not an address: the request will say so.
-    }
-    return { interactions: url, models, key, fetcher }
-  }
-  const base = (url || OFFICIAL).replace(/\/+$/, '')
-  return { interactions: `${base}/interactions`, models: `${base}/models`, key, fetcher }
+  return new GoogleGenAI({
+    // The SDK refuses to start without a key; a request without one is stopped before it gets here.
+    apiKey: apiKey || process.env['GEMINI_API_KEY'] || process.env['GOOGLE_API_KEY'] || 'missing',
+    httpOptions: {
+      // The version is part of the address a reader gives.
+      ...(url && profile.urlMode === 'base' ? { baseUrl: url.replace(/\/+$/, ''), apiVersion: '' } : {}),
+      // The SDK hands over a whole request or an address with its options: either way only the address is changed.
+      fetch: url && profile.urlMode === 'full' ? (input, init) => (input instanceof Request ? fetcher(new Request(url, input), init) : fetcher(url, init)) : fetcher,
+    },
+  })
 }
 
 type Part = { type?: string; text?: string; source?: { type?: string; media_type?: string; data?: string } }
@@ -90,18 +79,12 @@ export function toInteractionInput(chain: StoreLine[]): { system: string; input:
       for (const call of reply.calls) input.push({ type: 'function_call', id: call.id, name: call.name, arguments: call.input ?? {} })
     } else {
       const { parts, results } = userParts(raw)
-      // A tool's answer is given as text. Images it returned (a page of the PDF) follow in a message of
-      // their own, after all the answers: those have to come right after the calls.
-      const shown: Step[] = []
       for (const result of results) {
-        const answer = resultParts(result)
-        const images = content(answer.filter((p) => p.type === 'image'))
-        const said = answer.filter((p) => p.type === 'text').map((p) => p.text ?? '').join('\n\n') || (images.length ? '图片见下一条消息。' : '')
         const id = result.tool_use_id ?? ''
-        input.push({ type: 'function_result', name: called.get(id) ?? '', call_id: id, result: { content: [{ type: 'text', text: said }] }, ...(result.is_error ? { is_error: true } : {}) })
-        shown.push(...images)
+        // A tool's answer goes as its parts, the pictures among them (a page of the PDF).
+        const said = content(resultParts(result))
+        input.push({ type: 'function_result', name: called.get(id) ?? '', call_id: id, result: said.length ? said : '', ...(result.is_error ? { is_error: true } : {}) })
       }
-      if (shown.length) input.push({ type: 'user_input', content: [{ type: 'text', text: '以上工具返回的图片：' }, ...shown] })
       const own = content(parts)
       if (own.length) input.push({ type: 'user_input', content: own })
     }
@@ -133,7 +116,6 @@ export function interactionRequest(args: GeminiArgs): Record<string, unknown> {
     ...(system ? { system_instruction: system } : {}),
     input,
     ...(tools.length ? { tools } : {}),
-    stream: true,
     store: false,
     // With an effort the model reasons, and a summary of its thoughts is shown. Gemini has no level above
     // `xhigh`. Models that do not reason refuse these fields.
@@ -143,56 +125,26 @@ export function interactionRequest(args: GeminiArgs): Record<string, unknown> {
   }
 }
 
-const headers = (client: Gemini): Record<string, string> => ({ 'content-type': 'application/json', ...(client.key ? { 'x-goog-api-key': client.key } : {}) })
-
-/** What an API said went wrong, from the body of its answer. */
-async function failure(response: Response): Promise<ApiFailure> {
-  const body = await response.text().catch(() => '')
-  let message = body.trim().slice(0, 500)
-  try {
-    const said = (JSON.parse(body) as { error?: { message?: unknown } | null }).error?.message
-    if (typeof said === 'string' && said) message = said
-  } catch {
-    // Not JSON: what it sent is shown as it is.
-  }
-  return new ApiFailure(response.status, message)
-}
-
-/** The events of a stream, each the JSON of its `data` lines. */
-async function* events(response: Response): AsyncGenerator<Record<string, unknown>> {
-  if (!response.body) return
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  const read = function* (block: string): Generator<Record<string, unknown>> {
-    const data = block.split(/\r?\n/).flatMap((row) => (row.startsWith('data:') ? [row.slice(5).replace(/^ /, '')] : [])).join('\n')
-    if (!data || data === '[DONE]') return
-    yield JSON.parse(data) as Record<string, unknown>
-  }
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
-      const blocks = buffer.split(/\r?\n\r?\n/)
-      buffer = done ? '' : (blocks.pop() ?? '')
-      for (const block of blocks) yield* read(block)
-      if (done) return
-    }
-  } finally {
-    reader.cancel().catch(() => {})
-  }
+/** An error of the SDK as the app tells of one: the HTTP status, and what the API said. Anything else stays what it is. */
+function failure(error: unknown): unknown {
+  const said = error as { status?: unknown; statusCode?: unknown; error?: { error?: { message?: unknown }; message?: unknown } | null; message?: unknown } | null
+  const status = typeof said?.status === 'number' ? said.status : typeof said?.statusCode === 'number' ? said.statusCode : null
+  if (status === null) return error
+  const message = said?.error?.error?.message ?? said?.error?.message ?? said?.message
+  return new ApiFailure(status, typeof message === 'string' ? message : '')
 }
 
 /** Streams one reply through the Interactions API and resolves with the interaction as it came back. */
-export async function streamInteraction(client: Gemini, args: GeminiArgs): Promise<{ raw: unknown; reply: Reply }> {
-  let response: Response
+export async function streamInteraction(client: GoogleGenAI, args: GeminiArgs): Promise<{ raw: unknown; reply: Reply }> {
+  let stream: AsyncIterable<Record<string, unknown>>
   try {
-    response = await client.fetcher(client.interactions, { method: 'POST', headers: headers(client), body: JSON.stringify(interactionRequest(args)), signal: args.signal })
+    // A reply longer than one request may write is not gone on with by itself: it ends there, as one cut off.
+    const request = { ...interactionRequest(args), stream: true, automatic_continuation: false }
+    stream = (await client.interactions.create(request as never, { signal: args.signal })) as unknown as AsyncIterable<Record<string, unknown>>
   } catch (error) {
     // One stopped before it began has brought nothing.
-    throw args.signal.aborted ? new Stopped(null) : error
+    throw args.signal.aborted ? new Stopped(null) : failure(error)
   }
-  if (!response.ok) throw await failure(response)
 
   let begun: object = {}
   let done: { status?: unknown; steps?: unknown; errors?: Array<{ code?: unknown; message?: unknown }> | null } | null = null
@@ -203,7 +155,7 @@ export async function streamInteraction(client: Gemini, args: GeminiArgs): Promi
   let thoughts = 0
   let failed: { error: unknown } | null = null
   try {
-    for await (const event of events(response)) {
+    for await (const event of stream) {
       const type = event['event_type']
       const index = typeof event['index'] === 'number' ? event['index'] : -1
       if (type === 'interaction.created') begun = (event['interaction'] as object | undefined) ?? {}
@@ -228,6 +180,10 @@ export async function streamInteraction(client: Gemini, args: GeminiArgs): Promi
           if (last?.type === 'text') last.text = (last.text ?? '') + delta.content.text
           else summary.push({ type: 'text', text: delta.content.text })
           args.onDelta({ kind: 'thinking', delta: delta.content.text })
+        } else if (delta.type === 'text_annotation_delta' && Array.isArray(delta['annotations'])) {
+          // What a passage rests on is told after the passage.
+          const last = (Array.isArray(step['content']) ? (step['content'] as Array<{ type?: string; annotations?: unknown[] }>) : []).at(-1)
+          if (last?.type === 'text') last.annotations = [...(last.annotations ?? []), ...(delta['annotations'] as unknown[])]
         } else if (delta.type === 'thought_signature') step['signature'] = delta.signature
         else if (delta.type === 'arguments_delta' && typeof delta.arguments === 'string') pieces.set(index, (pieces.get(index) ?? '') + delta.arguments)
         else if (delta.type === step.type) {
@@ -250,7 +206,7 @@ export async function streamInteraction(client: Gemini, args: GeminiArgs): Promi
     const errors = done && Array.isArray(done.errors) ? done.errors : []
     if (done?.status === 'failed' && !readReply('gemini-interactions', done).refused) throw new Error(String(errors[0]?.message || t('接口报告这次生成失败，没有说明原因。')))
   } catch (error) {
-    failed = { error }
+    failed = { error: failure(error) }
     done = null
   }
   if (!done) {
@@ -273,24 +229,18 @@ export async function streamInteraction(client: Gemini, args: GeminiArgs): Promi
 }
 
 /** The models the endpoint lists that write text. */
-export async function listModels(client: Gemini): Promise<ModelInfo[]> {
+export async function listModels(client: GoogleGenAI): Promise<ModelInfo[]> {
   const models: ModelInfo[] = []
-  let page: string | undefined
-  do {
-    const url = new URL(client.models)
-    url.searchParams.set('pageSize', '1000')
-    if (page) url.searchParams.set('pageToken', page)
-    const response = await client.fetcher(url.toString(), { headers: headers(client) })
-    if (!response.ok) throw await failure(response)
-    const body = (await response.json()) as { models?: Array<{ name?: unknown; displayName?: unknown; supportedGenerationMethods?: unknown }>; nextPageToken?: unknown }
-    for (const model of Array.isArray(body.models) ? body.models : []) {
-      if (typeof model.name !== 'string') continue
+  try {
+    for await (const model of await client.models.list({ config: { pageSize: 1000 } })) {
+      if (!model.name) continue
       // Models for embeddings, pictures and the like are listed too: they say they do not generate content.
-      if (Array.isArray(model.supportedGenerationMethods) && !model.supportedGenerationMethods.includes('generateContent')) continue
+      if (model.supportedActions && !model.supportedActions.includes('generateContent')) continue
       const id = model.name.replace(/^models\//, '')
-      models.push({ id, name: typeof model.displayName === 'string' && model.displayName ? model.displayName : id })
+      models.push({ id, name: model.displayName || id })
     }
-    page = typeof body.nextPageToken === 'string' && body.nextPageToken ? body.nextPageToken : undefined
-  } while (page)
+  } catch (error) {
+    throw failure(error)
+  }
   return models.sort((a, b) => a.id.localeCompare(b.id))
 }
