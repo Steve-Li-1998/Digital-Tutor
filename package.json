@@ -1,6 +1,6 @@
 {
   "name": "digital-tutor",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "PDF courseware on the left, AI explanation on the right",
   "main": "./out/main/index.js",
