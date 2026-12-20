@@ -24,7 +24,7 @@ const analysis = (onThird: string[] = third): Uint8Array => {
 /** A backend that answers every request with `text`, in Anthropic's form, and keeps what it was sent. */
 function answering(text: string, sent: SendArgs[] = []): Backend {
   return {
-    api: 'anthropic',
+    api: 'anthropic-messages',
     models: async () => [],
     send: async (args) => {
       sent.push(args)

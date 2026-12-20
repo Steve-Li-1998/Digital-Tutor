@@ -131,7 +131,7 @@ describe('Session', () => {
     const header = () => JSON.parse(readFileSync(file, 'utf8').split('\n')[0])
     const { session } = Session.open(pdf, config())
     await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
-    expect(header().version).toBe(3)
+    expect(header().version).toBe(4)
 
     const now = header()
     const [, ...lines] = readFileSync(file, 'utf8').split('\n')
@@ -167,7 +167,7 @@ describe('Session', () => {
     expect(stored.header).toMatchObject({ type: 'header', pdf: { pages: 2 } })
     // The file as a whole names no API: each reply says its own.
     expect(stored.header).not.toHaveProperty('provider')
-    expect(stored.lines.filter((l) => (l.raw as { role: string } | null)?.role === 'assistant').map((l) => l.meta.api_type)).toEqual(['anthropic'])
+    expect(stored.lines.filter((l) => (l.raw as { role: string } | null)?.role === 'assistant').map((l) => l.meta.api_type)).toEqual(['anthropic-messages'])
     expect(stored.lines.filter((l) => (l.raw as { role: string } | null)?.role !== 'assistant').every((l) => l.meta.api_type === undefined)).toBe(true)
     expect(stored.header).not.toHaveProperty('model')
     expect(stored.lines[2].meta.by).toEqual({ profile: 'Profile A', model: 'model-a', effort: 'medium' })
@@ -1567,7 +1567,7 @@ describe('Session', () => {
   it('keeps a question when there is no key, or the document is closed', async () => {
     const t = await withThread([])
     const problem = { code: 'auth' as const, message: 'no key' }
-    expect(await t.session.ask(unusable('openai', problem), { page: 1, questions: [q('Q3')] }, noEmit)).toMatchObject({ ok: false, ...problem, thread: [{}, {}, {}, {}, { text: 'Q3' }, { failed: 'no key' }] })
+    expect(await t.session.ask(unusable('openai-chat-completions', problem), { page: 1, questions: [q('Q3')] }, noEmit)).toMatchObject({ ok: false, ...problem, thread: [{}, {}, {}, {}, { text: 'Q3' }, { failed: 'no key' }] })
     const waits: Backend = { ...t.client, send: ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Stopped(null)))) }
     void t.session.ask(waits, { page: 1, questions: [q('Q4')] }, noEmit)
     await t.session.close()
@@ -1704,7 +1704,7 @@ describe('Session', () => {
     const first = Session.open(pdf, config()).session
     await first.generatePage(fakeClient(['E1'], []), page(1), noEmit)
     await first.ask(fakeClient(['A1'], []), { page: 1, questions: [q('Q1')] }, noEmit)
-    const later = readFileSync(file, 'utf8').replace('"version":3', '"version":4') + '{"type":"something-new"}\n'
+    const later = readFileSync(file, 'utf8').replace('"version":4', '"version":5') + '{"type":"something-new"}\n'
     writeFileSync(file, later)
 
     const { session, result } = Session.open(pdf, config())

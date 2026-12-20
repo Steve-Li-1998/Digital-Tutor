@@ -24,7 +24,7 @@ describe("the API's own web tools", () => {
   }
 
   it('reads what Anthropic searched and read, and puts each source after the passage it backs', () => {
-    const reply = readReply('anthropic', message)
+    const reply = readReply('anthropic-messages', message)
     expect(reply.web).toEqual([{ kind: 'search', detail: 'adam optimizer' }, { kind: 'fetch', detail: 'https://b.example/q' }])
     expect(reply.text).toBe('Adam 用动量。 ([a.example](https://www.a.example/p))没有来源的一句。')
     expect(reply.sources).toContainEqual({ title: 'A', url: 'https://www.a.example/p', quotes: ['…'] })
@@ -32,7 +32,7 @@ describe("the API's own web tools", () => {
     expect(reply.calls).toEqual([])
     expect(reply.wantsTools).toBe(false)
     expect(reply.paused).toBe(false)
-    expect(readReply('anthropic', { ...message, stop_reason: 'pause_turn' }).paused).toBe(true)
+    expect(readReply('anthropic-messages', { ...message, stop_reason: 'pause_turn' }).paused).toBe(true)
   })
 
   it('shows the searches of a reply that has no steps', () => {
@@ -96,7 +96,7 @@ describe('a reply that thinks, speaks, searches, thinks and speaks', () => {
       { type: 'text', text: '搜到了' },
       { type: 'text', text: '两条。' },
     ] }
-    expect(readReply('anthropic', message).text).toBe('我来搜一下。\n\n搜到了两条。')
+    expect(readReply('anthropic-messages', message).text).toBe('我来搜一下。\n\n搜到了两条。')
   })
 })
 

@@ -54,10 +54,10 @@ async function stopped(backend: Backend, after: string): Promise<unknown> {
 
 describe('a reply that ran into the limit on its length', () => {
   const line = (api_type: ApiType, raw: object): StoreLine => ({ id: 'a', parent: null, at: '', meta: { lane: 'branch', page: 1, api_type, by: { profile: 'p', model: 'm' } }, raw: { role: 'assistant', ...raw } })
-  const claude = (content: object[]): StoreLine => line('anthropic', { stop_reason: 'max_tokens', content })
+  const claude = (content: object[]): StoreLine => line('anthropic-messages', { stop_reason: 'max_tokens', content })
   const thinking = { type: 'thinking', thinking: 'hm', signature: 'sig' }
   const text = { type: 'text', text: 'half' }
-  const chat = line('openai', { choices: [{ finish_reason: 'length', message: { content: 'half', tool_calls: [{ id: 'c', function: { name: 'view_page', arguments: '{"pa' } }] } }] })
+  const chat = line('openai-chat-completions', { choices: [{ finish_reason: 'length', message: { content: 'half', tool_calls: [{ id: 'c', function: { name: 'view_page', arguments: '{"pa' } }] } }] })
   const call = { type: 'function_call', call_id: 'c', name: 'view_page', arguments: '{"pa' }
   const message = { type: 'message', id: 'msg', role: 'assistant', content: [{ type: 'output_text', text: 'half', annotations: [] }] }
   const responses = line('openai-responses', { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [message, { type: 'reasoning', id: 'rs' }, call] })
@@ -67,7 +67,7 @@ describe('a reply that ran into the limit on its length', () => {
       expect(toDisplay(each)).toMatchObject({ text: 'half', cutOff: true })
       expect(replyOf(each)).toMatchObject({ calls: [], wantsTools: false })
     }
-    expect(toDisplay(line('anthropic', { stop_reason: 'end_turn', content: [text] }))).not.toHaveProperty('cutOff')
+    expect(toDisplay(line('anthropic-messages', { stop_reason: 'end_turn', content: [text] }))).not.toHaveProperty('cutOff')
   })
 
   it('goes back without the call it left half done, to whichever API', () => {
@@ -104,7 +104,7 @@ describe('a reply stopped half way', () => {
     const chunk = (delta: object): object => ({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: null }] })
     const events = [chunk({ reasoning_content: 'hm' }), chunk({ content: 'half' }), chunk({ tool_calls: [{ index: 0, id: 'call', function: { name: 'view_page', arguments: '{"pa' } }] })]
     const client = new OpenAI({ apiKey: 'k', maxRetries: 0, fetch: hanging(events) as never })
-    const partial = await stopped(openAiBackend(client, 'openai'), 'half')
+    const partial = await stopped(openAiBackend(client, 'openai-chat-completions'), 'half')
     expect(partial).toMatchObject({ role: 'assistant', choices: [{ message: { reasoning_content: 'hm', content: 'half' } }] })
     expect(JSON.stringify(partial)).not.toContain('tool_calls')
   })
@@ -142,7 +142,7 @@ describe('a reply stopped half way', () => {
       const openai = (events: object[]): OpenAI => new OpenAI({ apiKey: 'k', maxRetries: 0, fetch: ending(events, how) as never })
       const backends = [
         anthropicBackend(new Anthropic({ apiKey: 'k', maxRetries: 0, fetch: ending(claude, how) as never })),
-        openAiBackend(openai(chat), 'openai'),
+        openAiBackend(openai(chat), 'openai-chat-completions'),
         openAiBackend(openai(responses), 'openai-responses'),
       ]
       for (const backend of backends) {

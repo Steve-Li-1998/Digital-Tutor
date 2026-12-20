@@ -411,7 +411,7 @@ export class Session {
       const user = newLine((lines.at(-1) ?? system).id, 'carried', page, { role: 'user', content })
       const answer = newLine(user.id, 'carried', page, { role: 'assistant', content: [{ type: 'text', text }] })
       // Written here as plain text in Anthropic's shape, whichever API the explanation first came from.
-      answer.meta.api_type = 'anthropic'
+      answer.meta.api_type = 'anthropic-messages'
       lines.push(user, answer)
     }
     return lines
@@ -678,7 +678,7 @@ export class Session {
     const later = new Set([line.id])
     for (const l of this.lines) {
       if (l.parent && later.has(l.parent)) later.add(l.id)
-      if (later.has(l.id) && isAssistant(l) && apiOf(l) === 'anthropic') {
+      if (later.has(l.id) && isAssistant(l) && apiOf(l) === 'anthropic-messages') {
         system.meta.dropStaleThinking = true
         return
       }

@@ -3,6 +3,7 @@ import type OpenAI from 'openai'
 import type { ApiType, CacheSettings, Delta, Effort, ModelInfo, ReplyUsage, StoreLine } from '../shared/types'
 import { makeClient, streamReply, toRequest, type ToolDefinition } from './claude'
 import { makeOpenAI, streamChat, streamResponse } from './openai'
+import { listModels, makeGemini, streamInteraction, type Gemini } from './gemini'
 import { Unsendable, readReply, type Call } from './replies'
 
 /** One request for a reply to the conversation in `chain`. */
@@ -28,10 +29,10 @@ export interface NativeWeb {
 }
 
 /** Whether an API has a search of its own that any of its models can be given. Chat Completions does not. */
-export const hasNativeSearch = (api: ApiType): boolean => api === 'anthropic' || api === 'openai-responses'
+export const hasNativeSearch = (api: ApiType): boolean => api !== 'openai-chat-completions'
 
-/** Whether an API has its own tool that reads a web page. With OpenAI, opening pages is part of the search. */
-export const hasNativeFetch = (api: ApiType): boolean => api === 'anthropic'
+/** Whether an API has its own tool that reads a web page. With OpenAI and Gemini, opening pages is part of the search. */
+export const hasNativeFetch = (api: ApiType): boolean => api === 'anthropic-messages'
 
 /** The most times the API's own search or reader may run within one reply. */
 const NATIVE_MAX_USES = 5
@@ -73,10 +74,10 @@ const turn = (api: ApiType, raw: unknown): Turn => {
 
 export function anthropicBackend(client: Anthropic): Backend {
   return {
-    api: 'anthropic',
+    api: 'anthropic-messages',
     async send(args) {
       const message = await streamReply(client, args.model, args.effort, args.cache, toRequest(args.chain, args.native), [...args.tools, ...anthropicWebTools(args.native)], args.dropStaleThinking, args.signal, args.onDelta)
-      return turn('anthropic', message)
+      return turn('anthropic-messages', message)
     },
     async models() {
       const models: ModelInfo[] = []
@@ -86,11 +87,11 @@ export function anthropicBackend(client: Anthropic): Backend {
   }
 }
 
-export function openAiBackend(client: OpenAI, api: 'openai' | 'openai-responses'): Backend {
+export function openAiBackend(client: OpenAI, api: 'openai-chat-completions' | 'openai-responses'): Backend {
   return {
     api,
     async send(args) {
-      const { raw } = await (api === 'openai' ? streamChat : streamResponse)(client, args)
+      const { raw } = await (api === 'openai-chat-completions' ? streamChat : streamResponse)(client, args)
       return turn(api, raw)
     },
     async models() {
@@ -101,9 +102,21 @@ export function openAiBackend(client: OpenAI, api: 'openai' | 'openai-responses'
   }
 }
 
+export function geminiBackend(client: Gemini): Backend {
+  return {
+    api: 'gemini-interactions',
+    async send(args) {
+      const { raw } = await streamInteraction(client, args)
+      return turn('gemini-interactions', raw)
+    },
+    models: () => listModels(client),
+  }
+}
+
 /** The backend for one API profile. */
 export function makeBackend(profile: { apiType: ApiType; urlMode: 'base' | 'full'; url: string }, apiKey: string | null): Backend {
-  if (profile.apiType === 'openai' || profile.apiType === 'openai-responses') return openAiBackend(makeOpenAI(profile, apiKey), profile.apiType)
+  if (profile.apiType === 'gemini-interactions') return geminiBackend(makeGemini(profile, apiKey))
+  if (profile.apiType === 'openai-chat-completions' || profile.apiType === 'openai-responses') return openAiBackend(makeOpenAI(profile, apiKey), profile.apiType)
   return anthropicBackend(makeClient(profile, apiKey))
 }
 
@@ -115,6 +128,7 @@ export function unusable(api: ApiType, problem: { code: 'auth' | 'error'; messag
 
 /** The environment variables a profile's key can come from when none is saved. */
 export function envKey(apiType: ApiType): string | undefined {
-  if (apiType === 'openai' || apiType === 'openai-responses') return process.env['OPENAI_API_KEY']
+  if (apiType === 'openai-chat-completions' || apiType === 'openai-responses') return process.env['OPENAI_API_KEY']
+  if (apiType === 'gemini-interactions') return process.env['GEMINI_API_KEY'] || process.env['GOOGLE_API_KEY']
   return process.env['ANTHROPIC_API_KEY'] || process.env['ANTHROPIC_AUTH_TOKEN']
 }

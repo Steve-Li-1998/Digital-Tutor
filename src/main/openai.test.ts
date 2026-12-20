@@ -22,7 +22,7 @@ const image = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg
 
 /** A reply as each API returns it, saying `text` and, when `call` is given, asking for a page. */
 const written = {
-  anthropic: (text: string, call?: string): unknown => ({
+  'anthropic-messages': (text: string, call?: string): unknown => ({
     role: 'assistant',
     model: 'claude-x',
     stop_reason: call ? 'tool_use' : 'end_turn',
@@ -33,7 +33,7 @@ const written = {
     ],
     usage: { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 100, cache_creation_input_tokens: 30, cache_creation: { ephemeral_1h_input_tokens: 10 } },
   }),
-  openai: (text: string, call?: string): unknown => ({
+  'openai-chat-completions': (text: string, call?: string): unknown => ({
     role: 'assistant',
     object: 'chat.completion',
     model: 'gpt-x',
@@ -66,12 +66,12 @@ const written = {
 
 describe('readReply', () => {
   it('reads the same things out of a reply, whichever API wrote it', () => {
-    expect(readReply('anthropic', written.anthropic('A', 'c1'))).toMatchObject({
+    expect(readReply('anthropic-messages', written['anthropic-messages']('A', 'c1'))).toMatchObject({
       thinking: 'hm', text: 'A', calls: [{ id: 'c1', name: 'view_page', input: { page: 2 } }], wantsTools: true, refused: false, model: 'claude-x',
       usage: { requests: 1, input: 5, output: 2, cacheRead: 100, cacheWrite5m: 20, cacheWrite1h: 10 },
     })
     // OpenAI counts what came from the cache as input; here it is kept apart.
-    expect(readReply('openai', written.openai('B', 'c2'))).toMatchObject({
+    expect(readReply('openai-chat-completions', written['openai-chat-completions']('B', 'c2'))).toMatchObject({
       thinking: 'pondering', text: 'B', calls: [{ id: 'c2', name: 'view_page', input: { page: 2 } }], wantsTools: true, model: 'gpt-x',
       usage: { requests: 1, input: 20, output: 20, cacheRead: 100, cacheWrite5m: 30, cacheWrite1h: 0, reportedCost: 0.002 },
     })
@@ -79,7 +79,7 @@ describe('readReply', () => {
       thinking: 'first\n\nsecond', text: 'C', calls: [{ id: 'c3', name: 'view_page', input: { page: 2 } }], wantsTools: true,
       usage: { requests: 1, input: 20, output: 20, cacheRead: 100 },
     })
-    expect(readReply('openai', written.openai('B'))).toMatchObject({ calls: [], wantsTools: false })
+    expect(readReply('openai-chat-completions', written['openai-chat-completions']('B'))).toMatchObject({ calls: [], wantsTools: false })
   })
 
   it('shows the reasoning itself where a Responses provider gives that and no summary', () => {
@@ -92,11 +92,11 @@ describe('readReply', () => {
   })
 
   it('tells a refusal, and takes arguments that are not JSON as none', () => {
-    expect(readReply('openai', { choices: [{ finish_reason: 'stop', message: { content: null, refusal: 'no' } }] }).refused).toBe(true)
-    expect(readReply('openai', { choices: [{ finish_reason: 'content_filter', message: { content: '' } }] }).refused).toBe(true)
+    expect(readReply('openai-chat-completions', { choices: [{ finish_reason: 'stop', message: { content: null, refusal: 'no' } }] }).refused).toBe(true)
+    expect(readReply('openai-chat-completions', { choices: [{ finish_reason: 'content_filter', message: { content: '' } }] }).refused).toBe(true)
     expect(readReply('openai-responses', { output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'no' }] }] }).refused).toBe(true)
     const broken = { choices: [{ message: { tool_calls: [{ id: 'c', function: { name: 'notes', arguments: '{"action":' } }] } }] }
-    expect(readReply('openai', broken).calls).toEqual([{ id: 'c', name: 'notes', input: {} }])
+    expect(readReply('openai-chat-completions', broken).calls).toEqual([{ id: 'c', name: 'notes', input: {} }])
   })
 })
 
@@ -104,7 +104,7 @@ describe('readReply', () => {
 function conversation(api: keyof typeof written, model = 'gpt-x'): StoreLine[] {
   const by = { profile: 'P', model }
   // A reply stored before other APIs were supported has no mark, and is Anthropic's.
-  const mark = api === 'anthropic' ? {} : { api_type: api }
+  const mark = api === 'anthropic-messages' ? {} : { api_type: api }
   return [
     line({ role: 'system', content: 'SYSTEM' }, { lane: 'system', page: null }),
     line({ role: 'user', content: [{ type: 'text', text: '<current_time>now</current_time>' }, image, { type: 'text', text: '第 1 页' }] }),
@@ -117,7 +117,7 @@ function conversation(api: keyof typeof written, model = 'gpt-x'): StoreLine[] {
 
 describe('toChatMessages', () => {
   it('gives a conversation written by Anthropic to Chat Completions without its thinking', () => {
-    const messages = toChatMessages(conversation('anthropic'), 'gpt-x')
+    const messages = toChatMessages(conversation('anthropic-messages'), 'gpt-x')
     expect(messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user', 'assistant', 'user'])
     expect(messages[0]).toEqual({ role: 'system', content: 'SYSTEM' })
     expect(messages[1].content).toEqual([
@@ -140,7 +140,7 @@ describe('toChatMessages', () => {
 
   it('hands the reasoning a provider attached back to the model that wrote it, under the same name', () => {
     // DeepSeek refuses a request with tools when the earlier replies come back without it.
-    const messages = toChatMessages(conversation('openai'), 'gpt-x')
+    const messages = toChatMessages(conversation('openai-chat-completions'), 'gpt-x')
     expect(messages[2]).toEqual({
       role: 'assistant',
       content: '我看看第 2 页',
@@ -149,7 +149,7 @@ describe('toChatMessages', () => {
     })
     expect(messages[5]).toEqual({ role: 'assistant', content: '讲解', reasoning_content: 'pondering' })
     // Some providers call it `reasoning`.
-    const renamed = conversation('openai')
+    const renamed = conversation('openai-chat-completions')
     const message = (renamed[4].raw as { choices: Array<{ message: Record<string, unknown> }> }).choices[0].message
     message.reasoning = message.reasoning_content
     delete message.reasoning_content
@@ -157,7 +157,7 @@ describe('toChatMessages', () => {
   })
 
   it('leaves that reasoning out for another model', () => {
-    expect(JSON.stringify(toChatMessages(conversation('openai'), 'another-model'))).not.toContain('pondering')
+    expect(JSON.stringify(toChatMessages(conversation('openai-chat-completions'), 'another-model'))).not.toContain('pondering')
   })
 })
 
@@ -187,7 +187,7 @@ describe('toResponseInput', () => {
   it('leaves the reasoning out for another model, and takes replies of other APIs as text and calls', () => {
     const other = toResponseInput(conversation('openai-responses'), 'gpt-y').input
     expect(other.some((item) => 'type' in item && item.type === 'reasoning')).toBe(false)
-    const foreign = toResponseInput(conversation('anthropic'), 'gpt-x').input
+    const foreign = toResponseInput(conversation('anthropic-messages'), 'gpt-x').input
     expect(foreign[1]).toEqual({ role: 'assistant', content: '我看看第 2 页' })
     expect(foreign[2]).toEqual({ type: 'function_call', call_id: 'call-1', name: 'view_page', arguments: '{"page":2}' })
     expect(foreign[4]).toEqual({ role: 'assistant', content: '讲解' })
@@ -204,7 +204,7 @@ describe('responseCacheOptions', () => {
 
 describe('toRequest', () => {
   it('gives a conversation written through an OpenAI API to Anthropic as text and tool calls', () => {
-    for (const api of ['openai', 'openai-responses'] as const) {
+    for (const api of ['openai-chat-completions', 'openai-responses'] as const) {
       const { system, messages } = toRequest(conversation(api))
       expect(system).toBe('SYSTEM')
       expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user'])
@@ -219,7 +219,7 @@ describe('toRequest', () => {
   })
 
   it('still passes what Anthropic wrote back untouched', () => {
-    const chain = conversation('anthropic')
+    const chain = conversation('anthropic-messages')
     expect(toRequest(chain).messages[1].content).toBe((chain[2].raw as { content: unknown }).content)
   })
 
@@ -231,7 +231,7 @@ describe('toRequest', () => {
       { type: 'text', text: '结果', citations: [{ type: 'web_search_result_location', url: 'https://a.example/p', title: 'A', cited_text: '…', encrypted_index: 'i' }] },
       { type: 'tool_use', id: 'c', name: 'view_page', input: { page: 2 } },
     ]
-    const chain = [line({ role: 'user', content: 'Q' }), line({ role: 'assistant', stop_reason: 'tool_use', content }, { api_type: 'anthropic' })]
+    const chain = [line({ role: 'user', content: 'Q' }), line({ role: 'assistant', stop_reason: 'tool_use', content }, { api_type: 'anthropic-messages' })]
     const stored = structuredClone(chain)
     const asText = [{ type: 'text', text: '结果 ([a.example](https://a.example/p))' }, { type: 'tool_use', id: 'c', name: 'view_page', input: { page: 2 } }]
     // What is really sent, with what the profile offers now.
@@ -260,7 +260,7 @@ describe('a session that changes API on the way', () => {
     summary: { enabled: false, every: 30, keep: 0 }, web: { search: null, fetch: null },
   })
   /** A stand-in for an OpenAI backend: answers with the next scripted reply and records what it was asked. */
-  const scripted = (api: 'openai' | 'openai-responses', script: unknown[], seen: SendArgs[]): Backend => ({
+  const scripted = (api: 'openai-chat-completions' | 'openai-responses', script: unknown[], seen: SendArgs[]): Backend => ({
     api,
     async send(args) {
       seen.push(args)
@@ -278,7 +278,7 @@ describe('a session that changes API on the way', () => {
     const { session } = Session.open(pdf, config, (model, usage) => used.push([model, usage.cacheRead]), async () => 'PAGE2')
     const sent: SendArgs[] = []
     // Page 1 through Chat Completions: the model looks at page 2 first.
-    const chat = scripted('openai', [written.openai('看一下', 'call-1'), written.openai('E1')], sent)
+    const chat = scripted('openai-chat-completions', [written['openai-chat-completions']('看一下', 'call-1'), written['openai-chat-completions']('E1')], sent)
     const first = await session.generatePage(chat, { page: 1, total: 3, imageBase64: 'img1' }, () => {})
     expect(first).toMatchObject({ ok: true, value: { text: '看一下\n\nE1', thinking: 'pondering\n\npondering', actions: [{ kind: 'page', detail: '2' }] } })
     expect(toChatMessages(sent[1].chain, 'm').map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user'])
@@ -298,7 +298,7 @@ describe('a session that changes API on the way', () => {
           asked.push(structuredClone(params))
           return {
             async *[Symbol.asyncIterator]() {},
-            finalMessage: async () => written.anthropic('E3'),
+            finalMessage: async () => written['anthropic-messages']('E3'),
           }
         },
       },
@@ -312,7 +312,7 @@ describe('a session that changes API on the way', () => {
 
     // In the file every reply says which API's shape it has; and it reads back the same.
     const marks = loadStore(storePathFor(pdf)).lines.filter((l) => (l.raw as { role: string } | null)?.role === 'assistant').map((l) => l.meta.api_type)
-    expect(marks).toEqual(['openai', 'openai', 'openai-responses', 'anthropic'])
+    expect(marks).toEqual(['openai-chat-completions', 'openai-chat-completions', 'openai-responses', 'anthropic-messages'])
     const again = Session.open(pdf, config).result.state.trunk
     expect(again.map((p) => p.text)).toEqual(['看一下\n\nE1', 'E2', 'E3'])
     expect(again[1].thinking).toBe('first\n\nsecond')
@@ -402,7 +402,7 @@ describe('what Anthropic does on its side', () => {
       { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'T' } },
       { type: 'content_block_stop', index: 1 },
     ]
-    const client = { messages: { stream: () => ({ async *[Symbol.asyncIterator]() { yield* events }, finalMessage: async () => written.anthropic('T') }) } }
+    const client = { messages: { stream: () => ({ async *[Symbol.asyncIterator]() { yield* events }, finalMessage: async () => written['anthropic-messages']('T') }) } }
     const deltas: unknown[] = []
     const chain = [line({ role: 'system', content: 'S' }), line({ role: 'user', content: [{ type: 'text', text: 'Q' }] })]
     await anthropicBackend(client as unknown as Anthropic).send({

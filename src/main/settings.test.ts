@@ -26,8 +26,8 @@ const tmpFile = (): string => join(mkdtempSync(join(tmpdir(), 'tutor-settings-')
 function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
   return {
     profiles: [
-      { id: 'default', name: 'Anthropic', apiType: 'anthropic', urlMode: 'base', url: '', model: 'm1', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
-      { id: 'proxy', name: '代理', apiType: 'anthropic', urlMode: 'full', url: 'https://proxy.example/v1/messages', model: 'm2', effort: 'high', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
+      { id: 'default', name: 'Anthropic', apiType: 'anthropic-messages', urlMode: 'base', url: '', model: 'm1', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
+      { id: 'proxy', name: '代理', apiType: 'anthropic-messages', urlMode: 'full', url: 'https://proxy.example/v1/messages', model: 'm2', effort: 'high', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
     ],
     activeProfileId: 'proxy',
     systemPrompt: 'S',
@@ -87,7 +87,7 @@ describe('normalize', () => {
       pagePrompt: 'P',
     })
     expect(result.profiles).toEqual([
-      { id: 'a', name: 'A', apiType: 'anthropic', urlMode: 'base', url: 'https://a.example', model: '', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
+      { id: 'a', name: 'A', apiType: 'anthropic-messages', urlMode: 'base', url: 'https://a.example', model: '', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
     ])
     expect(result.activeProfileId).toBe('a')
     expect(result.systemPrompt).toBe('S')
@@ -95,12 +95,16 @@ describe('normalize', () => {
   it('keeps a known interface type and treats a missing or unknown one as Anthropic', () => {
     const types = normalize({
       profiles: [
-        { id: 'a', name: 'A', apiType: 'openai' },
+        { id: 'a', name: 'A', apiType: 'openai-chat-completions' },
         { id: 'b', name: 'B', apiType: 'something-else' },
         { id: 'c', name: 'C' },
+        // As two of them were called before every name said which API it is.
+        { id: 'd', name: 'D', apiType: 'openai' },
+        { id: 'e', name: 'E', apiType: 'anthropic' },
+        { id: 'f', name: 'F', apiType: 'gemini-interactions' },
       ],
     }).profiles.map((p) => p.apiType)
-    expect(types).toEqual(['openai', 'anthropic', 'anthropic'])
+    expect(types).toEqual(['openai-chat-completions', 'anthropic-messages', 'anthropic-messages', 'openai-chat-completions', 'anthropic-messages', 'gemini-interactions'])
   })
   it('keeps valid generation settings and repairs invalid ones', () => {
     // By default nothing starts until the reader presses start.
@@ -116,19 +120,19 @@ describe('normalize', () => {
     const of = (raw: unknown): unknown => normalize(raw).profiles.map((p) => p.cache)
     const profile = (apiType: string, cache?: unknown): unknown => ({ id: apiType, name: apiType, apiType, cache })
     // Each profile has its own, in the lifetimes its API offers.
-    expect(of({ profiles: [profile('anthropic', { enabled: false, ttl: '1h' }), profile('openai-responses', { enabled: true, ttl: '12h' })] })).toEqual([
+    expect(of({ profiles: [profile('anthropic-messages', { enabled: false, ttl: '1h' }), profile('openai-responses', { enabled: true, ttl: '12h' })] })).toEqual([
       { enabled: false, ttl: '1h' },
       { enabled: true, ttl: '12h' },
     ])
     // A lifetime of another API becomes the one in the same place; junk becomes the default.
-    expect(of({ profiles: [profile('anthropic', { enabled: true, ttl: '12h' }), profile('openai-responses', { enabled: 'yes', ttl: '2d' })] })).toEqual([
+    expect(of({ profiles: [profile('anthropic-messages', { enabled: true, ttl: '12h' }), profile('openai-responses', { enabled: 'yes', ttl: '2d' })] })).toEqual([
       { enabled: true, ttl: '1h' },
       { enabled: true, ttl: '30m' },
     ])
     // Chat Completions has nothing to choose.
-    expect(of({ profiles: [profile('openai', { enabled: false, ttl: '1h' })] })).toEqual([{ enabled: true, ttl: '30m' }])
+    expect(of({ profiles: [profile('openai-chat-completions', { enabled: false, ttl: '1h' })] })).toEqual([{ enabled: true, ttl: '30m' }])
     // Settings from when caching was one setting for all: every profile starts with what it said.
-    expect(of({ cache: { enabled: false, ttl: '1h' }, profiles: [profile('anthropic'), profile('openai-responses')] })).toEqual([
+    expect(of({ cache: { enabled: false, ttl: '1h' }, profiles: [profile('anthropic-messages'), profile('openai-responses')] })).toEqual([
       { enabled: false, ttl: '1h' },
       { enabled: false, ttl: '12h' },
     ])
@@ -149,8 +153,9 @@ describe('validateDraft', () => {
     expect(validateDraft(bad({ url: 'not a url' }))).toMatch('有效')
     // No model is fine: the first one the endpoint lists is taken when the profile is used.
     expect(validateDraft(bad({ model: ' ' }))).toBeNull()
-    expect(validateDraft(bad({ apiType: 'gemini' }))).toMatch('暂未支持')
-    expect(validateDraft(bad({ apiType: 'openai' }))).toBeNull()
+    expect(validateDraft(bad({ apiType: 'something-else' }))).toMatch('暂未支持')
+    expect(validateDraft(bad({ apiType: 'gemini-interactions' }))).toBeNull()
+    expect(validateDraft(bad({ apiType: 'openai-chat-completions' }))).toBeNull()
     expect(validateDraft(bad({ apiType: 'openai-responses' }))).toBeNull()
     expect(validateDraft(bad({ name: '' }))).toMatch('名称')
   })

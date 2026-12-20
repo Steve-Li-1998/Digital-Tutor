@@ -68,7 +68,7 @@ function chatParts(parts: Part[]): ChatPart[] {
  */
 function ownReasoning(line: StoreLine, model: string): Record<string, string> {
   // Only to the model that wrote it: to another it means nothing, and an API that does not know the field may refuse it.
-  if (apiOf(line) !== 'openai' || line.meta.by?.model !== model) return {}
+  if (apiOf(line) !== 'openai-chat-completions' || line.meta.by?.model !== model) return {}
   const message = (line.raw as { choices?: Array<{ message?: Record<string, unknown> }> }).choices?.[0]?.message
   for (const key of ['reasoning_content', 'reasoning']) {
     const value = message?.[key]
@@ -210,7 +210,7 @@ export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ ra
   if (message.tool_calls) message.tool_calls = message.tool_calls.filter(Boolean)
   // `role` is how the store tells a reply from the other lines.
   const raw = { role: 'assistant', ...rest, choices: [{ index: 0, finish_reason, message }] }
-  return { raw, reply: readReply('openai', raw) }
+  return { raw, reply: readReply('openai-chat-completions', raw) }
 }
 
 // ---- Responses ----

@@ -11,6 +11,7 @@ export interface StoreHeader {
   /**
    * The format of the file, see `STORE_VERSION`. 2: may hold segments, summaries and tool rounds. 3: also pages
    * left out, replies that were broken off, and questions that joined a reply while it was being written.
+   * 4: every reply says which API wrote it, by the names of `ApiType`.
    */
   version: number
   /** Written by earlier versions, when every reply came from Anthropic. Each reply now says its own API (`meta.api_type`). */
@@ -65,9 +66,9 @@ export interface StoreLine {
     lane: Lane
     page: number | null
     /**
-     * On a reply: the API it was written by, whose shape `raw` has. Absent on replies from before other APIs
-     * were supported: those are Anthropic's. Messages the app writes itself (pages, questions, tool results)
-     * are in one form whatever the API, and say nothing here.
+     * On a reply: the API it was written by, whose shape `raw` has. Messages the app writes itself (pages,
+     * questions, tool results) are in one form whatever the API, and say nothing here. Files of the formats
+     * 1 and 2 may lack it on a reply, which is Anthropic's then, or have it by an earlier name: see `apiTypeOf`.
      */
     api_type?: ApiType
     /** On a reply: the API profile and the model that were asked to write it. */
@@ -282,9 +283,22 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 /** Effort levels, lowest first. */
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
-/** The wire format an endpoint speaks. Only `anthropic` is implemented so far. */
-/** `openai`: Chat Completions, which most other providers speak too. `openai-responses`: OpenAI's Responses API. */
-export type ApiType = 'anthropic' | 'openai' | 'openai-responses' | 'gemini'
+/**
+ * The wire format an endpoint speaks, named by the provider that defined it and by which of its APIs it is.
+ * Chat Completions is what most other providers speak too.
+ */
+export type ApiType = 'anthropic-messages' | 'openai-chat-completions' | 'openai-responses' | 'gemini-interactions'
+export const API_TYPES: readonly ApiType[] = ['anthropic-messages', 'openai-chat-completions', 'openai-responses', 'gemini-interactions']
+
+/** What two of them were called before every name said which API it is: in settings, and in context files up to format 3. */
+const EARLIER_API_NAMES: Record<string, ApiType> = { anthropic: 'anthropic-messages', openai: 'openai-chat-completions' }
+
+/** The API a stored name stands for, an earlier name included. Null for anything else. */
+export function apiTypeOf(name: unknown): ApiType | null {
+  if (typeof name !== 'string') return null
+  if (API_TYPES.includes(name as ApiType)) return name as ApiType
+  return Object.hasOwn(EARLIER_API_NAMES, name) ? EARLIER_API_NAMES[name] : null
+}
 
 /** One API endpoint the app can talk to. The key itself never leaves the main process. */
 export interface ApiProfile {

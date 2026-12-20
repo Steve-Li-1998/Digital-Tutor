@@ -22,23 +22,23 @@ function withParts(text: string, parts: Record<string, ReactNode>): ReactNode[] 
 // The Chinese texts in the tables below are the keys of their translations: they are translated where they
 // are shown, since the language is not known yet when this file is loaded.
 
-/** Interface types offered in the settings; only the supported ones can be chosen. */
-const API_TYPES: Array<{ value: ApiType; label: string; supported: boolean }> = [
-  { value: 'anthropic', label: 'Anthropic', supported: true },
-  { value: 'openai', label: 'OpenAI 兼容（Chat Completions）', supported: true },
-  { value: 'openai-responses', label: 'OpenAI（Responses）', supported: true },
-  { value: 'gemini', label: 'Gemini', supported: false },
+/** Interface types offered in the settings. */
+const API_TYPES: Array<{ value: ApiType; label: string }> = [
+  { value: 'anthropic-messages', label: 'Anthropic' },
+  { value: 'openai-chat-completions', label: 'OpenAI 兼容（Chat Completions）' },
+  { value: 'openai-responses', label: 'OpenAI（Responses）' },
+  { value: 'gemini-interactions', label: 'Gemini（Interactions）' },
 ]
 
 /** What each interface type means for the address fields. */
 const API_HINTS: Record<ApiType, { note: string; official: string; path: string; full: string }> = {
-  anthropic: {
+  'anthropic-messages': {
     note: 'Anthropic 的 Messages 接口，以及兼容它的网关。',
     official: 'https://api.anthropic.com',
     path: '/v1/messages',
     full: 'https://example.com/v1/messages',
   },
-  openai: {
+  'openai-chat-completions': {
     note: 'OpenAI 的 Chat Completions 接口。OpenRouter、DeepSeek 等大多数其他服务也用这种格式。模型不支持推理时，请在模型选择器里关掉思考强度。',
     official: 'https://api.openai.com/v1',
     path: '/chat/completions',
@@ -50,7 +50,12 @@ const API_HINTS: Record<ApiType, { note: string; official: string; path: string;
     path: '/responses',
     full: 'https://example.com/v1/responses',
   },
-  gemini: { note: '', official: '', path: '', full: '' },
+  'gemini-interactions': {
+    note: 'Google 的 Interactions 接口，用于 Gemini 3 及以后的模型。对话不保存在 Google 一侧，每次请求都发送完整内容。',
+    official: 'https://generativelanguage.googleapis.com/v1beta',
+    path: '/interactions',
+    full: 'https://example.com/v1beta/interactions',
+  },
 }
 
 /** Shown as dots in the key field when a key is saved. It is not the key and is never sent anywhere. */
@@ -138,7 +143,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   }, [onClose])
 
   // Chat Completions has no search of its own, so with such a profile in use that choice cannot be made.
-  const noNativeSearch = profiles.find((p) => p.id === activeId)?.apiType === 'openai'
+  const noNativeSearch = profiles.find((p) => p.id === activeId)?.apiType === 'openai-chat-completions'
   useEffect(() => {
     if (noNativeSearch) setWeb((w) => (w.search === 'native' ? { ...w, search: 'off' } : w))
   }, [noNativeSearch])
@@ -153,7 +158,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     const id = crypto.randomUUID()
     setProfiles((list) => [
       ...list,
-      { id, name: t('配置 {n}', { n: list.length + 1 }), apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: '', effort: view.defaults.effort, effortEnabled: true, hasKey: false },
+      { id, name: t('配置 {n}', { n: list.length + 1 }), apiType: 'anthropic-messages', cache: fitCache('anthropic-messages'), urlMode: 'base', url: '', model: '', effort: view.defaults.effort, effortEnabled: true, hasKey: false },
     ])
     setSelectedId(id)
   }
@@ -235,7 +240,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   // What caching costs with the chosen API and lifetime. Each case is one whole text, so that a translation
   // can join its sentences in its own way.
   const cacheNote =
-    selected.apiType === 'anthropic'
+    selected.apiType === 'anthropic-messages'
       ? selected.cache.ttl === '1h'
         ? t('每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。保留 1 小时：写入缓存约为正常输入价格的 2 倍，适合两次提问之间经常隔很久的情况。中转接口不支持缓存参数并因此报错时，可以关掉。')
         : t('每次请求都会带上前面所有页的截图和讲解；缓存后，这些重复的部分按约十分之一的价格计费。保留 5 分钟：写入缓存约为正常输入价格的 1.25 倍；停顿超过 5 分钟后，前面的内容会按原价重新计费一次。中转接口不支持缓存参数并因此报错时，可以关掉。')
@@ -313,15 +318,15 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                     const apiType = e.target.value as ApiType
                     // A model of the other family would not exist there: none is chosen, and the first one the
                     // endpoint lists is taken when the profile is used.
-                    const family = (type: ApiType): string => (type === 'anthropic' ? 'anthropic' : 'openai')
+                    const family = (type: ApiType): string => type.split('-')[0]
                     // Each API has its own cache lifetimes: the short or long one that was chosen carries over as such.
                     const cache = fitCache(apiType, selected.cache)
                     patch(family(apiType) === family(selected.apiType) ? { apiType, cache } : { apiType, cache, model: '' })
                   }}
                 >
                   {API_TYPES.map((type) => (
-                    <option key={type.value} value={type.value} disabled={!type.supported}>
-                      {type.supported ? t(type.label) : t('{name}（暂未支持）', { name: t(type.label) })}
+                    <option key={type.value} value={type.value}>
+                      {t(type.label)}
                     </option>
                   ))}
                 </select>
@@ -363,7 +368,9 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                 <small className="muted">
                   {selected.urlMode !== 'base'
                     ? t('请求会原样发到这个地址，不做任何拼接。')
-                    : selected.apiType === 'anthropic'
+                    : selected.apiType === 'gemini-interactions'
+                      ? t('程序会在后面自动加上 {path}。地址通常以 /v1beta 结尾。', { path: API_HINTS[selected.apiType].path })
+                    : selected.apiType === 'anthropic-messages'
                       ? t('程序会在后面自动加上 {path}。', { path: API_HINTS[selected.apiType].path })
                       : t('程序会在后面自动加上 {path}。地址通常以 /v1 结尾。', { path: API_HINTS[selected.apiType].path })}
                 </small>
@@ -414,7 +421,11 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                     <small className="muted">{cacheNote}</small>
                   </>
                 ) : (
-                  <small className="muted">{t('这种接口由服务端自动缓存，约保留 30 分钟，没有可以设置的开关和保留时间。')}</small>
+                  <small className="muted">
+                    {selected.apiType === 'gemini-interactions'
+                      ? t('Gemini 由服务端自动缓存，至少保留 5 分钟，没有可以设置的开关和保留时间。重复的部分按约二十分之一的价格计费；Gemini 4 写入缓存约为正常输入价格的 1.25 倍。')
+                      : t('这种接口由服务端自动缓存，约保留 30 分钟，没有可以设置的开关和保留时间。')}
+                  </small>
                 )}
               </div>
 

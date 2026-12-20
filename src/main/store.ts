@@ -1,7 +1,7 @@
 import { appendFileSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
-import type { Lane, StoreHead, StoreSkips, StoreHeader, StoreLine } from '../shared/types'
+import { apiTypeOf, type Lane, type StoreHead, type StoreSkips, type StoreHeader, type StoreLine } from '../shared/types'
 import { fileFor, ready } from './files'
 
 /** The context file of a PDF: `context.jsonl` in the folder kept for it. */
@@ -22,7 +22,7 @@ export interface LoadedStore {
  * The format this app writes. Raised only when an app that knows the format before would misread a file or
  * lose something of it: such an app opens the file read-only. With every raise goes an entry in `UPGRADES`.
  */
-export const STORE_VERSION = 3
+export const STORE_VERSION = 4
 
 /** A line of a file as it was parsed, whatever format it has. */
 export type StoreRecord = Record<string, unknown>
@@ -32,7 +32,15 @@ export type StoreRecord = Record<string, unknown>
  * those of format 4. The number in the header is changed by `upgradeStore`. Formats 1 and 2 are not converted;
  * their files are read, and added to, as they are.
  */
-export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => StoreRecord[]>> = {}
+export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => StoreRecord[]>> = {
+  // Every reply says which API wrote it, by the name the API has now. One that said nothing was Anthropic's.
+  3: (records) =>
+    records.map((record) => {
+      const meta = record['meta'] as Record<string, unknown> | undefined
+      if (typeof meta !== 'object' || meta === null || (record['raw'] as { role?: unknown } | null)?.role !== 'assistant') return record
+      return { ...record, meta: { ...meta, api_type: apiTypeOf(meta['api_type']) ?? 'anthropic-messages' } }
+    }),
+}
 
 /**
  * Brings a file of an earlier format to the one this app writes, step by step. The file as it was goes to the

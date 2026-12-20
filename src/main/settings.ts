@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
   ApiProfile, ApiType, Effort, GenerationSettings, SearchProvider, SummarySettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings } from '../shared/types'
-import { EFFORTS } from '../shared/types'
+import { API_TYPES, EFFORTS, apiTypeOf } from '../shared/types'
 import { fitCache } from '../shared/cache'
 import { LOCALES, type Locale, type LocaleSetting } from '../shared/i18n'
 import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT } from './config'
@@ -48,9 +48,6 @@ export const DEFAULT_MINERU_URL = 'http://127.0.0.1:8000'
 export const MIN_SEGMENT_PAGES = 5
 export const MAX_SEGMENT_PAGES = 100
 
-/** Interface types the app can actually talk to. */
-export const SUPPORTED_API_TYPES: ApiType[] = ['anthropic', 'openai', 'openai-responses']
-const API_TYPES: ApiType[] = ['anthropic', 'openai', 'openai-responses', 'gemini']
 
 /**
  * The settings of a first start. The profile gets an id of its own like any other, so the key of an earlier
@@ -59,7 +56,7 @@ const API_TYPES: ApiType[] = ['anthropic', 'openai', 'openai-responses', 'gemini
 export function defaultSettings(): StoredSettings {
   const id = randomUUID()
   return {
-    profiles: [{ id, name: 'Anthropic', apiType: 'anthropic', cache: fitCache('anthropic'), urlMode: 'base', url: '', model: '', effort: DEFAULT_EFFORT, effortEnabled: true }],
+    profiles: [{ id, name: 'Anthropic', apiType: 'anthropic-messages', cache: fitCache('anthropic-messages'), urlMode: 'base', url: '', model: '', effort: DEFAULT_EFFORT, effortEnabled: true }],
     activeProfileId: id,
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     locale: 'system',
@@ -92,7 +89,7 @@ export function normalize(raw: unknown): StoredSettings {
     if (!id || seen.has(id)) continue
     seen.add(id)
     // Settings saved before this field existed are Anthropic profiles.
-    const apiType = API_TYPES.includes(p.apiType as ApiType) ? (p.apiType as ApiType) : 'anthropic'
+    const apiType = apiTypeOf(p.apiType) ?? 'anthropic-messages'
     profiles.push({
       id,
       name: text(p.name).trim() || '未命名',
@@ -155,7 +152,7 @@ export function validateDraft(draft: SettingsDraft): string | null {
     if (!p.id?.trim() || ids.has(p.id)) return t('配置“{label}”的标识重复或为空。', { label })
     ids.add(p.id)
     if (!p.name?.trim()) return t('每组配置都需要一个名称。')
-    if (!SUPPORTED_API_TYPES.includes(p.apiType)) return t('配置“{label}”的接口类型暂未支持。', { label })
+    if (!API_TYPES.includes(p.apiType)) return t('配置“{label}”的接口类型暂未支持。', { label })
     const url = p.url?.trim() ?? ''
     if (p.urlMode === 'full' && !url) return t('配置“{label}”选择了完整 URL，但没有填写地址。', { label })
     if (url) {

@@ -1,7 +1,7 @@
 import { urlKey } from '../shared/citations'
-import type { ApiType, ReplyUsage, Source, StoreLine } from '../shared/types'
+import { apiTypeOf, type ApiType, type ReplyUsage, type Source, type StoreLine } from '../shared/types'
 
-// A reply is stored as the API that wrote it returned it, and the three APIs return different shapes.
+// A reply is stored as the API that wrote it returned it, and the four APIs return different shapes.
 // This module is the one place that knows those shapes: it reads the same few things out of each.
 
 /** A tool the model asked for. */
@@ -24,6 +24,13 @@ export class Stopped extends Error {
 /** A request that cannot even be sent, e.g. because there is no key: what the reader is told of it. */
 export class Unsendable extends Error {
   constructor(readonly code: 'auth' | 'error', message: string) {
+    super(message)
+  }
+}
+
+/** An API answered a request with an error: the HTTP status, and what it said of it. For APIs spoken to without an SDK. */
+export class ApiFailure extends Error {
+  constructor(readonly status: number, message: string) {
     super(message)
   }
 }
@@ -104,9 +111,12 @@ export const citation = (url: string): string => {
   return ` ([${host}](${url}))`
 }
 
-/** The API a stored line was written by. Lines from before other APIs existed say nothing: Anthropic. */
+/**
+ * The API a stored line was written by. Files of the formats 1 and 2 are read as they are: a reply there
+ * may say nothing, which means Anthropic, or name its API as it was called then.
+ */
 export function apiOf(line: StoreLine): ApiType {
-  return line.meta.api_type ?? 'anthropic'
+  return apiTypeOf(line.meta.api_type) ?? 'anthropic-messages'
 }
 
 export function replyOf(line: StoreLine): Reply {
@@ -130,8 +140,9 @@ function parseArguments(text: unknown): unknown {
 }
 
 export function readReply(api: ApiType, raw: unknown): Reply {
-  if (api === 'openai') return readChat(raw)
+  if (api === 'openai-chat-completions') return readChat(raw)
   if (api === 'openai-responses') return readResponse(raw)
+  if (api === 'gemini-interactions') return readInteraction(raw)
   return readMessage(raw)
 }
 
@@ -340,6 +351,99 @@ function readResponse(raw: unknown): Reply {
   reply.wantsTools = reply.calls.length > 0
   if (response.usage) {
     reply.usage = openAiUsage(response.usage.input_tokens, response.usage.output_tokens, response.usage.input_tokens_details, response.usage)
+  }
+  return reply
+}
+
+/** Why Gemini gave no answer, when it was the content it would not write or read. */
+const GEMINI_BLOCKED = new Set(['safety', 'recitation', 'language', 'prohibited_content', 'spii', 'blocklist', 'content_blocked'])
+
+/**
+ * Gemini counts the places its sources back in bytes of the text as UTF-8. Here they are places in the
+ * string: one that falls inside a sign moves to the end of that sign.
+ */
+function inCharacters<T extends { start_index?: unknown; end_index?: unknown }>(text: string, annotations: T[] | undefined): T[] | undefined {
+  if (!annotations?.length) return annotations
+  // For every place in the string, how many bytes come before it.
+  const before: number[] = [0]
+  let bytes = 0
+  for (const sign of text) {
+    const code = sign.codePointAt(0) ?? 0
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+    for (let unit = 0; unit < sign.length; unit++) before.push(bytes)
+  }
+  const place = (index: unknown): unknown => {
+    if (typeof index !== 'number') return index
+    const at = before.findIndex((count) => count >= index)
+    return at < 0 ? text.length : at
+  }
+  return annotations.map((annotation) => ({ ...annotation, start_index: place(annotation.start_index), end_index: place(annotation.end_index) }))
+}
+
+/** An interaction of Gemini's Interactions API: a list of steps, some of them thoughts, text, searches or tool calls. */
+function readInteraction(raw: unknown): Reply {
+  type Annotation = { type?: unknown; url?: unknown; title?: unknown; start_index?: unknown; end_index?: unknown }
+  const interaction = raw as {
+    model?: unknown
+    status?: unknown
+    errors?: Array<{ code?: unknown }> | null
+    steps?: Array<{
+      type?: unknown
+      id?: unknown
+      name?: unknown
+      arguments?: unknown
+      summary?: Array<{ text?: unknown }>
+      content?: Array<{ type?: unknown; text?: unknown; annotations?: Annotation[] }> | string
+      result?: unknown
+    }>
+    usage?: { total_input_tokens?: unknown; total_cached_tokens?: unknown; total_output_tokens?: unknown; total_thought_tokens?: unknown; total_tool_use_tokens?: unknown; cost?: unknown } | null
+  }
+  const blocked = (Array.isArray(interaction.errors) ? interaction.errors : []).some((error) => typeof error?.code === 'string' && GEMINI_BLOCKED.has(error.code))
+  const reply: Reply = { thinking: '', text: '', calls: [], refused: blocked, wantsTools: false, web: [], sources: [], trail: [], paused: false, cutOff: interaction.status === 'incomplete' }
+  if (typeof interaction.model === 'string') reply.model = interaction.model
+  const summaries: string[] = []
+  for (const step of Array.isArray(interaction.steps) ? interaction.steps : []) {
+    if (step.type === 'thought') {
+      const summary = (step.summary ?? []).flatMap((part) => (typeof part.text === 'string' && part.text ? [part.text] : []))
+      summaries.push(...summary)
+      think(reply, summary.join('\n\n'), '\n\n')
+    } else if (step.type === 'model_output') {
+      // What the model says before and after a search are steps of their own: paragraphs of the one reply.
+      if (reply.text && !reply.text.endsWith('\n')) reply.text += '\n\n'
+      let said = ''
+      for (const part of typeof step.content === 'string' ? [{ type: 'text', text: step.content }] : (step.content ?? [])) {
+        if (part.type !== 'text' || typeof part.text !== 'string') continue
+        said += cited(part.text, inCharacters(part.text, part.annotations))
+        for (const a of part.annotations ?? []) if (a.type === 'url_citation') found(reply, a.url, a.title)
+      }
+      reply.text += said
+      say(reply, said, '\n\n')
+    } else if (step.type === 'google_search_call') {
+      const queries = (step.arguments as { queries?: unknown } | null | undefined)?.queries
+      for (const query of Array.isArray(queries) ? queries : []) if (typeof query === 'string' && query) did(reply, { kind: 'search', detail: query })
+    } else if (step.type === 'google_search_result') {
+      // The pages it came across, where the result names any: given as a list, or as one thing.
+      for (const hit of Array.isArray(step.result) ? (step.result as Array<{ url?: unknown; title?: unknown } | null>) : [step.result as { url?: unknown; title?: unknown } | null]) found(reply, hit?.url, hit?.title)
+    } else if (step.type === 'function_call' && typeof step.id === 'string' && typeof step.name === 'string') {
+      reply.calls.push({ id: step.id, name: step.name, input: typeof step.arguments === 'string' ? parseArguments(step.arguments) : (step.arguments ?? {}) })
+    }
+  }
+  reply.thinking = summaries.join('\n\n')
+  if (reply.cutOff) reply.calls = []
+  reply.wantsTools = reply.calls.length > 0
+  if (interaction.usage) {
+    // What Gemini counts as input includes what was read from the cache. Its thoughts are output it does
+    // not count as such, and what its own tools brought is input likewise. It does not say what it wrote to the cache.
+    const read = count(interaction.usage.total_cached_tokens)
+    reply.usage = {
+      requests: 1,
+      input: Math.max(0, count(interaction.usage.total_input_tokens) - read) + count(interaction.usage.total_tool_use_tokens),
+      output: count(interaction.usage.total_output_tokens) + count(interaction.usage.total_thought_tokens),
+      cacheRead: read,
+      cacheWrite5m: 0,
+      cacheWrite1h: 0,
+      ...reported(interaction.usage),
+    }
   }
   return reply
 }

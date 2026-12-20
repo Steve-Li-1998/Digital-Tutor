@@ -25,7 +25,6 @@ export const en: Dictionary = {
   接口类型: 'API type',
   'OpenAI 兼容（Chat Completions）': 'OpenAI-compatible (Chat Completions)',
   'OpenAI（Responses）': 'OpenAI (Responses)',
-  '{name}（暂未支持）': '{name} (not supported yet)',
   'Anthropic 的 Messages 接口，以及兼容它的网关。': "Anthropic's Messages API, and gateways compatible with it.",
   'OpenAI 的 Chat Completions 接口。OpenRouter、DeepSeek 等大多数其他服务也用这种格式。模型不支持推理时，请在模型选择器里关掉思考强度。':
     "OpenAI's Chat Completions API. Most other services, such as OpenRouter and DeepSeek, use this format too. If the model does not support reasoning, turn off the reasoning effort in the model picker.",
@@ -36,6 +35,12 @@ export const en: Dictionary = {
   '留空使用官方地址 {url}': 'Leave empty to use the official address {url}',
   '程序会在后面自动加上 {path}。': 'The app appends {path} automatically.',
   '程序会在后面自动加上 {path}。地址通常以 /v1 结尾。': 'The app appends {path} automatically. The address usually ends in /v1.',
+  '程序会在后面自动加上 {path}。地址通常以 /v1beta 结尾。': 'The app appends {path} automatically. The address usually ends in /v1beta.',
+  'Gemini（Interactions）': 'Gemini (Interactions)',
+  'Google 的 Interactions 接口，用于 Gemini 3 及以后的模型。对话不保存在 Google 一侧，每次请求都发送完整内容。':
+    "Google's Interactions API, for Gemini 3 and later models. The conversation is not kept on Google's side: every request sends all of it.",
+  'Gemini 由服务端自动缓存，至少保留 5 分钟，没有可以设置的开关和保留时间。重复的部分按约二十分之一的价格计费；Gemini 4 写入缓存约为正常输入价格的 1.25 倍。':
+    'Gemini caches automatically on the server, for at least 5 minutes; there is no switch or lifetime to set. The repeated parts are billed at about a twentieth of the price; with Gemini 4, writing to the cache costs about 1.25 times the normal input price.',
   '请求会原样发到这个地址，不做任何拼接。': 'Requests are sent to this address exactly as it is; nothing is appended.',
   'API Key': 'API key',
   保存后将清除: 'Will be cleared when saved',
@@ -231,7 +236,6 @@ export const de: Dictionary = {
   接口类型: 'API-Typ',
   'OpenAI 兼容（Chat Completions）': 'OpenAI-kompatibel (Chat Completions)',
   'OpenAI（Responses）': 'OpenAI (Responses)',
-  '{name}（暂未支持）': '{name} (noch nicht unterstützt)',
   'Anthropic 的 Messages 接口，以及兼容它的网关。': 'Die Messages-API von Anthropic und dazu kompatible Gateways.',
   'OpenAI 的 Chat Completions 接口。OpenRouter、DeepSeek 等大多数其他服务也用这种格式。模型不支持推理时，请在模型选择器里关掉思考强度。':
     'Die Chat-Completions-API von OpenAI. Auch die meisten anderen Dienste wie OpenRouter oder DeepSeek verwenden dieses Format. Unterstützt das Modell kein Reasoning, schalten Sie den Denkaufwand in der Modellauswahl aus.',
@@ -242,6 +246,12 @@ export const de: Dictionary = {
   '留空使用官方地址 {url}': 'Leer lassen für die offizielle Adresse {url}',
   '程序会在后面自动加上 {path}。': 'Das Programm hängt {path} automatisch an.',
   '程序会在后面自动加上 {path}。地址通常以 /v1 结尾。': 'Das Programm hängt {path} automatisch an. Die Adresse endet in der Regel auf /v1.',
+  '程序会在后面自动加上 {path}。地址通常以 /v1beta 结尾。': 'Das Programm hängt {path} automatisch an. Die Adresse endet in der Regel auf /v1beta.',
+  'Gemini（Interactions）': 'Gemini (Interactions)',
+  'Google 的 Interactions 接口，用于 Gemini 3 及以后的模型。对话不保存在 Google 一侧，每次请求都发送完整内容。':
+    'Die Interactions-API von Google, für Gemini 3 und neuere Modelle. Das Gespräch wird nicht bei Google gespeichert: Jede Anfrage sendet es vollständig.',
+  'Gemini 由服务端自动缓存，至少保留 5 分钟，没有可以设置的开关和保留时间。重复的部分按约二十分之一的价格计费；Gemini 4 写入缓存约为正常输入价格的 1.25 倍。':
+    'Gemini legt den Cache automatisch auf dem Server an, für mindestens 5 Minuten; es gibt weder Schalter noch Aufbewahrungsdauer einzustellen. Die wiederholten Teile werden mit etwa einem Zwanzigstel des Preises berechnet; bei Gemini 4 kostet das Schreiben in den Cache etwa das 1,25-Fache des normalen Eingabepreises.',
   '请求会原样发到这个地址，不做任何拼接。': 'Anfragen werden unverändert an diese Adresse gesendet; es wird nichts angehängt.',
   'API Key': 'API-Schlüssel',
   保存后将清除: 'Wird beim Speichern gelöscht',

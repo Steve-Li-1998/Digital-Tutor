@@ -193,6 +193,15 @@ describe('upgradeStore', () => {
     expect(readdirSync(old)).toHaveLength(2)
     expect(readdirSync(old).map((name) => readFileSync(join(old, name), 'utf8')).sort()).toEqual([text, other].sort())
   })
+  it('names the API of every reply as it is called from format 4 on', () => {
+    const reply = (api?: string): StoreRecord => ({ id: 'a', parent: null, at: 't', meta: { lane: 'trunk', page: 1, ...(api ? { api_type: api } : {}) }, raw: { role: 'assistant', content: [] } })
+    const page: StoreRecord = { id: 'u', parent: null, at: 't', meta: { lane: 'trunk', page: 1 }, raw: { role: 'user', content: 'p' } }
+    const head: StoreRecord = { type: 'head', page: 1, leaf: 'a', at: 't' }
+    const before = [{ ...header, version: 3 }, page, reply(), reply('anthropic'), reply('openai'), reply('openai-responses'), head]
+    expect(UPGRADES[3](before)).toEqual([
+      { ...header, version: 3 }, page, reply('anthropic-messages'), reply('anthropic-messages'), reply('openai-chat-completions'), reply('openai-responses'), head,
+    ])
+  })
   it('leaves files of formats 1 and 2, of this format and of later ones alone', () => {
     for (const version of [1, 2, 5, 6]) {
       const { path, text } = write(version)

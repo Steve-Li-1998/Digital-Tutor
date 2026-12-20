@@ -4,7 +4,7 @@ import type { CacheSettings, Delta, Effort, ImageAttachment, ReplyPart, ReplyUsa
 import type { NativeWeb } from './backend'
 import { NOTES_TOOL, REQUEST, TIME_TOOL, VIEW_PAGE_TOOL, isFetchTool, isSearchTool, isTimeTag } from './config'
 import { t } from './i18n'
-import { Stopped, Unsendable, apiOf, broken, citation, readReply, replyOf, type Call } from './replies'
+import { ApiFailure, Stopped, Unsendable, apiOf, broken, citation, readReply, replyOf, type Call } from './replies'
 import { roleOf } from './store'
 
 // Adapter between the provider-neutral tree in the store and the Claude API.
@@ -63,7 +63,7 @@ export function toRequest(chain: StoreLine[], native: NativeWeb = { search: true
   for (const line of chain) {
     const raw = line.raw as { role: string; content: unknown }
     if (raw.role === 'system') system = String(raw.content)
-    else if (raw.role === 'assistant' && (apiOf(line) !== 'anthropic' || usesMissingTool(raw, native))) {
+    else if (raw.role === 'assistant' && (apiOf(line) !== 'anthropic-messages' || usesMissingTool(raw, native))) {
       const reply = replyOf(line)
       const content: Anthropic.ContentBlockParam[] = [
         ...(reply.text ? [{ type: 'text' as const, text: reply.text }] : []),
@@ -238,7 +238,7 @@ const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01'
 /** What a finished call of one of the API's own tools does, as the stored reply will name it. */
 function ownActions(call: { name: string; json: string }): ToolAction[] {
   try {
-    return readReply('anthropic', { content: [{ type: 'server_tool_use', name: call.name, input: JSON.parse(call.json || '{}') }] }).web
+    return readReply('anthropic-messages', { content: [{ type: 'server_tool_use', name: call.name, input: JSON.parse(call.json || '{}') }] }).web
   } catch {
     return []
   }
@@ -370,6 +370,15 @@ export function classifyError(error: unknown): { code: FailureCode; message: str
   if (error instanceof Unsendable) return { code: error.code, message: error.message }
   if (error instanceof Stopped) return error.cause ? classifyError(error.cause) : { code: 'aborted', message: t('已取消') }
   if (error instanceof OpenAI.APIError) return classifyOpenAi(error)
+  if (error instanceof ApiFailure) {
+    if (error.status === 401) return { code: 'auth', message: withDetail(t('接口拒绝了这个密钥（401）'), error.message) }
+    if (error.status === 403) return { code: 'error', message: withDetail(t('密钥有效，但没有权限（403）'), error.message) }
+    if (error.status === 404) return { code: 'error', message: withDetail(t('接口返回 404，通常是模型名或接口地址不对'), error.message) }
+    if (error.status === 429) return { code: 'error', message: withDetail(t('请求过于频繁或额度不足（429）'), error.message) }
+    return { code: 'error', message: withDetail(t('接口错误 {status}', { status: error.status }), error.message) }
+  }
+  // What fetch says when it could not reach the address at all.
+  if (error instanceof TypeError && error.message === 'fetch failed') return { code: 'error', message: t('网络连接失败，请检查网络和接口地址后重试。') }
   if (error instanceof Anthropic.APIUserAbortError) return { code: 'aborted', message: t('已取消') }
   if (error instanceof Anthropic.AuthenticationError) {
     return { code: 'auth', message: withDetail(t('接口拒绝了这个密钥（401）'), apiDetail(error)) }
