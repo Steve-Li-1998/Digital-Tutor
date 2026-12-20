@@ -245,7 +245,8 @@ export class LocalMinerU {
     if (this.service && (this.service.child.exitCode !== null || this.service.port !== address.port || this.service.home !== home)) this.stopService()
     if (!this.service) {
       mkdirSync(paths.work, { recursive: true })
-      const child = spawn(paths.kit, ['api-server', '--host', '127.0.0.1', '--port', String(address.port), '--tier', TIER], {
+      // With its models loaded before it answers: loading them at the first task makes it deaf to what asks how that task is getting on.
+      const child = spawn(paths.kit, ['api-server', '--host', '127.0.0.1', '--port', String(address.port), '--tier', TIER, '--preload-models'], {
         env: this.env(home), cwd: paths.work, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       })
       const service = { child, home, port: address.port, said: '' }
