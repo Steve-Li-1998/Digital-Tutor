@@ -217,6 +217,12 @@ describe('streamInteraction', () => {
     const midway = endpoint([created, { event_type: 'error', error: { code: 'gateway_timeout', message: 'took too long' } }])
     expect(classifyError(await streamInteraction(makeGemini({ urlMode: 'base', url: '' }, 'KEY', midway.fetcher), args()).catch((e: unknown) => e)).message).toContain('took too long')
   })
+  it('says that the network failed when the address could not be reached', async () => {
+    const down = (async () => { throw new TypeError('fetch failed') }) as typeof fetch
+    const error = await streamInteraction(makeGemini({ urlMode: 'base', url: '' }, 'KEY', down), args()).catch((e: unknown) => e)
+    expect(classifyError(error).message).toContain('网络连接失败')
+    // The SDK tries a few times before it gives up.
+  }, 60_000)
 })
 
 describe('listModels', () => {

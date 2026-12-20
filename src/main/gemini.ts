@@ -129,7 +129,13 @@ export function interactionRequest(args: GeminiArgs): Record<string, unknown> {
 function failure(error: unknown): unknown {
   const said = error as { status?: unknown; statusCode?: unknown; error?: { error?: { message?: unknown }; message?: unknown } | null; message?: unknown } | null
   const status = typeof said?.status === 'number' ? said.status : typeof said?.statusCode === 'number' ? said.statusCode : null
-  if (status === null) return error
+  if (status === null) {
+    // The SDK wraps what fetch said when the address could not be reached, or the connection was lost.
+    for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
+      if (cause instanceof TypeError && (cause.message === 'fetch failed' || cause.message === 'terminated')) return cause
+    }
+    return error
+  }
   const message = said?.error?.error?.message ?? said?.error?.message ?? said?.message
   return new ApiFailure(status, typeof message === 'string' ? message : '')
 }

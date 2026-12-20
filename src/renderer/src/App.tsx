@@ -467,6 +467,9 @@ export function App() {
   const resume = (): void => {
     if (!doc) return
     gen.current.failed = false
+    // A page that failed while generation was paused left its notice: going on takes it away, as it does after any stop.
+    setGenError(null)
+    setStaleThinking((s) => (s === 'generation' ? null : s))
     setStopAtSegment(false)
     setPaused(false)
   }

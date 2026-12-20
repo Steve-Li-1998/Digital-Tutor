@@ -326,7 +326,7 @@ function PauseButton({ generated, numPages, segments, onPause, onPauseAfterSegme
   )
 }
 
-function Explain({ page, explanation, liveTrunk, generated, paused, pausing, generationStopped, onResume, canChangePages, onRemove, onExplainAgain, nextPage, skipped, onSkip }: Props) {
+function Explain({ page, explanation, liveTrunk, generated, paused, pausing, generationStopped, onResume, onRetry, canChangePages, onRemove, onExplainAgain, nextPage, skipped, onSkip }: Props) {
   // Keyed by page so one page's folded/unfolded thinking does not carry over to the next.
   if (explanation) return <Reply key={page} reply={explanation} actions={<CopyButton text={explanation.text} />} removal={<RemoveButton last={page === generated} disabled={!canChangePages} onRemove={onRemove} />} />
   if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming waiting={liveTrunk.summarizing && t('正在为{pages}生成概述，这一页的讲解排在它之后…', { pages: liveTrunk.summarizing })} />
@@ -369,11 +369,15 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, gen
       </div>
     )
   }
-  // Stopped on an error: the reason is in the notice above, and the way on is the button in the header.
+  // Stopped on an error: the reason is in the notice above, and the way on is here and in the header.
   if (generationStopped) {
     return (
       <div className="placeholder">
         <p>{t('讲解生成已中断，这一页还没有讲解。')}</p>
+        <button className="secondary" onClick={onRetry}>
+          <Icon name="play" size={13} />
+          {t('继续生成')}
+        </button>
         {skip}
       </div>
     )
