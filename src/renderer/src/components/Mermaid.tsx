@@ -1,3 +1,4 @@
+import katex from 'katex'
 import { useEffect, useId, useState } from 'react'
 import { t } from '../i18n'
 import { mermaidMath } from '../markdown'
@@ -35,7 +36,52 @@ async function draw(id: string, code: string): Promise<string> {
   const mermaid = await loadMermaid()
   const text = mermaidMath(code)
   await formulaFonts(text)
-  return (await mermaid.render(id, text)).svg
+  return withFormulaSources((await mermaid.render(id, text)).svg, text)
+}
+
+/**
+ * What KaTeX wrote of a formula for MathML, without the source it adds and the element that holds the two
+ * together, which Mermaid's cleaning takes out as well: the same for the same formula.
+ */
+function mathOf(formula: Element): string | null {
+  const math = formula.querySelector('.katex-mathml')?.cloneNode(true) as Element | undefined
+  if (!math) return null
+  for (const source of Array.from(math.querySelectorAll('annotation'))) source.remove()
+  for (const both of Array.from(math.querySelectorAll('semantics'))) both.replaceWith(...Array.from(both.childNodes))
+  return math.innerHTML
+}
+
+/**
+ * A drawn diagram with the source of each formula put back into it. Mermaid takes it out of what KaTeX
+ * wrote, and a formula marked in a diagram could then not be quoted or copied as LaTeX. The formulas of the
+ * diagram's text are set once more, in the way Mermaid has them set, and each one in the drawing gets the source of the one it
+ * is the same as. A formula in a label stands in its sentence, whatever KaTeX was told: it is marked as one.
+ */
+function withFormulaSources(svg: string, text: string): string {
+  const sources = Array.from(text.matchAll(/\$\$(.*?)\$\$/g), (match) => match[1])
+  if (sources.length === 0) return svg
+  const holder = document.createElement('template')
+  const withSource = new Map<string, Element>()
+  for (const tex of sources) {
+    try {
+      holder.innerHTML = katex.renderToString(tex, { throwOnError: true, displayMode: true, output: 'htmlAndMathml' }).replace(/\n/g, ' ')
+    } catch {
+      continue
+    }
+    const set = holder.content.querySelector('.katex')
+    const key = set && mathOf(set)
+    const math = set?.querySelector('.katex-mathml')
+    if (key && math) withSource.set(key, math)
+  }
+  holder.innerHTML = svg
+  for (const drawn of Array.from(holder.content.querySelectorAll('.katex'))) {
+    const key = mathOf(drawn)
+    const math = key ? withSource.get(key) : undefined
+    if (!math) continue
+    drawn.querySelector('.katex-mathml')?.replaceWith(math.cloneNode(true))
+    drawn.setAttribute('data-inline', '')
+  }
+  return holder.innerHTML
 }
 
 /**

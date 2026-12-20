@@ -11,8 +11,9 @@ const PIE_R = (R - 2.2) / 2
 const PIE_C = 2 * Math.PI * PIE_R
 
 /**
- * A line above the question box once the cached context has most likely gone, saying how long nothing was
- * asked here: the next request pays for all that came before at the full price again.
+ * A line above the question box once the cached context may have gone, saying how long nothing was asked
+ * here and how much the next request has to write again: what the last one read from the cache and wrote to
+ * it, where the API tells of that. What has been said since comes on top of it.
  */
 export function CacheNote({ settings, last }: { settings: CacheSettings; last: CacheActivity | null }) {
   const [now, setNow] = useState(() => Date.now())
@@ -24,7 +25,15 @@ export function CacheNote({ settings, last }: { settings: CacheSettings; last: C
     return () => window.clearInterval(timer)
   }, [last, settings.ttl])
   if (!settings.enabled || cacheStatus(last, settings.ttl, now).state !== 'expired' || !last) return null
-  return <p className="cache-note">{t('提示词缓存大概已过期（已空闲 {time}）。', { time: formatIdle(now - new Date(last.at).getTime()) })}</p>
+  const time = formatIdle(now - new Date(last.at).getTime())
+  const held = last.read + last.write
+  return (
+    <p className="cache-note">
+      {held > 0
+        ? t('提示词缓存可能已过期（已空闲 {time}），下次需要重新写入约 {tokens} tokens。', { time, tokens: formatTokens(held) })
+        : t('提示词缓存可能已过期（已空闲 {time}）。', { time })}
+    </p>
+  )
 }
 
 /**
@@ -48,7 +57,7 @@ export function CacheIndicator({ settings, last }: { settings: CacheSettings; la
   if (!settings.enabled) return null
 
   const tokens = (a: CacheActivity): string =>
-    t('这里上次的请求从缓存读取 {read} tokens，写入 {write}。', { read: formatTokens(a.read), write: formatTokens(a.write) })
+    t('这里上次的请求从缓存读取 {read} tokens，写入 {write}，共 {total}。', { read: formatTokens(a.read), write: formatTokens(a.write), total: formatTokens(a.read + a.write) })
   const tip =
     status.state === 'none'
       ? t('提示词缓存已开启，当前模型在这一页的位置还没有缓存。')

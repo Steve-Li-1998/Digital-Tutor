@@ -96,9 +96,10 @@ export function selectionToText(selected: Range): string {
   holder.append(range.cloneContents())
   for (const katex of Array.from(holder.querySelectorAll('.katex'))) {
     const tex = katex.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? ''
-    const display = katex.closest('.katex-display')
+    // A formula in a diagram's label is set as a display formula, and stands in its sentence all the same.
+    const display = katex.hasAttribute('data-inline') ? null : katex.closest('.katex-display')
     const source = display ? '\n$$\n' + tex.trim() + '\n$$\n' : '$' + tex + '$'
-    ;(display ?? katex).replaceWith(document.createTextNode(source))
+    ;(katex.closest('.katex-display') ?? katex).replaceWith(document.createTextNode(source))
   }
   // innerText needs the node to be laid out to keep line breaks between blocks.
   holder.style.cssText = 'position:fixed;left:-99999px;top:0;width:600px;white-space:pre-wrap;'

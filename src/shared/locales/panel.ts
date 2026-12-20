@@ -183,8 +183,8 @@ export const en: Dictionary = {
     'Click “Edit” to write them yourself, or ask the AI in the question box below to take notes for you, for example “Write the key points of this page into the notes”.',
 
   // The prompt-cache clock.
-  '这里上次的请求从缓存读取 {read} tokens，写入 {write}。':
-    'The last request from here read {read} tokens from the cache and wrote {write}.',
+  '这里上次的请求从缓存读取 {read} tokens，写入 {write}，共 {total}。':
+    'The last request from here read {read} tokens from the cache and wrote {write}, {total} in all.',
   '提示词缓存已开启，当前模型在这一页的位置还没有缓存。':
     'Prompt caching is on; the model in use has nothing cached at this page yet.',
   '缓存有效，约 {time}后过期。{tokens}': 'The cache is alive and expires in about {time}. {tokens}',
@@ -194,7 +194,9 @@ export const en: Dictionary = {
   '{days} 天 {hours} 小时': '{days}d {hours}h',
   '{hours} 小时 {minutes} 分': '{hours}h {minutes}m',
   '{minutes} 分': '{minutes}m',
-  '提示词缓存大概已过期（已空闲 {time}）。': 'Prompt cache likely expired (idle {time}).',
+  '提示词缓存可能已过期（已空闲 {time}）。': 'Prompt cache may have expired (idle {time}).',
+  '提示词缓存可能已过期（已空闲 {time}），下次需要重新写入约 {tokens} tokens。':
+    'Prompt cache may have expired (idle {time}); the next request has to write about {tokens} tokens again.',
   '{seconds} 秒': '{seconds} s',
 
   // Images, links, code and diagrams.
@@ -399,8 +401,8 @@ export const de: Dictionary = {
     'Klicken Sie auf „Bearbeiten“, um selbst zu schreiben, oder bitten Sie die KI unten im Fragefeld, für Sie mitzuschreiben, zum Beispiel: „Schreib die Kernpunkte dieser Seite in die Notizen“.',
 
   // The prompt-cache clock.
-  '这里上次的请求从缓存读取 {read} tokens，写入 {write}。':
-    'Die letzte Anfrage von hier hat {read} Tokens aus dem Cache gelesen und {write} geschrieben.',
+  '这里上次的请求从缓存读取 {read} tokens，写入 {write}，共 {total}。':
+    'Die letzte Anfrage von hier hat {read} Tokens aus dem Cache gelesen und {write} geschrieben, zusammen {total}.',
   '提示词缓存已开启，当前模型在这一页的位置还没有缓存。':
     'Prompt-Caching ist aktiv; das verwendete Modell hat an dieser Seite noch nichts zwischengespeichert.',
   '缓存有效，约 {time}后过期。{tokens}': 'Der Cache ist gültig und läuft in etwa {time} ab. {tokens}',
@@ -410,7 +412,9 @@ export const de: Dictionary = {
   '{days} 天 {hours} 小时': '{days} T. {hours} Std.',
   '{hours} 小时 {minutes} 分': '{hours} Std. {minutes} Min.',
   '{minutes} 分': '{minutes} Min.',
-  '提示词缓存大概已过期（已空闲 {time}）。': 'Der Prompt-Cache ist wahrscheinlich abgelaufen (seit {time} ungenutzt).',
+  '提示词缓存可能已过期（已空闲 {time}）。': 'Der Prompt-Cache ist möglicherweise abgelaufen (seit {time} ungenutzt).',
+  '提示词缓存可能已过期（已空闲 {time}），下次需要重新写入约 {tokens} tokens。':
+    'Der Prompt-Cache ist möglicherweise abgelaufen (seit {time} ungenutzt); die nächste Anfrage muss etwa {tokens} Tokens neu schreiben.',
   '{seconds} 秒': '{seconds} Sek.',
 
   // Images, links, code and diagrams.
