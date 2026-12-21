@@ -13,7 +13,7 @@ const merge = (pick: (part: { en: Dictionary; de: Dictionary }) => Dictionary): 
 
 /** The dictionary of each language. Chinese has none: it is what the source is written in. */
 export const dictionaries: Record<Locale, Dictionary | null> = {
-  zh: null,
+  'zh-Hans': null,
   en: merge((part) => part.en),
   de: merge((part) => part.de),
 }

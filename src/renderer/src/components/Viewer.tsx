@@ -330,7 +330,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
         ? translation.busy ? t('正在翻译这一页…') : t('翻译这一页')
         : paired
           ? t('左边是原文，右边是译文（按住 Ctrl 点击某一段，可以只切换那一段）')
-          : showTranslated ? t('显示原文（按住 Ctrl 点击某一段，可以只切换那一段）') : t('显示译文')
+          : showTranslated ? t('显示原文（按住 Ctrl 点击某一段，可以只切换那一段）') : t('显示译文（按住 Ctrl 点击某一段，可以只切换那一段）')
 
   const commitDraft = (): void => {
     const n = Number.parseInt(draft, 10)
@@ -482,8 +482,9 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
             <canvas ref={canvasRef} />
             <div className="textLayer" ref={textRef} />
             {readLines.length > 0 && known && width > 0 && <ReadTextLayer lines={readLines} width={width} height={width / shape.ratio} />}
-            {!paired && has && showTranslated && known && coloured && blocks && translated && width > 0 && (
-              <TranslationLayer key={page} blocks={blocks} translated={translated} colours={coloured} height={width / shape.ratio} />
+            {!paired && has && known && coloured && blocks && translated && width > 0 && (
+              // There while the original is shown too: a block of it can still be turned to its translation.
+              <TranslationLayer key={`${page}-${showTranslated}`} original={!showTranslated} blocks={blocks} translated={translated} colours={coloured} height={width / shape.ratio} />
             )}
             {mark}
           </div>

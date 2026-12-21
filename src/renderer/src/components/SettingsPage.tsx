@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { CACHE_TTLS, fitCache } from '../../../shared/cache'
-import { LANGUAGE_NAMES, LOCALES, type LocaleSetting } from '../../../shared/i18n'
+import { EXPLAIN_LANGUAGES, LANGUAGE_NAMES, LOCALES, type LocaleSetting } from '../../../shared/i18n'
 import { t } from '../i18n'
 import { moved } from '../order'
 import type { ApiType, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings, MinerUSettings, LocalMinerUState } from '../../../shared/types'
@@ -76,6 +76,9 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [pagePrompt, setPagePrompt] = useState('')
   const [translationPrompt, setTranslationPrompt] = useState('')
   const [localeSetting, setLocaleSetting] = useState<LocaleSetting>('system')
+  const [explainLanguage, setExplainLanguage] = useState('')
+  // A language that is not among those listed is written by hand.
+  const [explainOther, setExplainOther] = useState(false)
   const [generation, setGeneration] = useState<GenerationSettings>({ mode: 'all', ahead: 3, autoStart: false })
   const [summary, setSummary] = useState<SummarySettings>({ enabled: true, every: 30, keep: 3 })
   const [web, setWeb] = useState<WebSettings>({ search: 'off', maxResults: 5, fetch: false })
@@ -125,6 +128,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       setMineruKey(undefined)
       setMineruLocalKey(undefined)
       setLocaleSetting(loaded.locale)
+      setExplainLanguage(loaded.explainLanguage)
+      setExplainOther(loaded.explainLanguage !== '' && !EXPLAIN_LANGUAGES.includes(loaded.explainLanguage))
       setGeneration(loaded.generation)
       setSummary(loaded.summary)
       setWeb(loaded.web)
@@ -220,6 +225,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       pagePrompt,
       translationPrompt,
       locale: localeSetting,
+      explainLanguage,
       generation,
       summary,
       web,
@@ -274,7 +280,43 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               ))}
             </select>
             <small className="muted">
-              {t('保存后生效。提示词里的 {language} 会换成这种语言的名字，所以默认情况下模型也用它来讲解；想让讲解固定用另一种语言，把提示词里的 {language} 直接改成那种语言。')}
+              {t('保存后生效。讲解用哪种语言在下面单独选择。')}
+            </small>
+          </label>
+        </section>
+
+        <section className="settings-section">
+          <h2>{t('讲解语言')}</h2>
+          <label className="field">
+            <select
+              value={explainOther ? 'other' : explainLanguage}
+              onChange={(e) => {
+                const other = e.target.value === 'other'
+                setExplainOther(other)
+                setExplainLanguage(other ? '' : e.target.value)
+              }}
+              aria-label={t('讲解语言')}
+            >
+              <option value="">{t('跟随界面语言')}</option>
+              {EXPLAIN_LANGUAGES.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+              <option value="other">{t('其他…')}</option>
+            </select>
+            {explainOther && (
+              <input
+                type="text"
+                value={explainLanguage}
+                maxLength={40}
+                placeholder={t('语言的名字，例如 日本語')}
+                aria-label={t('讲解语言')}
+                onChange={(e) => setExplainLanguage(e.target.value)}
+              />
+            )}
+            <small className="muted">
+              {t('保存后对之后的请求生效，已经生成的讲解不会改变。提示词里的 {language} 会换成这种语言的名字；课件也翻译成这种语言。')}
             </small>
           </label>
         </section>
@@ -766,7 +808,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
             </div>
             <textarea id="translation-prompt" rows={8} value={translationPrompt} onChange={(e) => setTranslationPrompt(e.target.value)} />
             <small className="muted">
-              {withParts(t('{language} 会换成界面语言的名字。想固定译成某种语言，把它改成那种语言即可。译文按界面语言分别保存，换一种语言不会丢掉之前的译文。修改只影响之后翻译的页。'), {
+              {withParts(t('{language} 会换成讲解语言的名字。译文按讲解语言分别保存，换一种语言不会丢掉之前的译文。修改只影响之后翻译的页。'), {
                 language: <code>{'{language}'}</code>,
               })}
             </small>
@@ -796,7 +838,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
             </div>
             <textarea id="page-prompt" rows={3} value={pagePrompt} onChange={(e) => setPagePrompt(e.target.value)} />
             <small className="muted">
-              {withParts(t('可以使用 {page}（当前页码）、{total}（总页数）和 {language}（界面语言的名字）。'), {
+              {withParts(t('可以使用 {page}（当前页码）、{total}（总页数）和 {language}（讲解语言的名字）。'), {
                 page: <code>{'{page}'}</code>,
                 total: <code>{'{total}'}</code>,
                 language: <code>{'{language}'}</code>,

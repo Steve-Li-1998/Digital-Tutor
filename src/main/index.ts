@@ -16,7 +16,7 @@ import { Untranslated, saveAnalysis, translatePage, translationState } from './t
 import { MINERU_URL, analyse, analyseLocal } from './mineru'
 import { LocalMinerU, defaultMinerUHome } from './mineruLocal'
 import { SettingsStore, type SecretStore, type StoredProfile } from './settings'
-import { LANGUAGE_NAMES } from '../shared/i18n'
+import { LANGUAGE_NAMES, languageKey } from '../shared/i18n'
 import { locale, setLocale, t } from './i18n'
 import { UsageLog, recordOf } from './usage'
 import { applyChoice, choiceOf, type Choice, pdfArgument, pdfKey } from './windows'
@@ -135,10 +135,15 @@ const noModel = async (pane: Pane): Promise<{ ok: false; code: 'error'; message:
   return problem ? { ok: false, code: 'error', message: problem } : null
 }
 
+/**
+ * The name of the language explanations and translations are written in, which is what `{language}` in the
+ * prompts stands for: the one the reader chose, and else that of the interface.
+ */
+const contentLanguage = (): string => settings.get().explainLanguage || LANGUAGE_NAMES[locale()]
+
 function runConfig(pane: Pane): RunConfig {
   const { systemPrompt, pagePrompt, summary, web } = settings.get()
-  // `{language}` in the prompts is the language of the interface: a reader who wants another writes it there.
-  const language = LANGUAGE_NAMES[locale()]
+  const language = contentLanguage()
   // The search tool is only offered when there is a key to search with.
   const provider = web.search === 'off' || web.search === 'native' ? null : web.search
   const searchKey = provider && settings.searchKey(provider)
@@ -291,7 +296,7 @@ function registerIpc(): void {
   ipcMain.handle('translation', (e): ApiResult<TranslationState> => {
     const session = paneOf(e)?.session
     if (!session) return noSession()
-    return { ok: true, value: translationState(session.pdfPath, locale()) }
+    return { ok: true, value: translationState(session.pdfPath, languageKey(contentLanguage())) }
   })
 
   ipcMain.handle('analyseLayout', async (e, args: { numPages: number }): Promise<ApiResult<TranslationState>> => {
@@ -334,7 +339,7 @@ function registerIpc(): void {
       }
       // Another PDF was opened in this window meanwhile: the layout still belongs to the one it was made for.
       saveAnalysis(pdfPath, archive)
-      return { ok: true, value: translationState(pdfPath, locale()) }
+      return { ok: true, value: translationState(pdfPath, languageKey(contentLanguage())) }
     } catch (error) {
       if (running.signal.aborted) return { ok: false, code: 'aborted', message: t('已取消解析。') }
       return failure(error)
@@ -371,9 +376,9 @@ function registerIpc(): void {
         getClient(pane),
         {
           pdfPath: pane.session.pdfPath, page: args.page, imageBase64: args.imageBase64, model,
-          // Translated into the language of the interface, unless the reader's prompt names another: either way
-          // the translation is kept under the language of the interface.
-          prompt: fillTranslationPrompt(settings.get().translationPrompt, LANGUAGE_NAMES[locale()]), locale: locale(),
+          // Translated into the language of the explanations, unless the reader's prompt names another: either
+          // way the translation is kept under that language.
+          prompt: fillTranslationPrompt(settings.get().translationPrompt, contentLanguage()), locale: languageKey(contentLanguage()),
           // Putting sentences into another language takes little thought, whatever the explanations are given.
           effort: effortEnabled && effort ? 'low' : null,
           cache, signal: gone.signal, onUsage: (used, usage) => usageLog.add(recordOf(used, usage)),

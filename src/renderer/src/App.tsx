@@ -813,7 +813,7 @@ export function App() {
   // when it changes, so no text of the language before is left standing.
   const language = setLocale(settings?.locale)
 
-  // The pages translated so far are kept by language: with another language of the interface, others count.
+  // The pages translated so far are kept by language: with another language of the explanations, others count.
   const openPdf = doc?.pdfPath
   useEffect(() => {
     if (!openPdf) return
@@ -821,7 +821,7 @@ export function App() {
     void window.tutor.translation().then((found) => {
       if (found.ok && seq === docSeq.current) setTranslation(found.value)
     })
-  }, [language, openPdf])
+  }, [language, settings?.explainLanguage, openPdf])
 
   // What waits for the reader to act. The column of explanations says it; with that column put away it is
   // said over the PDF, and with the window behind others by a notification of the system.

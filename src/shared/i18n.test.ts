@@ -1,15 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { resolveLocale, translate } from './i18n'
+import { languageKey, resolveLocale, translate } from './i18n'
 import { dictionaries } from './locales'
 
 describe('resolveLocale', () => {
   it('takes the language that was chosen, and otherwise follows the computer', () => {
     expect(resolveLocale('de', 'zh-CN')).toBe('de')
     expect(resolveLocale('system', 'de-AT')).toBe('de')
-    expect(resolveLocale('system', 'zh-TW')).toBe('zh')
+    expect(resolveLocale('system', 'zh-TW')).toBe('zh-Hans')
+    // What Chinese was called before is still read.
+    expect(resolveLocale('zh', 'en-US')).toBe('zh-Hans')
+    expect(resolveLocale('zh-Hans', 'en-US')).toBe('zh-Hans')
     expect(resolveLocale('system', 'fr-FR')).toBe('en')
-    expect(resolveLocale(undefined, undefined)).toBe('zh')
+    expect(resolveLocale(undefined, undefined)).toBe('zh-Hans')
     expect(resolveLocale('xx', 'en-US')).toBe('en')
+  })
+})
+
+describe('languageKey', () => {
+  it('is the code of a language that has one, and else its name as a file may be called', () => {
+    expect(languageKey('简体中文')).toBe('zh-Hans')
+    expect(languageKey('繁體中文')).toBe('zh-Hant')
+    expect(languageKey('Deutsch')).toBe('de')
+    expect(languageKey('日本語')).toBe('日本語')
+    expect(languageKey('Português (Brasil)')).toBe('Português_(Brasil)')
+    expect(languageKey('../a:b')).toBe('a_b')
+    expect(languageKey('...')).toBe('other')
   })
 })
 

@@ -34,6 +34,7 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     pagePrompt: 'page {page}/{total}',
     translationPrompt: 'into {language}',
     locale: 'system',
+    explainLanguage: '',
     generation: { mode: 'ahead', ahead: 3, autoStart: true },
     summary: { enabled: true, every: 40, keep: 0 },
     web: { search: 'off', maxResults: 5, fetch: false },
@@ -70,6 +71,11 @@ describe('normalize', () => {
     expect(normalize({}).locale).toBe('system')
     expect(normalize({ locale: 'de' }).locale).toBe('de')
     expect(normalize({ locale: 'klingon' }).locale).toBe('system')
+    expect(normalize({ locale: 'zh' }).locale).toBe('zh-Hans')
+    // The language of the explanations: the interface's when none is named, and a name of one line.
+    expect(normalize({}).explainLanguage).toBe('')
+    expect(normalize({ explainLanguage: '  日本語\n ' }).explainLanguage).toBe('日本語')
+    expect(normalize({ explainLanguage: 7 }).explainLanguage).toBe('')
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Mermaid')
     expect(DEFAULT_SYSTEM_PROMPT).not.toContain('当前时间')
   })

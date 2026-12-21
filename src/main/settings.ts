@@ -4,7 +4,7 @@ import type {
   ApiProfile, ApiType, Effort, GenerationSettings, SearchProvider, SummarySettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings } from '../shared/types'
 import { API_TYPES, EFFORTS, apiTypeOf } from '../shared/types'
 import { fitCache } from '../shared/cache'
-import { LOCALES, type Locale, type LocaleSetting } from '../shared/i18n'
+import { knownLocale, type LocaleSetting } from '../shared/i18n'
 import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT } from './config'
 import { t } from './i18n'
 import { defaultMinerUHome } from './mineruLocal'
@@ -24,6 +24,7 @@ export interface StoredSettings {
   activeProfileId: string
   systemPrompt: string
   locale: LocaleSetting
+  explainLanguage: string
   pagePrompt: string
   translationPrompt: string
   generation: GenerationSettings
@@ -60,6 +61,7 @@ export function defaultSettings(): StoredSettings {
     activeProfileId: id,
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     locale: 'system',
+    explainLanguage: '',
     pagePrompt: DEFAULT_PAGE_PROMPT,
     translationPrompt: DEFAULT_TRANSLATION_PROMPT,
     // Nothing is generated (and nothing is spent) until the reader presses start, unless they opt in.
@@ -123,7 +125,9 @@ export function normalize(raw: unknown): StoredSettings {
     systemPrompt: text(input.systemPrompt).trim() ? text(input.systemPrompt) : base.systemPrompt,
     pagePrompt: text(input.pagePrompt).trim() ? text(input.pagePrompt) : base.pagePrompt,
     translationPrompt: text(input.translationPrompt).trim() ? text(input.translationPrompt) : base.translationPrompt,
-    locale: LOCALES.includes(input.locale as Locale) ? (input.locale as Locale) : 'system',
+    locale: knownLocale(input.locale) ?? 'system',
+    // A name, written into a sentence of the prompt: one line, and not a text of its own.
+    explainLanguage: text(input.explainLanguage).replace(/\s+/g, ' ').trim().slice(0, 40),
     generation: {
       mode: generation.mode === 'ahead' ? 'ahead' : 'all',
       ahead: Number.isFinite(ahead) ? Math.min(50, Math.max(0, ahead)) : base.generation.ahead,

@@ -397,8 +397,13 @@ export interface Settings {
   pagePrompt: string
   /** What a page is translated with. `{language}` stands for the language to translate into. */
   translationPrompt: string
-  /** The interface's language. Its name is also what `{language}` in the prompts stands for. */
+  /** The interface's language. */
   locale: LocaleSetting
+  /**
+   * The name of the language explanations are written in: what `{language}` in the system prompt and the
+   * page prompt stands for. Empty: the interface's language.
+   */
+  explainLanguage: string
   generation: GenerationSettings
   summary: SummarySettings
   web: WebSettings

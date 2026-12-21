@@ -91,7 +91,7 @@ export const en: Dictionary = {
   '勾选后，点翻译时如果上面的地址没有服务在运行，应用会从这个文件夹启动它，并在退出时关掉。不勾选则要你自己启动（{command}）。': 'When ticked and no service is running at the address above, the app starts it from this folder when you translate, and stops it when the app quits. Otherwise you start it yourself ({command}).',
   '服务密钥（可不填）': 'Key of the service (optional)',
   只有启动服务时设了密钥才需要: 'Only needed if the service was started with a key',
-  '{language} 会换成界面语言的名字。想固定译成某种语言，把它改成那种语言即可。译文按界面语言分别保存，换一种语言不会丢掉之前的译文。修改只影响之后翻译的页。': '{language} is replaced by the name of the interface language. To always translate into one language, write that language in its place. Translations are kept apart by interface language, so changing the language loses none of them. A change only affects pages translated afterwards.',
+  '{language} 会换成讲解语言的名字。译文按讲解语言分别保存，换一种语言不会丢掉之前的译文。修改只影响之后翻译的页。': '{language} is replaced by the name of the explanation language. Translations are kept apart by that language, so changing it loses none of them. A change only affects pages translated afterwards.',
   '翻译会把译文盖在课件原来的位置上。为此要先知道每段文字在页面上的位置，这一步由 MinerU 完成。': 'A translation is laid over the slides where the original stands. For that the place of every piece of text on the page has to be known, which MinerU finds out.',
   'MinerU 令牌': 'MinerU token',
   '在 mineru.net 的 API 管理页申请': 'From the API page at mineru.net',
@@ -162,8 +162,8 @@ export const en: Dictionary = {
   系统提示词: 'System prompt',
   恢复默认: 'Restore default',
   '用户提示词（每页随截图一起发送）': 'User prompt (sent with the screenshot of each page)',
-  '可以使用 {page}（当前页码）、{total}（总页数）和 {language}（界面语言的名字）。':
-    'You can use {page} (the current page number), {total} (the number of pages) and {language} (the name of the interface language).',
+  '可以使用 {page}（当前页码）、{total}（总页数）和 {language}（讲解语言的名字）。':
+    'You can use {page} (the current page number), {total} (the number of pages) and {language} (the name of the explanation language).',
 
   // Usage statistics
   '1月': 'Jan',
@@ -301,7 +301,7 @@ export const de: Dictionary = {
   '勾选后，点翻译时如果上面的地址没有服务在运行，应用会从这个文件夹启动它，并在退出时关掉。不勾选则要你自己启动（{command}）。': 'Ist dies angehakt und läuft unter der Adresse oben kein Dienst, startet die App ihn beim Übersetzen aus diesem Ordner und beendet ihn, wenn sie geschlossen wird. Sonst starten Sie ihn selbst ({command}).',
   '服务密钥（可不填）': 'Schlüssel des Dienstes (optional)',
   只有启动服务时设了密钥才需要: 'Nur nötig, wenn der Dienst mit einem Schlüssel gestartet wurde',
-  '{language} 会换成界面语言的名字。想固定译成某种语言，把它改成那种语言即可。译文按界面语言分别保存，换一种语言不会丢掉之前的译文。修改只影响之后翻译的页。': '{language} wird durch den Namen der Oberflächensprache ersetzt. Um immer in eine bestimmte Sprache zu übersetzen, schreiben Sie diese Sprache an seine Stelle. Übersetzungen werden nach Oberflächensprache getrennt gespeichert; ein Wechsel der Sprache löscht keine davon. Eine Änderung wirkt nur auf danach übersetzte Seiten.',
+  '{language} 会换成讲解语言的名字。译文按讲解语言分别保存，换一种语言不会丢掉之前的译文。修改只影响之后翻译的页。': '{language} wird durch den Namen der Sprache der Erklärungen ersetzt. Übersetzungen werden nach dieser Sprache getrennt gespeichert; ein Wechsel löscht keine davon. Eine Änderung wirkt nur auf danach übersetzte Seiten.',
   '翻译会把译文盖在课件原来的位置上。为此要先知道每段文字在页面上的位置，这一步由 MinerU 完成。': 'Eine Übersetzung wird an der Stelle des Originals über die Folien gelegt. Dazu muss bekannt sein, wo jeder Textabschnitt auf der Seite steht; das ermittelt MinerU.',
   'MinerU 令牌': 'MinerU-Token',
   '在 mineru.net 的 API 管理页申请': 'Auf der API-Seite von mineru.net erhältlich',
@@ -372,8 +372,8 @@ export const de: Dictionary = {
   系统提示词: 'System-Prompt',
   恢复默认: 'Standard wiederherstellen',
   '用户提示词（每页随截图一起发送）': 'Benutzer-Prompt (wird mit dem Screenshot jeder Seite gesendet)',
-  '可以使用 {page}（当前页码）、{total}（总页数）和 {language}（界面语言的名字）。':
-    'Sie können {page} (die aktuelle Seitenzahl), {total} (die Gesamtzahl der Seiten) und {language} (den Namen der Oberflächensprache) verwenden.',
+  '可以使用 {page}（当前页码）、{total}（总页数）和 {language}（讲解语言的名字）。':
+    'Sie können {page} (die aktuelle Seitenzahl), {total} (die Gesamtzahl der Seiten) und {language} (den Namen der Sprache der Erklärungen) verwenden.',
 
   // Usage statistics
   '1月': 'Jan',

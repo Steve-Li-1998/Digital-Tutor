@@ -5,7 +5,7 @@ import { dictionaries } from '../../shared/locales'
 // changes; the app then draws itself anew (see `App`), so every text is looked up again.
 
 // Chinese until `setLocale` is called: that is what the texts are written in, and what tests read.
-let current: Locale = 'zh'
+let current: Locale = 'zh-Hans'
 
 export function setLocale(setting: unknown): Locale {
   current = resolveLocale(setting, navigator.language)

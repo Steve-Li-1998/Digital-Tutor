@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type { LayoutBlock, PageLayout } from '../shared/layout'
+import { FORMER_LOCALES } from '../shared/i18n'
 import { fileFor, ready } from './files'
 import { layoutIn } from './mineru'
 import type { TranslationState } from '../shared/types'
@@ -16,11 +17,25 @@ import type { CacheSettings, Effort, ReplyUsage } from '../shared/types'
 // model is sent with the explanations: a translation is asked for in a request of its own.
 
 /**
- * The pages of a PDF translated into one language: `translation.zh.json`, say, in the folder kept for it. Each
+ * The pages of a PDF translated into one language: `translation.zh-Hans.json`, say, in the folder kept for it. Each
  * language has a file of its own, so going from one to another and back loses nothing.
  */
 export function translationPathFor(pdfPath: string, locale: string): string {
   return fileFor(pdfPath, `translation.${locale}.json`)
+}
+
+/**
+ * The file that holds the translation into `locale` now: the one named for it, or else one named as the
+ * language was called before. Such a one is read as it is, and takes its new name when it is next written.
+ */
+function translationHeld(pdfPath: string, locale: string): string {
+  const path = translationPathFor(pdfPath, locale)
+  if (existsSync(path)) return path
+  for (const [former, now] of Object.entries(FORMER_LOCALES)) {
+    const old = translationPathFor(pdfPath, former)
+    if (now === locale && existsSync(old)) return old
+  }
+  return path
 }
 
 /** MinerU's analysis of a PDF: `mineru.zip` in the folder kept for it, the archive as the service gave it. */
@@ -83,7 +98,7 @@ export function translationState(pdfPath: string, locale: string): TranslationSt
   const layout = layoutFor(pdfPath)
   if (!layout) return { layout: null, pages: {} }
   const pages: TranslationState['pages'] = {}
-  for (const [page, translated] of Object.entries(read(translationPathFor(pdfPath, locale)).pages)) {
+  for (const [page, translated] of Object.entries(read(translationHeld(pdfPath, locale)).pages)) {
     if (translated?.of === fingerprint(layout[Number(page) - 1])) pages[Number(page)] = translated.blocks
   }
   return { layout, pages }
@@ -91,6 +106,9 @@ export function translationState(pdfPath: string, locale: string): TranslationSt
 
 function savePage(pdfPath: string, locale: string, page: number, translated: TranslatedPage): void {
   const path = translationPathFor(pdfPath, locale)
+  const held = translationHeld(pdfPath, locale)
+  // Named as the language was called before: renamed, so the PDF never has its translation in two files.
+  if (held !== path) renameSync(held, path)
   const file = read(path)
   file.pages[String(page)] = translated
   writeFileSync(ready(path), JSON.stringify(file))

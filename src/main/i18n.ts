@@ -4,7 +4,7 @@ import { dictionaries } from '../shared/locales'
 // The language of what the main process says to the reader: error messages and the like. What it says to
 // the model (prompts, tool descriptions, what a tool returns) is not translated.
 
-let current: Locale = 'zh'
+let current: Locale = 'zh-Hans'
 
 /** Called when the settings are read or saved. `system`: the computer's language tag. */
 export function setLocale(setting: unknown, system: string | undefined): Locale {

@@ -10,14 +10,16 @@ interface Props {
   colours: Record<string, BlockColours>
   /** The height the page is drawn at, in CSS pixels. */
   height: number
+  /** The page is shown as it was written: a block shows its translation only once it is turned. */
+  original?: boolean
 }
 
 /**
  * The translation, laid over the page block by block: each covers its original and is written in its place,
  * in its colours and about its size. Ctrl+click on a block puts its original back, and the translation again.
  */
-export function TranslationLayer({ blocks, translated, colours, height }: Props) {
-  // The blocks the reader turned back to the original. Forgotten with the page.
+export function TranslationLayer({ blocks, translated, colours, height, original: page = false }: Props) {
+  // The blocks the reader turned the other way than the page is shown. Forgotten with the page.
   const [original, setOriginal] = useState<ReadonlySet<string>>(new Set())
   const [ctrl, setCtrl] = useState(false)
 
@@ -69,7 +71,7 @@ export function TranslationLayer({ blocks, translated, colours, height }: Props)
             colours={colours[block.id]}
             lineHeight={lineHeights[index] * height}
             height={height}
-            original={original.has(block.id)}
+            original={original.has(block.id) !== page}
             onToggle={() => toggle(block.id)}
           />
         )
