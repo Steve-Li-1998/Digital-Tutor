@@ -1,0 +1,37 @@
+# Digital Tutor
+
+English | [简体中文](README.zh-Hans.md)
+
+PDF courseware on the left, AI explanation on the right. Digital Tutor is a desktop app that reads lecture slides with you, one page at a time. Turn to a page and the model looks at it and explains it; ask about whatever is unclear, and the question is about the page you are on.
+
+## Features
+
+- **Page-by-page explanations**: what each page says, why it matters, and how it ties to what came before. Every symbol in a formula is explained, and you are told how to read the charts. Explain the whole PDF at once, or only the next few pages ahead of you. Nothing is generated, and nothing is spent, until you press start.
+- **Questions about a page**: every page has its own thread of questions. Select a passage of an explanation to quote it in a question.
+- **Long courseware**: when a PDF is long, the earlier pages are condensed into short summaries, so a request need not carry every page. When the model needs the details, it looks at the page again by itself.
+- **Notes**: every PDF has a Markdown notes file. Edit it yourself, or have the model organise it: each change the model makes is shown to you and written only once you approve it. Page links in the notes jump to the page.
+- **Translating the slides**: [MinerU](https://mineru.net) reads the layout of the pages, and the translated text is laid over the original where it stood. Switch back to the original at any time. Use MinerU's online service, or run it on your own computer.
+- **Web access** (optional): the model's own search, or Tavily or Brave, and the model can read web pages. Answers cite their sources.
+- **Several providers**: the Anthropic Messages, OpenAI Chat Completions, OpenAI Responses and Gemini Interactions APIs. Keep several profiles, each with its own endpoint, so compatible gateways work too. Prompt caching is supported; token usage is counted, and the cost of each answer is estimated from Anthropic's list prices.
+- **Interface languages**: English, Deutsch and 简体中文. The language of the explanations is set apart from the interface's.
+- **Your own prompts**: the system prompt, the prompt sent with each page and the translation prompt can all be changed in the settings.
+
+## Installation
+
+Download the Windows installer (`.exe`) from [Releases](https://github.com/Steve-Li-1998/Digital-Tutor/releases). Only Windows x64 is available for now.
+
+On first start, enter the API you use and its key in the settings, and you are ready.
+
+## Where your data is kept
+
+- **API keys**: in the operating system's credential store, never in a file.
+- **Settings and usage records**: in the app's user data folder (`settings.json`, `usage.jsonl`).
+- **Explanations and notes of each PDF**: in a `.tutor/<name of the PDF>/` folder beside the PDF. For `C:/course/Lecture 3.pdf` that is `C:/course/.tutor/Lecture 3/`. The notes are a plain `notes.md` that any editor opens.
+
+Images of the pages are sent to the model provider you choose. The whole PDF is uploaded to MinerU only when you use MinerU's online service.
+
+## License
+
+Copyright (C) 2026 Hao Li
+
+This program is released under the [GNU Affero General Public License, version 3](LICENSE) (version 3 only, AGPL-3.0-only); see [COPYRIGHT](COPYRIGHT). The third-party software distributed with it, and the licenses it comes under, are listed in `THIRD-PARTY-LICENSES.txt`, which is written when the app is packaged.
