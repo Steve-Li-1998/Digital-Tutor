@@ -5,13 +5,14 @@ import { HtmlDemo, htmlDocumentIn } from './HtmlDemo'
 import { Icon } from './Icon'
 import ReactMarkdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
+import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import type { Source } from '../../../shared/types'
 import { PageLinkContext, pageOfLink } from '../pageLink'
 import { t } from '../i18n'
 import { siteName, urlKey } from '../../../shared/citations'
-import { normalizeMath, splitLooseStrong, splitUnfinishedMath, withoutUnfinishedLink } from '../markdown'
+import { normalizeMath, splitUnfinishedMath, withoutUnfinishedLink } from '../markdown'
 
 // A formula KaTeX cannot parse is shown as its LaTeX source in red instead of failing the whole reply.
 // Tables, strikethrough, task lists and bare links. A single "~" stays plain text: it is common in
@@ -33,27 +34,6 @@ interface MdNode {
 
 /** Node types whose text must be left exactly as written. */
 const VERBATIM = new Set(['code', 'inlineCode', 'math', 'inlineMath'])
-
-/** Turns `**bold**` that the parser left as plain text (see splitLooseStrong) into real bold. */
-function remarkLooseStrong() {
-  const walk = (node: MdNode): void => {
-    if (!node.children) return
-    const next: MdNode[] = []
-    for (const child of node.children) {
-      if (child.type === 'text' && child.value?.includes('**')) {
-        for (const part of splitLooseStrong(child.value)) {
-          const text: MdNode = { type: 'text', value: part.text }
-          next.push(part.strong ? { type: 'strong', children: [text] } : text)
-        }
-      } else {
-        if (!VERBATIM.has(child.type)) walk(child)
-        next.push(child)
-      }
-    }
-    node.children = next
-  }
-  return (tree: MdNode): void => walk(tree)
-}
 
 /**
  * Markdown takes any number with a full stop at the start of a line for a list. One as high as "404. Let me
@@ -250,7 +230,7 @@ export const Markdown = memo(function Markdown({
   const { ready, pending } = streaming ? splitUnfinishedMath(normalized) : { ready: normalized, pending: '' }
   return (
     <div className="markdown">
-      <ReactMarkdown components={COMPONENTS} remarkPlugins={[[remarkGfm, GFM_OPTIONS], remarkMath, remarkNoLoneNumber, remarkLooseStrong, ...(sources.length ? [remarkCitations(sources)] : [])]} rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}>
+      <ReactMarkdown components={COMPONENTS} remarkPlugins={[remarkCjkFriendly, [remarkGfm, GFM_OPTIONS], remarkMath, remarkNoLoneNumber, ...(sources.length ? [remarkCitations(sources)] : [])]} rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}>
         {ready}
       </ReactMarkdown>
       {pending && <p className="pending-math">{pending}</p>}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mermaidMath, normalizeMath,splitLooseStrong, splitUnfinishedMath, withoutUnfinishedLink } from './markdown'
+import { mermaidMath, normalizeMath, splitUnfinishedMath, withoutUnfinishedLink } from './markdown'
 
 describe('normalizeMath', () => {
   it('converts bracket delimiters to dollar delimiters', () => {
@@ -50,29 +50,6 @@ describe('splitUnfinishedMath', () => {
   it('does not take dollars in code for a formula', () => {
     for (const text of ['`$$` 是公式的标记', '```\n$$a', '```\necho $$\n```\n后文']) expect(splitUnfinishedMath(text)).toEqual({ ready: text, pending: '' })
     expect(splitUnfinishedMath('```\n$$\n```\n然后 $$x')).toEqual({ ready: '```\n$$\n```\n然后 ', pending: '$$x' })
-  })
-})
-
-describe('splitLooseStrong', () => {
-  it('finds bold that ends in a bracket and is followed by a character', () => {
-    expect(splitLooseStrong('一个**神经元（Neuron）**只做两步计算：')).toEqual([
-      { strong: false, text: '一个' },
-      { strong: true, text: '神经元（Neuron）' },
-      { strong: false, text: '只做两步计算：' },
-    ])
-  })
-  it('finds several in one line and leaves the rest alone', () => {
-    expect(splitLooseStrong('**偏置（bias）**和**激活函数（activation function）**。')).toEqual([
-      { strong: true, text: '偏置（bias）' },
-      { strong: false, text: '和' },
-      { strong: true, text: '激活函数（activation function）' },
-      { strong: false, text: '。' },
-    ])
-  })
-  it('does not treat stray or spaced asterisks as bold', () => {
-    expect(splitLooseStrong('2 ** 3 等于 8')).toEqual([{ strong: false, text: '2 ** 3 等于 8' }])
-    expect(splitLooseStrong('没有加粗')).toEqual([{ strong: false, text: '没有加粗' }])
-    expect(splitLooseStrong('只有一半 **开头')).toEqual([{ strong: false, text: '只有一半 **开头' }])
   })
 })
 
