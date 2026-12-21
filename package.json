@@ -3,6 +3,7 @@
   "version": "0.2.1",
   "private": true,
   "description": "PDF courseware on the left, AI explanation on the right",
+  "license": "AGPL-3.0-only",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "node node_modules/electron-vite/bin/electron-vite.js dev",
@@ -10,7 +11,7 @@
     "start": "node node_modules/electron-vite/bin/electron-vite.js preview",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "test": "node node_modules/vitest/vitest.mjs run",
-    "dist": "node node_modules/electron-vite/bin/electron-vite.js build && node node_modules/electron-builder/cli.js --win --x64"
+    "dist": "node scripts/third-party-licenses.mjs && node node_modules/electron-vite/bin/electron-vite.js build && node node_modules/electron-builder/cli.js --win --x64 --publish never"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
@@ -57,6 +58,11 @@
     "files": [
       "out/**",
       "package.json"
+    ],
+    "extraFiles": [
+      "LICENSE",
+      "COPYRIGHT",
+      "THIRD-PARTY-LICENSES.txt"
     ],
     "win": {
       "target": [

@@ -3,3 +3,5 @@ out/
 dist/
 *.tutor.jsonl
 *.bak
+# Written by scripts/third-party-licenses.mjs when the app is packaged.
+THIRD-PARTY-LICENSES.txt
