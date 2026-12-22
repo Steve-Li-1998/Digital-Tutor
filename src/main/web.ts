@@ -26,7 +26,7 @@ export async function searchWeb(
   fetcher: Fetch = fetch,
 ): Promise<SearchHit[]> {
   const text = query.trim()
-  if (!text) throw new Error('搜索词是空的。')
+  if (!text) throw new Error('The search terms are empty.')
   const hits = provider === 'tavily' ? await tavily(key, text, count, signal, fetcher) : await brave(key, text, count, signal, fetcher)
   return hits.filter((hit) => hit.url).slice(0, count)
 }
@@ -40,7 +40,7 @@ async function tavily(key: string, query: string, count: number, signal: AbortSi
       signal: withTimeout(signal),
     }),
   )
-  if (!response.ok) throw new Error(`搜索服务返回了错误（HTTP ${response.status}）。`)
+  if (!response.ok) throw new Error(`The search service answered with an error (HTTP ${response.status}).`)
   const data = (await response.json()) as { results?: Array<{ title?: unknown; url?: unknown; content?: unknown }> }
   return (data.results ?? []).map((r) => ({ title: clean(r.title), url: clean(r.url), snippet: clean(r.content) }))
 }
@@ -50,7 +50,7 @@ async function brave(key: string, query: string, count: number, signal: AbortSig
   const response = await connect(() =>
     fetcher(url, { headers: { accept: 'application/json', 'x-subscription-token': key }, signal: withTimeout(signal) }),
   )
-  if (!response.ok) throw new Error(`搜索服务返回了错误（HTTP ${response.status}）。`)
+  if (!response.ok) throw new Error(`The search service answered with an error (HTTP ${response.status}).`)
   const data = (await response.json()) as {
     web?: { results?: Array<{ title?: unknown; url?: unknown; description?: unknown }> }
   }
@@ -70,10 +70,10 @@ async function connect(send: () => Promise<Response>): Promise<Response> {
     return await send()
   } catch (error) {
     const e = error as { name?: string; message?: string; cause?: { code?: string; message?: string } }
-    if (e.name === 'TimeoutError') throw new Error('连接超时。')
+    if (e.name === 'TimeoutError') throw new Error('The connection timed out.')
     // Stopped on purpose: not a failure to describe.
     if (e.name === 'AbortError') throw error
-    throw new Error(`连接失败（${e.cause?.code ?? e.cause?.message ?? e.message ?? '未知原因'}）。`)
+    throw new Error(`The connection failed (${e.cause?.code ?? e.cause?.message ?? e.message ?? 'unknown reason'}).`)
   }
 }
 
@@ -105,18 +105,18 @@ export async function fetchPage(
     )
     if (response.status >= 300 && response.status < 400) {
       const next = response.headers.get('location')
-      if (!next || hop >= MAX_REDIRECTS) throw new Error('这个地址的跳转太多或无效。')
+      if (!next || hop >= MAX_REDIRECTS) throw new Error('This address redirects too often, or to nowhere valid.')
       url = parsePublicUrl(new URL(next, url).toString())
       continue
     }
-    if (!response.ok) throw new Error(`这个地址返回了错误（HTTP ${response.status}）。`)
+    if (!response.ok) throw new Error(`This address answered with an error (HTTP ${response.status}).`)
     const type = (response.headers.get('content-type') ?? '').toLowerCase()
     const isHtml = type.includes('html')
-    if (!isHtml && !/^text\/|json|xml/.test(type)) throw new Error(`这个地址不是网页或文本（${type || '未知类型'}），无法读取。`)
+    if (!isHtml && !/^text\/|json|xml/.test(type)) throw new Error(`This address is neither a web page nor text (${type || 'unknown type'}) and cannot be read.`)
     const body = await readLimited(response)
     const text = isHtml ? htmlToText(body) : body.trim()
-    if (!text) throw new Error('这个页面没有可读的文字内容（可能需要运行脚本才能显示）。')
-    const cut = text.length > MAX_PAGE_CHARS ? `${text.slice(0, MAX_PAGE_CHARS)}\n\n（页面较长，后面的内容已省略。）` : text
+    if (!text) throw new Error('This page has no text that can be read (it may need scripts to show any).')
+    const cut = text.length > MAX_PAGE_CHARS ? `${text.slice(0, MAX_PAGE_CHARS)}\n\n(The page is long; the rest is left out.)` : text
     return { url: url.toString(), text: cut }
   }
 }
@@ -126,10 +126,10 @@ function parsePublicUrl(address: string): URL {
   try {
     url = new URL(address.trim())
   } catch {
-    throw new Error('这不是一个有效的网址。')
+    throw new Error('This is not a valid address.')
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('只能读取 http 或 https 地址。')
-  if (url.username || url.password) throw new Error('不能读取带用户名或密码的地址。')
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Only http and https addresses can be read.')
+  if (url.username || url.password) throw new Error('An address with a user name or a password cannot be read.')
   return url
 }
 
@@ -143,10 +143,10 @@ async function assertPublicHost(hostname: string, resolve: (host: string) => Pro
   try {
     addresses = isIP(host) ? [host] : await resolve(host)
   } catch {
-    throw new Error('找不到这个网址的服务器。')
+    throw new Error('The server of this address cannot be found.')
   }
   if (addresses.length === 0 || addresses.some((address) => !isPublicAddress(address))) {
-    throw new Error('不能读取本机或内部网络的地址。')
+    throw new Error('Addresses of this computer or of an internal network cannot be read.')
   }
 }
 

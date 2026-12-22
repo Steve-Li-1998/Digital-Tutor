@@ -23,7 +23,7 @@ export interface Worked {
 /** How many unchanged lines are shown around a change. */
 const AROUND = 2
 
-const FORMAT = 'patch 的每处改动以一行 @@ 开头（后面可以写所在的标题），其余每行以空格（不变的行）、-（删除的行）或 +（新增的行）开头。'
+const FORMAT = 'Every change in a patch starts with a line @@ (the heading it is under may follow), and every other line starts with a space (a line that stays), - (a line that is deleted) or + (a line that is added).'
 
 /** The lines of a text, each with the line break it ends with. */
 function linesOf(text: string): string[] {
@@ -59,7 +59,7 @@ function headingsIn(lines: string[]): Array<{ at: number; level: number; text: s
 }
 
 export function parsePatch(patch: string): PatchHunk[] {
-  if (!patch.trim()) throw new Error(`没有给出 patch。${FORMAT}`)
+  if (!patch.trim()) throw new Error(`No patch was given. ${FORMAT}`)
   const hunks: PatchHunk[] = []
   patch.split(/\r?\n/).forEach((line, i) => {
     // The frame some models put around a patch. There is only one file here.
@@ -78,14 +78,14 @@ export function parsePatch(patch: string): PatchHunk[] {
     // An empty line that does not change, written without its space.
     if (line === '') lines.push({ op: ' ', text: '' })
     else if (line[0] === ' ' || line[0] === '-' || line[0] === '+') lines.push({ op: line[0], text: line.slice(1) })
-    else throw new Error(`patch 的第 ${i + 1} 行不是以空格、- 或 + 开头：“${line.slice(0, 40)}”。${FORMAT}`)
+    else throw new Error(`Line ${i + 1} of the patch does not start with a space, - or +: “${line.slice(0, 40)}”. ${FORMAT}`)
   })
   for (const [i, { lines }] of hunks.entries()) {
     // Empty lines at the end only separate it from what follows.
     while (lines.length && lines[lines.length - 1].op === ' ' && !lines[lines.length - 1].text) lines.pop()
-    if (!lines.some((line) => line.op !== ' ')) throw new Error(`第 ${i + 1} 处改动里没有 - 或 + 行。${FORMAT}`)
+    if (!lines.some((line) => line.op !== ' ')) throw new Error(`Change ${i + 1} has no - or + line. ${FORMAT}`)
     if (!lines.some((line) => line.op !== '+' && line.text.trim())) {
-      throw new Error(`第 ${i + 1} 处改动没有带上笔记里原有的行，不知道要放在哪里。请带上相邻的行；要加到末尾用 append。`)
+      throw new Error(`Change ${i + 1} has none of the lines that are in the notes, so there is no telling where it goes. Include the lines next to it; to add at the end, use append.`)
     }
   }
   return hunks
@@ -96,8 +96,8 @@ function sectionOf(lines: string[], wanted: string, nr: number): [number, number
   const headings = headingsIn(lines)
   const exact = headingOf(wanted)
   const matches = headings.filter((h) => (exact ? h.level === exact.level && h.text === exact.text : h.text === wanted))
-  if (matches.length === 0) throw new Error(`第 ${nr} 处改动：笔记里没有标题“${wanted}”。@@ 后面只能写笔记里已有的标题，也可以不写。`)
-  if (matches.length > 1) throw new Error(`第 ${nr} 处改动：标题“${wanted}”在笔记里出现了 ${matches.length} 次。请不写标题，改为多带几行上下文。`)
+  if (matches.length === 0) throw new Error(`Change ${nr}: the notes have no heading “${wanted}”. After @@ only a heading that is in the notes can stand; it can also be left out.`)
+  if (matches.length > 1) throw new Error(`Change ${nr}: the heading “${wanted}” occurs ${matches.length} times in the notes. Leave the heading out and give more lines of context instead.`)
   const [{ at, level }] = matches
   return [at, headings.find((h) => h.at > at && h.level <= level)?.at ?? lines.length]
 }
@@ -111,15 +111,15 @@ function locate(lines: string[], hunk: PatchHunk, nr: number): number {
   if (found.length === 1) return found[0]
   throw new Error(
     found.length === 0
-      ? `第 ${nr} 处改动：笔记里找不到这几行。请先用 read 读取笔记，逐字照抄原文。`
-      : `第 ${nr} 处改动：这几行在笔记里出现了 ${found.length} 次。请多带几行上下文，或在 @@ 后面写上所在的标题。`,
+      ? `Change ${nr}: these lines are not in the notes. Read the notes with read first and copy the text character for character.`
+      : `Change ${nr}: these lines occur ${found.length} times in the notes. Give more lines of context, or write the heading they are under after @@.`,
   )
 }
 
 /** The notes with a patch applied: all of it, or an error that says which change does not fit. */
 export function applyPatch(current: string, patch: string): Worked {
   const hunks = parsePatch(patch)
-  if (!current.trim()) throw new Error('笔记还是空的，没有可以修改的内容。用 append 写入。')
+  if (!current.trim()) throw new Error('The notes are still empty: there is nothing to change. Write to them with append.')
   const lines = linesOf(current)
   const eol = current.includes('\r\n') ? '\r\n' : '\n'
   // Every place is looked for in the notes as they are, so one change does not move another.
@@ -128,7 +128,7 @@ export function applyPatch(current: string, patch: string): Worked {
   const deletedBy = new Map<number, number>()
   const keptBy = new Map<number, number>()
   const inserted = new Map<number, { nr: number; texts: string[] }>()
-  const clash = (a: number, b: number): Error => new Error(`第 ${Math.min(a, b)} 处和第 ${Math.max(a, b)} 处改动重叠了。请合并成一处。`)
+  const clash = (a: number, b: number): Error => new Error(`Changes ${Math.min(a, b)} and ${Math.max(a, b)} overlap. Make them one change.`)
   for (const { hunk, nr, at } of placed) {
     let here = at
     for (const { op, text } of hunk.lines) {
@@ -161,7 +161,7 @@ export function applyPatch(current: string, patch: string): Worked {
     if (i < lines.length && !deletedBy.has(i)) out.push(lines[i])
   }
   const text = out.join('')
-  if (text === current) throw new Error('这个 patch 没有改变任何内容。')
+  if (text === current) throw new Error('This patch changes nothing.')
 
   const headings = headingsIn(lines)
   const shown = placed.map(({ hunk, at }): NotesHunk => {
@@ -189,7 +189,7 @@ export function applyPatch(current: string, patch: string): Worked {
 /** The notes with `addition` put at the end as a block of its own. */
 export function appendTo(current: string, addition: string): Worked {
   const added = addition.trim()
-  if (!added) throw new Error('要追加的内容是空的。')
+  if (!added) throw new Error('There is nothing to append: the text is empty.')
   const before = current.trimEnd()
   const last = before ? before.split(/\r?\n/).slice(-AROUND) : []
   const lines: Op[] = [

@@ -89,7 +89,7 @@ export function toChatMessages(chain: StoreLine[], model: string): ChatMessage[]
       messages.push({
         role: 'assistant',
         // Null only goes with tool calls.
-        content: reply.text || (reply.calls.length ? null : '（无内容）'),
+        content: reply.text || (reply.calls.length ? null : '(no content)'),
         ...ownReasoning(line, model),
         ...(reply.calls.length
           ? { tool_calls: reply.calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } })) }
@@ -103,10 +103,10 @@ export function toChatMessages(chain: StoreLine[], model: string): ChatMessage[]
       for (const result of results) {
         const answer = resultParts(result)
         const images = chatParts(answer.filter((p) => p.type === 'image'))
-        messages.push({ role: 'tool', tool_call_id: result.tool_use_id ?? '', content: textOf(answer) || (images.length ? '图片见下一条消息。' : '') })
+        messages.push({ role: 'tool', tool_call_id: result.tool_use_id ?? '', content: textOf(answer) || (images.length ? 'The images follow in the next message.' : '') })
         shown.push(...images)
       }
-      if (shown.length) messages.push({ role: 'user', content: [{ type: 'text', text: '以上工具返回的图片：' }, ...shown] })
+      if (shown.length) messages.push({ role: 'user', content: [{ type: 'text', text: 'The images the tool above returned:' }, ...shown] })
       const content = chatParts(parts)
       if (content.length) messages.push({ role: 'user', content: content.every((p) => p.type === 'text') ? content.map((p) => (p as { text: string }).text).join('\n\n') : content })
     }

@@ -2,7 +2,8 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import Anthropic from '@anthropic-ai/sdk'
-import { classifyError, makeClient, toDisplay } from './claude'
+import { classifyError, errorForModel, makeClient, toDisplay } from './claude'
+import { ApiFailure, Stopped, Unsendable } from './replies'
 import { newLine } from './store'
 
 interface Seen {
@@ -94,6 +95,23 @@ describe('classifyError', () => {
   })
   it('does not call an unrelated SDK error a missing key', () => {
     expect(classifyError(new Anthropic.AnthropicError('stream ended unexpectedly'))).toEqual({ code: 'error', message: 'stream ended unexpectedly' })
+  })
+})
+
+describe('errorForModel', () => {
+  const apiError = (status: number, message: string) =>
+    Anthropic.APIError.generate(status, { type: 'error', error: { type: 'x', message } }, undefined, new Headers())
+
+  it('says in English what went wrong, with the words of the API, and without the advice the reader gets', () => {
+    expect(errorForModel(apiError(401, 'invalid x-api-key'))).toBe('the endpoint answered with an error (HTTP 401): invalid x-api-key')
+    expect(errorForModel(apiError(404, 'model: nope'))).toBe('the endpoint answered with an error (HTTP 404): model: nope')
+    expect(errorForModel(new ApiFailure(429, 'slow down'))).toBe('the endpoint answered with an error (HTTP 429): slow down')
+    expect(errorForModel(new TypeError('fetch failed'))).toBe('the connection failed')
+    expect(errorForModel(new Stopped(null))).toBe('the request was cancelled')
+    expect(errorForModel(new Stopped(null, new TypeError('terminated')))).toBe('the connection failed')
+    // Written for the reader, in their language: not passed on.
+    expect(errorForModel(new Unsendable('auth', '当前这组 API 配置没有可用的密钥。'))).toBe('the request could not be sent')
+    expect(errorForModel(new Error('no such model'))).toBe('no such model')
   })
 })
 

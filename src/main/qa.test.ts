@@ -59,26 +59,26 @@ describe('the questions and answers of a page', () => {
     expect(unit?.question).toBe('甲\n乙')
     // The place begins with the first of the questions.
     const { text } = pageText(entriesOf(lines, 1))
-    expect(text.slice(unit!.offset, unit!.offset + unit!.length)).toBe('【提问】\n甲\n\n【提问】\n乙\n\n【回答】\n甲和乙一起答。')
+    expect(text.slice(unit!.offset, unit!.offset + unit!.length)).toBe('[Question]\n甲\n\n[Question]\n乙\n\n[Answer]\n甲和乙一起答。')
   })
 
   it('hold every version of an answer, and say which question a later one answers', () => {
     const { all, q1 } = sample()
     const again = newLine(q1.id, 'branch', 1, said('换一种说法：一步步往低处走。'))
     const { text } = pageText(entriesOf([...all, again], 1))
-    expect(text).toContain('【回答】\n沿着梯度的反方向走。')
-    expect(text.endsWith('【回答】（回答的是前面的提问：“什么是梯度下降？”）\n换一种说法：一步步往低处走。')).toBe(true)
+    expect(text).toContain('[Answer]\n沿着梯度的反方向走。')
+    expect(text.endsWith('[Answer] (answers the earlier question: “什么是梯度下降？”)\n换一种说法：一步步往低处走。')).toBe(true)
   })
 
   it('say so when an answer was broken off, and keep a question nothing was answered to', () => {
     const { all, r2 } = sample()
     const q = newLine(r2.id, 'branch', 1, { role: 'user', content: '还有呢？' })
     const part = step(newLine(q.id, 'branch', 1, said('还有一种')))
-    const note = step(newLine(part.id, 'branch', 1, { role: 'user', content: '（读者在这里中断了回答。）' }))
+    const note = step(newLine(part.id, 'branch', 1, { role: 'user', content: '(The reader stopped the answer here.)' }))
     note.meta.stopped = true
     const alone = newLine(note.id, 'branch', 1, { role: 'user', content: '没有回答的问题' })
     const lines = [...all, q, part, note, alone]
-    expect(entriesOf(lines, 1).at(-2)?.text).toBe('还有一种\n\n（这条回答没有写完。）')
+    expect(entriesOf(lines, 1).at(-2)?.text).toBe('还有一种\n\n(This answer was not finished.)')
     expect(unitsOf('', lines, 1).at(-1)).toMatchObject({ id: alone.id, question: '没有回答的问题', answer: '' })
   })
 })
@@ -86,7 +86,7 @@ describe('the questions and answers of a page', () => {
 describe('reading a page', () => {
   it('gives the whole text when it is short', () => {
     const { all } = sample()
-    expect(formatRead(all, 2)).toBe('第 2 页的问答，全文共 60 个字符：\n\n【提问】\nWhat is momentum?\n\n【回答】\nIt keeps part of the last step.')
+    expect(formatRead(all, 2)).toBe('The questions and answers of page 2, in full (70 characters):\n\n[Question]\nWhat is momentum?\n\n[Answer]\nIt keeps part of the last step.')
   })
 
   it('gives a stretch of a long text, and says where to go on', () => {
@@ -96,16 +96,16 @@ describe('reading a page', () => {
     const lines = [...all, q, r]
     const total = pageText(entriesOf(lines, 3)).text.length
     const first = formatRead(lines, 3)
-    expect(first.startsWith(`第 3 页的问答共 ${total} 个字符，以下是位置 0 到 ${DEFAULT_READ} 的部分：`)).toBe(true)
-    expect(first.endsWith(`（后面还有：用 offset=${DEFAULT_READ} 接着读。）`)).toBe(true)
+    expect(first.startsWith(`The questions and answers of page 3 are ${total} characters long. This is the stretch from position 0 to ${DEFAULT_READ}:`)).toBe(true)
+    expect(first.endsWith(`(There is more: go on with offset=${DEFAULT_READ}.)`)).toBe(true)
     const rest = formatRead(lines, 3, DEFAULT_READ)
     expect(rest.endsWith('字')).toBe(true)
-    expect(formatRead(lines, 3, 20, 5)).toContain(`以下是位置 20 到 25 的部分：\n\n字字字字字\n\n`)
+    expect(formatRead(lines, 3, 30, 5)).toContain(`This is the stretch from position 30 to 35:\n\n字字字字字\n\n`)
   })
 
   it('names the pages that have something when the page has nothing', () => {
     const { all } = sample()
-    expect(formatRead(all, 7)).toBe('第 7 页下没有问答。有问答的页：1、2。')
+    expect(formatRead(all, 7)).toBe('There are no questions under page 7. Pages with questions: 1, 2.')
   })
 })
 
@@ -144,10 +144,10 @@ describe('finding by words', () => {
     const found = await find(byKeywords, '学习率', units, never)
     const { text } = pageText(entriesOf(all, 1))
     expect(formatFound(found, [1, 2])).toBe(
-      `找到 1 处，最相关的在前。这里只有开头，要看全文就用 page、offset 和 length 读取。\n\n1. 第 1 页，位置 ${text.indexOf('【提问】\n学习率')}，长度 ${'【提问】\n学习率怎么选？\n\n【回答】\n从 0.01 开始试。'.length}\n   问：学习率怎么选？\n   答：从 0.01 开始试。`,
+      `Found 1 place, the most relevant first. Only the beginnings are shown; to read one in full, use page, offset and length.\n\n1. Page 1, position ${text.indexOf('[Question]\n学习率')}, length ${'[Question]\n学习率怎么选？\n\n[Answer]\n从 0.01 开始试。'.length}\n   Q: 学习率怎么选？\n   A: 从 0.01 开始试。`,
     )
-    expect(formatFound([], [1, 2])).toBe('没有找到相关的问答。有问答的页：1、2。')
-    expect(formatFound([{ ...found[0], source: '第 2 讲' }], [1])).toContain('1. 来源 第 2 讲，第 1 页，')
+    expect(formatFound([], [1, 2])).toBe('Nothing relevant was found among the questions and answers. Pages with questions: 1, 2.')
+    expect(formatFound([{ ...found[0], source: '第 2 讲' }], [1])).toContain('1. Source 第 2 讲, page 1, ')
   })
 })
 
@@ -183,6 +183,6 @@ describe('the text a unit is compared by', () => {
   it('keeps the question when the answer is long', () => {
     const text = unitText({ source: '', id: 'x', page: 1, offset: 0, length: 0, question: '问题', answer: '答'.repeat(100) }, 20)
     expect(text).toHaveLength(20)
-    expect(text.startsWith('问：问题\n\n答：答')).toBe(true)
+    expect(text.startsWith('Q: 问题\n\nA: 答')).toBe(true)
   })
 })

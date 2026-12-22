@@ -145,7 +145,7 @@ describe('finding by meaning', () => {
     const units = [unit('a', 'gradient'), unit('b', 'momentum')]
     await embedMissing(model, there, [units[0]], never)
     await embedMissing(model, there, units, never)
-    expect(model.sent).toEqual([['问：\n\n答：gradient'], ['问：\n\n答：momentum']])
+    expect(model.sent).toEqual([['Q: \n\nA: gradient'], ['Q: \n\nA: momentum']])
     expect(there.written.map((r) => r.of)).toEqual(['a', 'b'])
   })
 

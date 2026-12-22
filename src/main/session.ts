@@ -8,16 +8,16 @@ import type {
   NotesChange, PartKind, SegmentState, StoreEmbedder, SummarySettings, VectorNotices, VectorSets,
 } from '../shared/types'
 import { hasNativeFetch, hasNativeSearch, type Backend } from './backend'
-import { actionOf, classifyError, isAssistant, isStaleThinking, keepable, questionContent, toDisplay, type FailureCode } from './claude'
+import { actionOf, classifyError, errorForModel, isAssistant, isStaleThinking, keepable, questionContent, toDisplay, type FailureCode } from './claude'
 import { t } from './i18n'
 import { Stopped, apiOf, replyOf } from './replies'
 import {
-  ASKED_TOOL, NOTES_CLOSED, NOTES_REFUSED, NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
+  ASKED_TOOL, NOTES_CLOSED, NOTES_REFUSED, NOTES_TOO_LONG, NOTES_TOOL, TOO_MANY_TOOLS, TIME_TOOL, describeTime, timeTag,
   FAILED_NOTE, MORE_ASKED, STOPPED_NOTE, STOPPED_TOOL, MAX_TOOL_ROUNDS, REQUEST, SUMMARY_INTRO, isFetchTool, isSearchTool, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { urlKey } from '../shared/citations'
 import { formatHits, formatPage, sourcesIn, type SearchHit } from './sources'
-import { MAX_NOTES_READ, mergeSave, notesPathFor, readNotes, writeNotes } from './notes'
+import { MAX_NOTES_READ, NotesTooLong, mergeSave, notesPathFor, readNotes, writeNotes } from './notes'
 import { appendTo, applyPatch } from './notesPatch'
 import { VECTOR_FILE, VectorFile, Vectors, byEmbeddings, embedMissing, type Embedder, type VectorPlace } from './embeddings'
 import { fileFor } from './files'
@@ -388,10 +388,10 @@ export class Session {
     const fail = (content: string): Anthropic.ToolResultBlockParam => ({ type: 'tool_result', tool_use_id: call.id, is_error: true, content })
     const number = (value: unknown): number | undefined => (value != null && Number.isFinite(Number(value)) ? Number(value) : undefined)
     const page = number(input.page)
-    if (page !== undefined && (!Number.isInteger(page) || page < 1)) return fail('页码要是从 1 开始的整数。')
+    if (page !== undefined && (!Number.isInteger(page) || page < 1)) return fail('The page number must be a whole number, counting from 1.')
     const query = typeof input.query === 'string' ? input.query.trim() : ''
     if (!query) {
-      if (page === undefined) return fail('要给出 query（查找）或 page（读取那一页的问答）。')
+      if (page === undefined) return fail('Give a query (to search) or a page (to read the questions and answers under it).')
       return { type: 'tool_result', tool_use_id: call.id, content: formatRead(this.lines, page, number(input.offset), number(input.length)) }
     }
     // One source for now: the document that is open. A search across documents hands over the units of each.
@@ -411,7 +411,7 @@ export class Session {
         found = await find(byEmbeddings(searching.embedder, () => searching.place), query, units, signal, looked)
       } catch (error) {
         if (signal.aborted) return fail(STOPPED_TOOL)
-        note = `\n\n（按含义查找没有成功：${classifyError(error).message}。以上是按关键词找到的。）`
+        note = `\n\n(The search by meaning did not work: ${errorForModel(error)}. The places above were found by keywords.)`
       }
     }
     found ??= await find(byKeywords, query, units, signal, looked)
@@ -421,7 +421,7 @@ export class Session {
       } catch (error) {
         if (signal.aborted) return fail(STOPPED_TOOL)
         // Better too much than nothing: the model is told that it has to judge these itself.
-        note += `\n\n（没能筛选这些结果：${classifyError(error).message}。其中可能有不相关的。）`
+        note += `\n\n(These results could not be sifted: ${errorForModel(error)}. Some of them may have nothing to do with the query.)`
       }
     }
     found = found.slice(0, limit)
@@ -664,7 +664,7 @@ export class Session {
     const to = last.meta.page ?? from
     const there = new Set(segment.replies.map((reply) => reply.meta.page))
     const missing = Array.from({ length: to - from + 1 }, (_, i) => from + i).filter((page) => !there.has(page))
-    const note = missing.length ? `\n\n其中第 ${missing.join('、')} 页没有讲解过，跳过，不要编写。` : ''
+    const note = missing.length ? `\n\nNot explained, and to be left out without making anything up: page ${missing.join(', ')}.` : ''
     const user = newLine(last.id, 'summary', to, { role: 'user', content: fillSummaryPrompt(from, to) + note })
     return this.complete(client, [...chainTo(this.lines, last.id), user], 'summary', to, () => {})
   }
@@ -732,13 +732,13 @@ export class Session {
     try {
       if (isSearchTool(call.name) && web.search) {
         const hits = await web.search(String(input.query ?? ''), count, signal)
-        return result(hits.length ? formatHits(hits) : '没有找到结果。')
+        return result(hits.length ? formatHits(hits) : 'Nothing was found.')
       }
       if (isFetchTool(call.name) && web.fetch) {
         const page = await web.fetch(String(input.url ?? ''), signal)
         return result(formatPage(page.url, page.text))
       }
-      throw new Error('这个工具现在不可用。')
+      throw new Error('This tool is not available now.')
     } catch (error) {
       // Stopped by the reader: the call still needs a result, or the conversation could not go on from here.
       const message = signal.aborted ? STOPPED_TOOL : error instanceof Error ? error.message : String(error)
@@ -753,10 +753,10 @@ export class Session {
     const text = (value: unknown): string => (typeof value === 'string' ? value : '')
     try {
       const current = readNotes(this.notesPath)
-      if (action !== 'read' && action !== 'append' && action !== 'edit') throw new Error('action 必须是 read、append 或 edit。')
+      if (action !== 'read' && action !== 'append' && action !== 'edit') throw new Error('action must be read, append or edit.')
       if (action === 'read') {
-        const shown = current.length > MAX_NOTES_READ ? `${current.slice(0, MAX_NOTES_READ)}\n\n（笔记较长，后面的内容已省略。）` : current
-        return { type: 'tool_result', tool_use_id: call.id, content: current.trim() ? shown : '笔记还是空的。' }
+        const shown = current.length > MAX_NOTES_READ ? `${current.slice(0, MAX_NOTES_READ)}\n\n(The notes are long; the rest is left out.)` : current
+        return { type: 'tool_result', tool_use_id: call.id, content: current.trim() ? shown : 'The notes are still empty.' }
       }
       if (asked === null) throw new Error(NOTES_CLOSED)
       const work = (notes: string) => (action === 'append' ? appendTo(notes, text(input.text)) : applyPatch(notes, text(input.patch)))
@@ -767,9 +767,10 @@ export class Session {
       const { text: next, places } = work(readNotes(this.notesPath))
       writeNotes(this.notesPath, next)
       this.onNotes(next)
-      return { type: 'tool_result', tool_use_id: call.id, content: action === 'append' ? '已追加到笔记末尾。' : `已修改笔记。改动的地方现在是这样，请核对，不对就再改：\n\n${places}` }
+      return { type: 'tool_result', tool_use_id: call.id, content: action === 'append' ? 'Added at the end of the notes.' : `The notes were changed. This is how the changed places read now; check them, and change them again if they are not right:\n\n${places}` }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      // In words for the model. The reader is told of the same thing in theirs: see `saveNotes`.
+      const message = error instanceof NotesTooLong ? NOTES_TOO_LONG : error instanceof Error ? error.message : String(error)
       return { type: 'tool_result', tool_use_id: call.id, is_error: true, content: message }
     }
   }
@@ -783,6 +784,8 @@ export class Session {
       if (merged !== disk) writeNotes(this.notesPath, merged)
       return { ok: true, value: { text: merged, kept: true } }
     } catch (error) {
+      // In the reader's language.
+      if (error instanceof NotesTooLong) return { ok: false, code: 'error', message: t('笔记太长了，无法保存。') }
       return { ok: false, code: 'error', message: error instanceof Error ? error.message : String(error) }
     }
   }
@@ -798,14 +801,14 @@ export class Session {
       type: 'tool_result', tool_use_id: call.id, is_error: true, content: text,
     })
     if (!Number.isInteger(page) || page < 1 || (total > 0 && page > total)) {
-      return fail(`没有这一页。课件共 ${total} 页，页码从 1 开始。`)
+      return fail(`There is no such page. The slides have ${total} pages, counted from 1.`)
     }
     const data = this.storedImage(page) ?? (await this.renderPage(page).catch(() => null))
-    if (!data) return fail(`没能取得第 ${page} 页的截图。`)
+    if (!data) return fail(`The screenshot of page ${page} could not be got.`)
     const explanation = this.explanationOf(page)
-    let note = `第 ${page} 页的截图。`
-    if (!explanation) note += '这一页还没有讲解过。'
-    else if (!visible.includes(explanation)) note += `\n\n当时对这一页的讲解：\n\n${this.display(explanation).text}`
+    let note = `The screenshot of page ${page}.`
+    if (!explanation) note += ' This page has not been explained yet.'
+    else if (!visible.includes(explanation)) note += `\n\nThe explanation given for this page at the time:\n\n${this.display(explanation).text}`
     return {
       type: 'tool_result',
       tool_use_id: call.id,
@@ -1334,7 +1337,7 @@ export class Session {
             line.meta.step = true
             // The calls it ended with still need a result, or the conversation could not go on from here.
             if (calls.length) {
-              const unanswered = newLine(line.id, lane, page, { role: 'user', content: calls.map((call) => ({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: failed?.message })) })
+              const unanswered = newLine(line.id, lane, page, { role: 'user', content: calls.map((call) => ({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: TOO_MANY_TOOLS })) })
               unanswered.meta.step = true
               added.push(unanswered)
             }

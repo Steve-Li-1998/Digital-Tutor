@@ -2,7 +2,7 @@ import { mkdtempSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { mergeSave, notesPathFor, readNotes, writeNotes } from './notes'
+import { NotesTooLong, mergeSave, notesPathFor, readNotes, writeNotes } from './notes'
 
 describe('notes file', () => {
   it('lives in the folder kept for the PDF and is empty until written', () => {
@@ -15,7 +15,7 @@ describe('notes file', () => {
   })
   it('refuses notes that are too long', () => {
     const path = notesPathFor(join(mkdtempSync(join(tmpdir(), 'tutor-notes-')), 'a.pdf'))
-    expect(() => writeNotes(path, 'x'.repeat(200_001))).toThrow('太长')
+    expect(() => writeNotes(path, 'x'.repeat(200_001))).toThrow(NotesTooLong)
   })
 })
 

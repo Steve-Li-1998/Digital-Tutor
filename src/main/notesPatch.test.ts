@@ -20,27 +20,27 @@ describe('applyPatch', () => {
     )
   })
   it('refuses a place that is not there, or there more than once, and says which change it is', () => {
-    expect(() => apply(NOTES, '@@', '-对 q 求导。', '+x', '@@', '-没有这行', '+x')).toThrow('第 2 处改动：笔记里找不到')
-    expect(() => apply(NOTES, '@@', '-- 待补充', '+x')).toThrow('出现了 2 次')
+    expect(() => apply(NOTES, '@@', '-对 q 求导。', '+x', '@@', '-没有这行', '+x')).toThrow('Change 2: these lines are not in the notes')
+    expect(() => apply(NOTES, '@@', '-- 待补充', '+x')).toThrow('occur 2 times')
   })
   it('looks only in the section that is named', () => {
     const changed = NOTES.replace('对 q 求导。\n- 待补充', '对 q 求导。\n- 完成')
     for (const heading of ['## 解析雅可比', '解析雅可比', '## 解析雅可比 @@']) expect(apply(NOTES, `@@ ${heading}`, '-- 待补充', '+- 完成')).toBe(changed)
     // The section of a heading holds the ones below it.
-    expect(() => apply(NOTES, '@@ # 雅可比', '-- 待补充', '+x')).toThrow('出现了 2 次')
-    expect(() => apply(NOTES, '@@ 没有', '-- 待补充', '+x')).toThrow('没有标题')
-    expect(() => apply('# 甲\na\n# 甲\nb\n', '@@ 甲', '-a', '+x')).toThrow('标题“甲”在笔记里出现了 2 次')
+    expect(() => apply(NOTES, '@@ # 雅可比', '-- 待补充', '+x')).toThrow('occur 2 times')
+    expect(() => apply(NOTES, '@@ 没有', '-- 待补充', '+x')).toThrow('have no heading')
+    expect(() => apply('# 甲\na\n# 甲\nb\n', '@@ 甲', '-a', '+x')).toThrow('the heading “甲” occurs 2 times')
   })
   it('does not take a comment in a code block for a heading', () => {
     expect(apply('# 甲\n```\n# 注释\n```\na\n', '@@ 甲', '-a', '+b')).toBe('# 甲\n```\n# 注释\n```\nb\n')
-    expect(() => apply('# 甲\n```\n# 注释\n```\na\n', '@@ 注释', '-a', '+b')).toThrow('没有标题')
+    expect(() => apply('# 甲\n```\n# 注释\n```\na\n', '@@ 注释', '-a', '+b')).toThrow('have no heading')
   })
   it('finds every place in the notes as they are, whatever the order of the changes', () => {
     expect(apply('甲\n乙\n丙\n', '@@', '-丙', '+乙', '@@', '-甲', '+丙')).toBe('丙\n乙\n乙\n')
   })
   it('refuses changes that overlap, but lets them share lines that stay', () => {
-    expect(() => apply('甲\n乙\n丙\n', '@@', ' 甲', '-乙', '@@', ' 乙', '+x')).toThrow('重叠')
-    expect(() => apply('甲\n乙\n丙\n', '@@', ' 甲', '+x', '@@', ' 甲', '+y')).toThrow('重叠')
+    expect(() => apply('甲\n乙\n丙\n', '@@', ' 甲', '-乙', '@@', ' 乙', '+x')).toThrow('overlap')
+    expect(() => apply('甲\n乙\n丙\n', '@@', ' 甲', '+x', '@@', ' 甲', '+y')).toThrow('overlap')
     expect(apply('甲\n乙\n丙\n', '@@', '-甲', '+x', ' 乙', '@@', ' 乙', '-丙', '+y')).toBe('x\n乙\ny\n')
   })
   it('does not mind spaces at the end of a line or the kind of line break, and keeps the ones there are', () => {
@@ -53,11 +53,11 @@ describe('applyPatch', () => {
     expect(apply('甲\n', '--- a.md', '+++ b.md', '@@ -1,1 +1,1 @@', '-甲', '+乙')).toBe('乙\n')
   })
   it('explains what is wrong with a patch', () => {
-    expect(() => apply('甲\n', '')).toThrow('没有给出 patch')
-    expect(() => apply('甲\n', '@@', '甲', '+乙')).toThrow('第 2 行')
-    expect(() => apply('甲\n', '@@', ' 甲')).toThrow('没有 - 或 +')
-    expect(() => apply('甲\n', '@@', '+乙')).toThrow('没有带上')
-    expect(() => apply('甲\n', '@@', '-甲', '+甲')).toThrow('没有改变')
+    expect(() => apply('甲\n', '')).toThrow('No patch was given')
+    expect(() => apply('甲\n', '@@', '甲', '+乙')).toThrow('Line 2')
+    expect(() => apply('甲\n', '@@', ' 甲')).toThrow('has no - or + line')
+    expect(() => apply('甲\n', '@@', '+乙')).toThrow('has none of the lines')
+    expect(() => apply('甲\n', '@@', '-甲', '+甲')).toThrow('changes nothing')
     expect(() => apply('', '@@', '-甲', '+乙')).toThrow('append')
   })
   it('gives the changed places back as they read now', () => {
@@ -77,6 +77,6 @@ describe('appendTo', () => {
   it('adds a block of its own at the end', () => {
     expect(appendTo('', ' 第一条 ').text).toBe('第一条\n')
     expect(appendTo('# 标题\n\n旧内容\n\n\n', '新内容').text).toBe('# 标题\n\n旧内容\n\n新内容\n')
-    expect(() => appendTo('x', '  ')).toThrow('空')
+    expect(() => appendTo('x', '  ')).toThrow('empty')
   })
 })

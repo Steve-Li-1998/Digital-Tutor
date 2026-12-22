@@ -58,11 +58,11 @@ describe('fetchPage', () => {
     const fetcher = fakeFetch({}, calls)
     const local = async (): Promise<string[]> => ['192.168.1.20']
     await expect(fetchPage('file:///C:/secret.txt', live, fetcher, publicHost)).rejects.toThrow('http')
-    await expect(fetchPage('http://127.0.0.1:8080/', live, fetcher, publicHost)).rejects.toThrow('内部网络')
-    await expect(fetchPage('http://[::1]/', live, fetcher, publicHost)).rejects.toThrow('内部网络')
-    await expect(fetchPage('http://router.lan/', live, fetcher, local)).rejects.toThrow('内部网络')
-    await expect(fetchPage('https://user:pw@example.com/', live, fetcher, publicHost)).rejects.toThrow('用户名')
-    await expect(fetchPage('not a url', live, fetcher, publicHost)).rejects.toThrow('有效')
+    await expect(fetchPage('http://127.0.0.1:8080/', live, fetcher, publicHost)).rejects.toThrow('internal network')
+    await expect(fetchPage('http://[::1]/', live, fetcher, publicHost)).rejects.toThrow('internal network')
+    await expect(fetchPage('http://router.lan/', live, fetcher, local)).rejects.toThrow('internal network')
+    await expect(fetchPage('https://user:pw@example.com/', live, fetcher, publicHost)).rejects.toThrow('user name')
+    await expect(fetchPage('not a url', live, fetcher, publicHost)).rejects.toThrow('valid')
     expect(calls).toEqual([])
   })
   it('follows a redirect to a public page but not into the local network', async () => {
@@ -73,13 +73,13 @@ describe('fetchPage', () => {
       'https://example.com/trap': redirect('http://169.254.169.254/latest/meta-data'),
     })
     expect(await fetchPage('https://example.com/old', live, fetcher, publicHost)).toEqual({ url: 'https://example.com/new', text: 'Moved here' })
-    await expect(fetchPage('https://example.com/trap', live, fetcher, publicHost)).rejects.toThrow('内部网络')
+    await expect(fetchPage('https://example.com/trap', live, fetcher, publicHost)).rejects.toThrow('internal network')
   })
   it('cuts a long page and says so', async () => {
     const fetcher = fakeFetch({ 'https://example.com/long': () => html(`<p>${'x'.repeat(MAX_PAGE_CHARS + 500)}</p>`) })
     const { text } = await fetchPage('https://example.com/long', live, fetcher, publicHost)
     expect(text.length).toBeLessThan(MAX_PAGE_CHARS + 100)
-    expect(text).toContain('已省略')
+    expect(text).toContain('left out')
   })
   it('reports pages it cannot read', async () => {
     const fetcher = fakeFetch({
@@ -87,7 +87,7 @@ describe('fetchPage', () => {
       'https://example.com/file.zip': () => new Response('PK', { headers: { 'content-type': 'application/zip' } }),
     })
     await expect(fetchPage('https://example.com/missing', live, fetcher, publicHost)).rejects.toThrow('404')
-    await expect(fetchPage('https://example.com/file.zip', live, fetcher, publicHost)).rejects.toThrow('无法读取')
+    await expect(fetchPage('https://example.com/file.zip', live, fetcher, publicHost)).rejects.toThrow('cannot be read')
   })
   it('reads plain text and JSON as they are', async () => {
     const fetcher = fakeFetch({
@@ -123,6 +123,6 @@ describe('searchWeb', () => {
     expect(await searchWeb('tavily', 'KEY', 'zzz', 5, live, empty)).toEqual([])
     const denied = fakeFetch({ 'https://api.tavily.com/search': () => new Response('no', { status: 401 }) })
     await expect(searchWeb('tavily', 'KEY', 'zzz', 5, live, denied)).rejects.toThrow('401')
-    await expect(searchWeb('tavily', 'KEY', '  ', 5, live, empty)).rejects.toThrow('空')
+    await expect(searchWeb('tavily', 'KEY', '  ', 5, live, empty)).rejects.toThrow('empty')
   })
 })

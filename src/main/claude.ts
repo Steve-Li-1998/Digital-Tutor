@@ -73,12 +73,12 @@ export function toRequest(chain: StoreLine[], native: NativeWeb = { search: true
         ...reply.calls.map((c) => ({ type: 'tool_use' as const, id: c.id, name: c.name, input: c.input ?? {} })),
       ]
       // A message cannot be empty.
-      messages.push({ role: 'assistant', content: content.length ? content : [{ type: 'text', text: '（无内容）' }] })
+      messages.push({ role: 'assistant', content: content.length ? content : [{ type: 'text', text: '(no content)' }] })
     } else if (raw.role === 'assistant') {
       // Stored as the full API response; only role + content go back. One that ran into the limit on its length
       // goes without what it left half done.
       const content = replyOf(line).cutOff ? keepable(raw.content) : raw.content
-      messages.push({ role: 'assistant', content: Array.isArray(content) && content.length === 0 ? [{ type: 'text', text: '（无内容）' }] : (content as Anthropic.ContentBlockParam[]) })
+      messages.push({ role: 'assistant', content: Array.isArray(content) && content.length === 0 ? [{ type: 'text', text: '(no content)' }] : (content as Anthropic.ContentBlockParam[]) })
     } else messages.push({ role: 'user', content: raw.content as Anthropic.MessageParam['content'] })
   }
   return { system, messages }
@@ -362,6 +362,28 @@ export type FailureCode = 'auth' | 'aborted' | 'error'
 function apiDetail(error: { error?: unknown; message: string }): string {
   const body = error.error as { error?: { message?: unknown } } | undefined
   return typeof body?.error?.message === 'string' ? body.error.message : error.message
+}
+
+/**
+ * A failure in words for the model: what went wrong, in English like everything else the model is told, and
+ * without the advice `classifyError` has for the reader, who is told in their own language. The API's own
+ * words are quoted where there are any.
+ */
+export function errorForModel(error: unknown): string {
+  if (error instanceof Stopped) return error.cause ? errorForModel(error.cause) : 'the request was cancelled'
+  // Its message is written for the reader: the profile is not set up to be asked.
+  if (error instanceof Unsendable) return 'the request could not be sent'
+  if (error instanceof Anthropic.APIUserAbortError || error instanceof OpenAI.APIUserAbortError) return 'the request was cancelled'
+  if (error instanceof Anthropic.APIConnectionError || error instanceof OpenAI.APIConnectionError) return 'the connection failed'
+  if (error instanceof TypeError && (error.message === 'fetch failed' || error.message === 'terminated')) return 'the connection failed'
+  const said = (status: unknown, detail: string): string => `the endpoint answered with an error${status ? ` (HTTP ${String(status)})` : ''}${detail ? `: ${detail}` : ''}`
+  if (error instanceof ApiFailure) return said(error.status, error.message)
+  if (error instanceof OpenAI.APIError) {
+    const own = (error.error as { message?: unknown } | undefined)?.message
+    return said(error.status, typeof own === 'string' && own ? own : error.message || '')
+  }
+  if (error instanceof Anthropic.APIError) return said(error.status, apiDetail(error))
+  return error instanceof Error ? error.message : String(error)
 }
 
 /** A message for the reader, followed by the API's own words where there are any. */

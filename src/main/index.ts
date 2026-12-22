@@ -153,7 +153,8 @@ async function askOnce(profile: StoredProfile, system: string, text: string, sig
     native: { search: false, fetch: false }, dropStaleThinking: false, signal, onDelta: () => {},
   })
   if (turn.usage) usageLog.add(recordOf(profile.model, turn.usage))
-  if (turn.refused) throw new Error(t('模型拒绝了这次请求。'))
+  // What comes of this is told to a model, not to the reader: see `errorForModel`.
+  if (turn.refused) throw new Error('the model declined the request')
   return readReply(client.api, turn.raw).text
 }
 

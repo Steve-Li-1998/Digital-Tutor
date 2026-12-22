@@ -20,9 +20,19 @@ export function readNotes(path: string): string {
   return existsSync(path) ? readFileSync(path, 'utf8') : ''
 }
 
+/**
+ * Thrown when the notes would grow beyond what they may hold. It says what happened and nothing more: who is
+ * told, the reader or the model, puts it in their own words.
+ */
+export class NotesTooLong extends Error {
+  constructor() {
+    super('The notes would be longer than they may be.')
+  }
+}
+
 /** Replaces the file. Written to a temporary file first, so a crash cannot leave half the notes. */
 export function writeNotes(path: string, text: string): void {
-  if (text.length > MAX_NOTES_CHARS) throw new Error('笔记太长了，无法保存。')
+  if (text.length > MAX_NOTES_CHARS) throw new NotesTooLong()
   const temp = `${ready(path)}.tmp`
   writeFileSync(temp, text, 'utf8')
   renameSync(temp, path)

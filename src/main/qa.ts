@@ -36,7 +36,7 @@ export function entriesOf(lines: StoreLine[], page: number): Entry[] {
   for (const line of mine) {
     if (isQuestion(line)) {
       const view = toDisplay(line)
-      const images = view.images?.length ? `（附了 ${view.images.length} 张图片）` : ''
+      const images = view.images?.length ? `(${view.images.length} ${view.images.length === 1 ? 'image' : 'images'} attached)` : ''
       entries.push({ id: line.id, role: 'question', text: [view.text.trim(), images].filter(Boolean).join('\n'), asked: [] })
       continue
     }
@@ -52,7 +52,7 @@ export function entriesOf(lines: StoreLine[], page: number): Entry[] {
     part.set(line.id, entry)
     const text = isAssistant(line) ? toDisplay(line).text.trim() : ''
     if (text) entry.text += (entry.text ? '\n\n' : '') + text
-    if (line.meta.stopped) entry.text += `${entry.text ? '\n\n' : ''}（这条回答没有写完。）`
+    if (line.meta.stopped) entry.text += `${entry.text ? '\n\n' : ''}(This answer was not finished.)`
   }
   return entries.filter((entry) => entry.text)
 }
@@ -75,10 +75,10 @@ export function pageText(entries: Entry[]): { text: string; pieces: Piece[] } {
   const pieces: Piece[] = []
   let text = ''
   for (const [i, entry] of entries.entries()) {
-    let head = entry.role === 'question' ? '【提问】' : '【回答】'
+    let head = entry.role === 'question' ? '[Question]' : '[Answer]'
     const question = byId.get(entry.asked.at(-1) ?? '')
     // Another answer to a question asked earlier, written after the thread had gone on.
-    if (entry.role === 'answer' && question && entries[i - 1] !== question) head += `（回答的是前面的提问：“${short(question.text, 40)}”）`
+    if (entry.role === 'answer' && question && entries[i - 1] !== question) head += ` (answers the earlier question: “${short(question.text, 40)}”)`
     const start = text.length
     text += `${head}\n${entry.text}`
     pieces.push({ entry, start, end: text.length })
@@ -130,7 +130,7 @@ export function unitsOf(source: string, lines: StoreLine[], page?: number): Unit
 /** A unit as the text that stands for it when it is compared with what is looked for. The question is kept whole first. */
 export function unitText(unit: Unit, limit: number): string {
   const question = unit.question.slice(0, Math.ceil(limit / 2))
-  const text = unit.answer ? `问：${question}\n\n答：${unit.answer}` : `问：${question}`
+  const text = unit.answer ? `Q: ${question}\n\nA: ${unit.answer}` : `Q: ${question}`
   return text.slice(0, limit)
 }
 
@@ -241,7 +241,7 @@ export function readSift(answer: string, units: Unit[]): Unit[] | null {
 export async function sift(ask: AskOnce, query: string, units: Unit[], signal: AbortSignal): Promise<Unit[]> {
   if (units.length === 0) return []
   const kept = readSift(await ask(SIFT_PROMPT, siftRequest(query, units), signal), units)
-  if (!kept) throw new Error('筛选模型的回答无法读取')
+  if (!kept) throw new Error('The answer of the model that sifts could not be read')
   return kept
 }
 
@@ -249,29 +249,29 @@ export async function sift(ask: AskOnce, query: string, units: Unit[], signal: A
 export const DEFAULT_READ = 6000
 export const MAX_READ = 12000
 
-const listed = (pages: number[]): string => (pages.length ? `有问答的页：${pages.join('、')}。` : '这份课件的各页下都还没有问答。')
+const listed = (pages: number[]): string => (pages.length ? `Pages with questions: ${pages.join(', ')}.` : 'No page of these slides has questions yet.')
 
 /** What a search answers the model with. */
 export function formatFound(units: Unit[], pages: number[], page?: number): string {
-  if (units.length === 0) return `${page === undefined ? '没有找到相关的问答。' : `第 ${page} 页的问答里没有找到相关的内容。`}${listed(pages)}`
+  if (units.length === 0) return `${page === undefined ? 'Nothing relevant was found among the questions and answers.' : `Nothing relevant was found among the questions and answers of page ${page}.`} ${listed(pages)}`
   const places = units.map((unit, i) => {
-    const from = unit.source ? `来源 ${unit.source}，` : ''
-    const lines = [`${i + 1}. ${from}第 ${unit.page} 页，位置 ${unit.offset}，长度 ${unit.length}`]
-    if (unit.question) lines.push(`   问：${short(unit.question, 100)}`)
-    if (unit.answer) lines.push(`   答：${short(unit.answer, 200)}`)
+    const where = unit.source ? `Source ${unit.source}, page ${unit.page}` : `Page ${unit.page}`
+    const lines = [`${i + 1}. ${where}, position ${unit.offset}, length ${unit.length}`]
+    if (unit.question) lines.push(`   Q: ${short(unit.question, 100)}`)
+    if (unit.answer) lines.push(`   A: ${short(unit.answer, 200)}`)
     return lines.join('\n')
   })
-  return `找到 ${units.length} 处，最相关的在前。这里只有开头，要看全文就用 page、offset 和 length 读取。\n\n${places.join('\n\n')}`
+  return `Found ${units.length} ${units.length === 1 ? 'place' : 'places'}, the most relevant first. Only the beginnings are shown; to read one in full, use page, offset and length.\n\n${places.join('\n\n')}`
 }
 
 /** What reading a page answers the model with: the stretch asked for, and how long the whole is. */
 export function formatRead(lines: StoreLine[], page: number, offset?: number, length?: number): string {
   const { text } = pageText(entriesOf(lines, page))
-  if (!text) return `第 ${page} 页下没有问答。${listed(askedPages(lines))}`
+  if (!text) return `There are no questions under page ${page}. ${listed(askedPages(lines))}`
   const start = Math.min(Math.max(0, Math.trunc(offset ?? 0) || 0), text.length)
   const wanted = Math.trunc(length ?? DEFAULT_READ) || DEFAULT_READ
   const end = Math.min(text.length, start + Math.min(MAX_READ, Math.max(1, wanted)))
-  if (start === 0 && end === text.length) return `第 ${page} 页的问答，全文共 ${text.length} 个字符：\n\n${text}`
-  const rest = end < text.length ? `\n\n（后面还有：用 offset=${end} 接着读。）` : ''
-  return `第 ${page} 页的问答共 ${text.length} 个字符，以下是位置 ${start} 到 ${end} 的部分：\n\n${text.slice(start, end)}${rest}`
+  if (start === 0 && end === text.length) return `The questions and answers of page ${page}, in full (${text.length} characters):\n\n${text}`
+  const rest = end < text.length ? `\n\n(There is more: go on with offset=${end}.)` : ''
+  return `The questions and answers of page ${page} are ${text.length} characters long. This is the stretch from position ${start} to ${end}:\n\n${text.slice(start, end)}${rest}`
 }

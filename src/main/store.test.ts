@@ -241,6 +241,25 @@ describe('upgradeStore', () => {
       { ...header, version: 3 }, page, reply('anthropic-messages'), reply('anthropic-messages'), reply('openai-chat-completions'), reply('openai-responses'), head,
     ])
   })
+  it('writes down what the pieces of every message are from format 5 on, and drops what was left of vectors', () => {
+    const stamp = '<current_time>2026-01-01 星期四 10:00 UTC+01:00 Europe/Berlin</current_time>'
+    const first: StoreRecord = { id: 'u', parent: null, at: 't', meta: { lane: 'trunk', page: 31 }, raw: { role: 'user', content: [{ type: 'text', text: stamp }, { type: 'text', text: '以下是这份课件前面各页的概述。……\n\n第 1 页：……' }, { type: 'image', source: {} }, { type: 'text', text: '第 31 页，共 60 页。' }] } }
+    const reply: StoreRecord = { id: 'a', parent: 'u', at: 't', meta: { lane: 'trunk', page: 31, api_type: 'anthropic-messages' }, raw: { role: 'assistant', content: [{ type: 'text', text: 'E31' }] } }
+    const question: StoreRecord = { id: 'q', parent: 'a', at: 't', meta: { lane: 'branch', page: 31 }, raw: { role: 'user', content: [{ type: 'text', text: stamp }, { type: 'text', text: 'Q' }] } }
+    const plain: StoreRecord = { id: 'n', parent: 'q', at: 't', meta: { lane: 'branch', page: 31, step: true }, raw: { role: 'user', content: 'a note' } }
+    const system: StoreRecord = { id: 's', parent: null, at: 't', meta: { lane: 'system', page: null }, raw: null }
+    const head: StoreRecord = { type: 'head', page: 31, leaf: 'q', at: 't' }
+    const before = [{ ...header, version: 4, embedders: [{ key: 'e1' }], embedderDeclined: { model: 'm' } }, system, first, reply, question, plain, { type: 'vector', of: 'a', set: 'e1', vector: 'AAAA', scale: 1 }, head]
+    expect(UPGRADES[4](before)).toEqual([
+      { ...header, version: 4 },
+      system,
+      { ...first, meta: { lane: 'trunk', page: 31, parts: ['time', 'summaries', 'own', 'own'] } },
+      reply,
+      { ...question, meta: { lane: 'branch', page: 31, parts: ['time', 'own'] } },
+      plain,
+      head,
+    ])
+  })
   it('leaves files of formats 1 and 2, of this format and of later ones alone', () => {
     for (const version of [1, 2, 5, 6]) {
       const { path, text } = write(version)

@@ -11,7 +11,9 @@ export interface StoreHeader {
   /**
    * The format of the file, see `STORE_VERSION`. 2: may hold segments, summaries and tool rounds. 3: also pages
    * left out, replies that were broken off, and questions that joined a reply while it was being written.
-   * 4: every reply says which API wrote it, by the names of `ApiType`.
+   * 4: every reply says which API wrote it, by the names of `ApiType`. 5: every message the app wrote says what
+   * its pieces are (`meta.parts`) and no longer has to be told by its wording, which is English from here on;
+   * and a reply may have called the tool that looks up earlier questions.
    */
   version: number
   /** Written by earlier versions, when every reply came from Anthropic. Each reply now says its own API (`meta.api_type`). */
@@ -146,7 +148,7 @@ export interface StoreLine {
     /**
      * On a message the app wrote whose content is a list: what each piece of it is, in order. The pieces go to
      * the model as they are, and the API only knows text from images, so what the app needs to tell apart is
-     * said here. Absent on lines written before this existed: see `partsOf`.
+     * said here. Absent in files of a format before 5, until they are converted: see `partsOf`.
      */
     parts?: PartKind[]
   }

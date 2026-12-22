@@ -23,7 +23,7 @@ export function formatHits(hits: SearchHit[]): string {
 
 /** A web page as the model reads it: its address, then its text. */
 export function formatPage(url: string, text: string): string {
-  return `URL: ${url}\n引用这个网页的内容时，在相关句子后面写 ([${siteName(url)}](${url}))。\n\n${text}`
+  return `URL: ${url}\nWhen you quote from this page, write ([${siteName(url)}](${url})) after the sentence it backs.\n\n${text}`
 }
 
 const ENTRY = /^(.+)\nURL: (\S+)$/gm

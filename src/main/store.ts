@@ -23,7 +23,7 @@ export interface LoadedStore {
  * The format this app writes. Raised only when an app that knows the format before would misread a file or
  * lose something of it: such an app opens the file read-only. With every raise goes an entry in `UPGRADES`.
  */
-export const STORE_VERSION = 4
+export const STORE_VERSION = 5
 
 /** A line of a file as it was parsed, whatever format it has. */
 export type StoreRecord = Record<string, unknown>
@@ -40,6 +40,19 @@ export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => Store
       const meta = record['meta'] as Record<string, unknown> | undefined
       if (typeof meta !== 'object' || meta === null || (record['raw'] as { role?: unknown } | null)?.role !== 'assistant') return record
       return { ...record, meta: { ...meta, api_type: apiTypeOf(meta['api_type']) ?? 'anthropic-messages' } }
+    }),
+  // Every message the app wrote says what its pieces are: from here on they are not told by their wording, which
+  // was Chinese up to this format. What a build of one day left of vectors in the file goes: they have a file of
+  // their own.
+  4: (records) =>
+    records.flatMap((record) => {
+      if (record['type'] === 'vector') return []
+      if (isHeader(record)) {
+        const { embedders: _sets, embedderDeclined: _declined, ...header } = record as StoreRecord
+        return [header]
+      }
+      if (!isLine(record) || roleOf(record) === 'assistant' || !Array.isArray((record.raw as { content?: unknown } | null)?.content)) return [record]
+      return [{ ...record, meta: { ...record.meta, parts: partsOf(record) } }]
     }),
 }
 
@@ -183,9 +196,9 @@ export function archiveStore(path: string): string | null {
 // ---- tree queries (pure) ----
 
 /**
- * What each piece of a message's content is, in order: as the line says, and for a line that does not say, or
- * whose content was changed by an app that did not know to say, as the pieces look. Empty when the content is
- * not a list.
+ * What each piece of a message's content is, in order: as the line says, and for a line that does not say, as
+ * the pieces look. Lines say so from format 5 on; a file of an earlier format is read by the looks of its
+ * pieces until it is converted, which writes down what they are. Empty when the content is not a list.
  */
 export function partsOf(line: StoreLine): PartKind[] {
   const content = (line.raw as { content?: unknown } | null)?.content

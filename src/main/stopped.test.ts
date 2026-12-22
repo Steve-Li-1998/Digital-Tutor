@@ -73,7 +73,7 @@ describe('a reply that ran into the limit on its length', () => {
   it('goes back without the call it left half done, to whichever API', () => {
     const cut = claude([thinking, text, { type: 'tool_use', id: 'c', name: 'view_page', input: {} }])
     expect(toRequest([cut]).messages).toEqual([{ role: 'assistant', content: [thinking, text] }])
-    expect(toRequest([claude([thinking])]).messages).toEqual([{ role: 'assistant', content: [{ type: 'text', text: '（无内容）' }] }])
+    expect(toRequest([claude([thinking])]).messages).toEqual([{ role: 'assistant', content: [{ type: 'text', text: '(no content)' }] }])
     expect(toResponseInput([responses], 'm').input).toEqual([message])
     for (const each of [cut, chat, responses]) expect(toChatMessages([each], 'm')).toEqual([{ role: 'assistant', content: 'half' }])
     expect(toRequest([chat]).messages).toEqual([{ role: 'assistant', content: [text] }])

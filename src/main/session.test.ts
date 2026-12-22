@@ -132,11 +132,12 @@ describe('Session', () => {
     const header = () => JSON.parse(readFileSync(file, 'utf8').split('\n')[0])
     const { session } = Session.open(pdf, config())
     await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
-    expect(header().version).toBe(4)
+    expect(header().version).toBe(5)
 
-    // As format 3 had it: the reply names its API by the earlier name.
+    // As format 3 had it: the reply names its API by the earlier name, and no message says what its pieces are.
     const now = readFileSync(file, 'utf8')
-    const old = now.replace('"version":4', '"version":3').replaceAll('"api_type":"anthropic-messages"', '"api_type":"anthropic"')
+    expect(now).toContain('"parts":["time","own","own"]')
+    const old = now.replace('"version":5', '"version":3').replaceAll('"api_type":"anthropic-messages"', '"api_type":"anthropic"').replaceAll(/,"parts":\[[^\]]*\]/g, '')
     expect(old).not.toBe(now)
     writeFileSync(file, old)
     const opened = Session.open(pdf, config())
@@ -156,7 +157,7 @@ describe('Session', () => {
     const pdf = tmpPdf()
     const file = storePathFor(pdf)
     await Session.open(pdf, config()).session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
-    const old = readFileSync(file, 'utf8').replace('"version":4', '"version":2')
+    const old = readFileSync(file, 'utf8').replace('"version":5', '"version":2')
     writeFileSync(file, old)
     const { session, result } = Session.open(pdf, config())
     expect(result.state).toMatchObject({ status: 'older', convertible: false, trunk: [{ text: 'E1' }] })
@@ -697,7 +698,7 @@ describe('Session', () => {
         await t.explain(3)
         expect(JSON.stringify(t.seen[5].messages)).toContain('S12')
         expect(t.trunk()).toEqual([[1, 'E1'], [2, 'E2'], [3, 'E3b'], [4, 'E4']])
-        expect(t.file().split('以下是这份课件前面各页的概述').length).toBe(2)
+        expect(t.file().split('Below are summaries of the earlier pages').length).toBe(2)
         // Both go: the segment goes, and the next page begins it anew from the summary that is there.
         t.session.removeExplanation({ page: 3, following: true })
         expect(systems()).toBe(1)
@@ -728,7 +729,7 @@ describe('Session', () => {
       expect(seen).toHaveLength(4)
       // The summary request continues the first segment and asks about its pages only.
       expect(seen[2].messages).toHaveLength(5)
-      expect(seen[2].messages[4].content).toContain('第 1–2 页')
+      expect(seen[2].messages[4].content).toContain('pages 1–2')
       // Page 3 opens a new conversation: the summary, then the screenshot. No earlier page is sent.
       expect(seen[3].system).toBe('SYSTEM')
       expect(seen[3].messages).toHaveLength(1)
@@ -777,7 +778,7 @@ describe('Session', () => {
       await session.ask(fakeClient(['A2'], asked), { page: 2, questions: [q('Q')] }, noEmit)
       expect(asked[0].messages).toHaveLength(5)
       expect(JSON.stringify(asked[0].messages)).not.toContain('S12')
-      expect(JSON.stringify(asked[0].messages)).not.toContain('第 1–2 页')
+      expect(JSON.stringify(asked[0].messages)).not.toContain('pages 1–2')
       // The same after the app was closed in between: the summary is kept and page 3 starts from it.
       const again = Session.open(pdf, config(every2)).session
       expect((await again.generatePage(client, page(3), noEmit)).ok).toBe(true)
@@ -802,7 +803,7 @@ describe('Session', () => {
       const first = opening[0].content as Array<{ type: string; source?: { data: string } }>
       expect(first.map((b) => b.type)).toEqual(['text', 'image', 'text'])
       expect(texts(first)[0]).toContain('S123')
-      expect(texts(first)[0]).toContain('第 2–3 页')
+      expect(texts(first)[0]).toContain('pages 2–3')
       expect(first[1].source?.data).toBe('img2')
       // The explanations come without their thinking and without the tool calls made on the way.
       expect(opening[1].content).toEqual([{ type: 'text', text: 'E2' }])
@@ -848,7 +849,7 @@ describe('Session', () => {
       // The second summary is asked inside the second segment: pages 3 and 4, not the earlier summary again.
       const second = seen[5]
       expect(second.messages).toHaveLength(5)
-      expect(second.messages[4].content).toContain('第 3–4 页')
+      expect(second.messages[4].content).toContain('pages 3–4')
       // The third segment starts with both summaries, in order, each as it was written.
       const opening = texts(seen[6].messages[0].content)[0]
       expect(opening.indexOf('S12')).toBeGreaterThan(-1)
@@ -898,7 +899,7 @@ describe('Session', () => {
       // The second segment follows the new length: four pages, then its own summary.
       await run(['E4', 'E5', 'E6'], [4, 5, 6])
       await run(['S36', 'E7'], [7])
-      expect(seen.at(-2)?.messages.at(-1)?.content).toContain('第 3–6 页')
+      expect(seen.at(-2)?.messages.at(-1)?.content).toContain('pages 3–6')
       const opening = texts(seen.at(-1)?.messages[0].content)[0]
       expect(opening.indexOf('S12')).toBeGreaterThan(-1)
       expect(opening.indexOf('S36')).toBeGreaterThan(opening.indexOf('S12'))
@@ -907,7 +908,7 @@ describe('Session', () => {
       await run(['E8', 'E9'], [8, 9])
       every = 2
       await run(['S79', 'E10'], [10])
-      expect(seen.at(-2)?.messages.at(-1)?.content).toContain('第 7–9 页')
+      expect(seen.at(-2)?.messages.at(-1)?.content).toContain('pages 7–9')
 
       // Summarised ahead of time, then segments switched off: the summary still closes its segment.
       await run(['E11'], [11])
@@ -1114,6 +1115,24 @@ describe('Session', () => {
     })
   })
 
+  describe('what the model and the reader are told when something goes wrong', () => {
+    it('tells each in their own words that tools were used too often in a row', async () => {
+      const { session } = Session.open(tmpPdf(), config())
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      await session.generatePage(fakeClient(['E2'], []), page(2), noEmit)
+      const looks = Array.from({ length: 9 }, () => ({ look: 2 }))
+      const answered = await session.ask(fakeClient(looks, []), { page: 1, questions: [q('Q1')] }, noEmit)
+      // The reader: in the language of the interface.
+      expect(answered).toMatchObject({ ok: false, code: 'error', message: '模型连续使用工具的次数过多，已停止。' })
+      // The model, when the thread goes on: in English, like everything else it is told.
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient(['A2'], seen), { page: 1, questions: [q('Q2')] }, noEmit)
+      const told = JSON.stringify(seen[0].messages)
+      expect(told).toContain('Tools were used too many times in a row in this answer')
+      expect(told).not.toContain('次数过多')
+    })
+  })
+
   describe('web tools', () => {
     type Result = { tool_use_id: string; is_error?: boolean; content: unknown }
     const lastResults = (request: SeenRequest): Result[] => request.messages[request.messages.length - 1].content as Result[]
@@ -1256,7 +1275,7 @@ describe('Session', () => {
       const answered = await session.ask(fakeClient(script, seen), { page: 1, questions: [q('Q1')] }, noEmit)
       expect(answered.ok).toBe(true)
       expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true, content: '搜索服务返回了错误（HTTP 401）。' })
-      expect(lastResults(seen[2])[0]).toMatchObject({ is_error: true, content: '这个工具现在不可用。' })
+      expect(lastResults(seen[2])[0]).toMatchObject({ is_error: true, content: 'This tool is not available now.' })
     })
   })
 
@@ -1301,14 +1320,14 @@ describe('Session', () => {
       expect(lastResult(seen[1])).toEqual({
         type: 'tool_result',
         tool_use_id: 'call-page_questions',
-        content: '第 1 页的问答，全文共 58 个字符：\n\n【提问】\nWhat is a gradient?\n\n【回答】\nThe gradient points uphill.',
+        content: 'The questions and answers of page 1, in full (68 characters):\n\n[Question]\nWhat is a gradient?\n\n[Answer]\nThe gradient points uphill.',
       })
       expect(events).toContainEqual({ lane: 'branch', page: 2, kind: 'action', action: { kind: 'asked-read', detail: '1' } })
       // A stretch of it, and a page with nothing.
-      await session.ask(fakeClient([{ many: [{ name: 'page_questions', input: { page: 1, offset: 5, length: 4 } }, { name: 'page_questions', input: { page: 9 } }, { name: 'page_questions', input: {} }] }, 'A'], seen), { page: 2, questions: [q('Q')] }, noEmit)
+      await session.ask(fakeClient([{ many: [{ name: 'page_questions', input: { page: 1, offset: 11, length: 4 } }, { name: 'page_questions', input: { page: 9 } }, { name: 'page_questions', input: {} }] }, 'A'], seen), { page: 2, questions: [q('Q')] }, noEmit)
       const results = seen.at(-1)!.messages.at(-1)!.content as Result[]
-      expect(results[0].content).toBe('第 1 页的问答共 58 个字符，以下是位置 5 到 9 的部分：\n\nWhat\n\n（后面还有：用 offset=9 接着读。）')
-      expect(results[1].content).toBe('第 9 页下没有问答。有问答的页：1、2。')
+      expect(results[0].content).toBe('The questions and answers of page 1 are 68 characters long. This is the stretch from position 11 to 15:\n\nWhat\n\n(There is more: go on with offset=15.)')
+      expect(results[1].content).toBe('There are no questions under page 9. Pages with questions: 1, 2.')
       expect(results[2]).toMatchObject({ is_error: true })
     })
 
@@ -1317,7 +1336,7 @@ describe('Session', () => {
       const seen: SeenRequest[] = []
       await session.ask(fakeClient([{ use: 'page_questions', input: { query: 'momentum' } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
       expect(lastResult(seen[1]).content).toBe(
-        '找到 1 处，最相关的在前。这里只有开头，要看全文就用 page、offset 和 length 读取。\n\n1. 第 2 页，位置 0，长度 66\n   问：What is momentum?\n   答：Momentum keeps part of the last step.',
+        'Found 1 place, the most relevant first. Only the beginnings are shown; to read one in full, use page, offset and length.\n\n1. Page 2, position 0, length 76\n   Q: What is momentum?\n   A: Momentum keeps part of the last step.',
       )
       expect(existsSync(vectorPath(pdf))).toBe(false)
     })
@@ -1326,7 +1345,7 @@ describe('Session', () => {
       const sent: string[][] = []
       const { session, pdf } = await asked({ lookup: lookup({ one: model(sent) }) })
       await vi.waitFor(() => expect(sent.flat()).toHaveLength(2))
-      expect(sent.flat()).toEqual(['问：What is a gradient?\n\n答：The gradient points uphill.', '问：What is momentum?\n\n答：Momentum keeps part of the last step.'])
+      expect(sent.flat()).toEqual(['Q: What is a gradient?\n\nA: The gradient points uphill.', 'Q: What is momentum?\n\nA: Momentum keeps part of the last step.'])
       // They stand in a file of their own, whose first line says which model they are of.
       expect(records(pdf)[0]).toEqual({ type: 'header', version: 1, embedders: [{ key: 'e1', profileId: 'one', profile: 'One', model: 'embed-a' }] })
       expect(records(pdf).filter((r) => r.type === 'vector').map((r) => r.set)).toEqual(['e1', 'e1'])
@@ -1339,11 +1358,11 @@ describe('Session', () => {
       expect(sent).toContainEqual(['gradient, mostly'])
       expect(sent.flat().filter((text) => text.includes('What is a gradient?'))).toHaveLength(1)
       const found = String(lastResult(seen[1]).content)
-      expect(found.indexOf('第 1 页')).toBeGreaterThan(0)
-      expect(found.indexOf('第 1 页')).toBeLessThan(found.indexOf('第 2 页'))
+      expect(found.indexOf('Page 1')).toBeGreaterThan(0)
+      expect(found.indexOf('Page 1')).toBeLessThan(found.indexOf('Page 2'))
       // Within one page.
       await session.ask(fakeClient([{ use: 'page_questions', input: { query: 'gradient', page: 2 } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
-      expect(String(lastResult(seen.at(-1)!).content)).not.toContain('第 1 页')
+      expect(String(lastResult(seen.at(-1)!).content)).not.toContain('Page 1')
     })
 
     it('works out the vectors a document lacks as soon as it is opened, and again when asked to', async () => {
@@ -1384,7 +1403,7 @@ describe('Session', () => {
       await again.session.ask(fakeClient([{ use: 'page_questions', input: { query: 'momentum' } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
       expect(first).toContainEqual(['momentum'])
       expect(second).toEqual([])
-      expect(String(lastResult(seen[1]).content).indexOf('第 2 页')).toBeLessThan(String(lastResult(seen[1]).content).indexOf('第 1 页'))
+      expect(String(lastResult(seen[1]).content).indexOf('Page 2')).toBeLessThan(String(lastResult(seen[1]).content).indexOf('Page 1'))
     })
 
     it('says so when that model can no longer be asked, and begins another set with the one chosen now once the reader agrees', async () => {
@@ -1401,7 +1420,7 @@ describe('Session', () => {
       // Until then: by the words, and nothing is worked out.
       const seen: SeenRequest[] = []
       await again.session.ask(fakeClient([{ use: 'page_questions', input: { query: 'momentum' } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
-      expect(String(lastResult(seen[1]).content).startsWith('找到 1 处')).toBe(true)
+      expect(String(lastResult(seen[1]).content).startsWith('Found 1 place')).toBe(true)
       expect(second).toEqual([])
 
       const renewed = again.session.renewVectors()
@@ -1501,17 +1520,17 @@ describe('Session', () => {
       // Both places hold the word; the model keeps the second.
       const kept = await look({ query: 'What', count: 1 })
       expect((JSON.parse(asked[0]) as { query: string; candidates: unknown[] }).candidates).toHaveLength(2)
-      expect(kept.startsWith('找到 1 处')).toBe(true)
+      expect(kept.startsWith('Found 1 place')).toBe(true)
       expect(kept).toContain('What is momentum?')
       expect(kept).not.toContain('What is a gradient?')
       // It keeps none.
-      expect(await look({ query: 'What' })).toBe('没有找到相关的问答。有问答的页：1、2。')
+      expect(await look({ query: 'What' })).toBe('Nothing relevant was found among the questions and answers. Pages with questions: 1, 2.')
       // It cannot be read: everything goes back, with a word about it.
       const unsifted = await look({ query: 'What is' })
       expect(unsifted).toContain('What is a gradient?')
-      expect(unsifted).toContain('没能筛选这些结果')
+      expect(unsifted).toContain('could not be sifted')
       // Nothing found: nobody is asked.
-      expect(await look({ query: 'zzzz' })).toBe('没有找到相关的问答。有问答的页：1、2。')
+      expect(await look({ query: 'zzzz' })).toBe('Nothing relevant was found among the questions and answers. Pages with questions: 1, 2.')
       expect(asked).toHaveLength(3)
     })
 
@@ -1520,8 +1539,8 @@ describe('Session', () => {
       const seen: SeenRequest[] = []
       await session.ask(fakeClient([{ use: 'page_questions', input: { query: 'momentum' } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
       const found = String(lastResult(seen[1]).content)
-      expect(found.startsWith('找到 1 处')).toBe(true)
-      expect(found).toContain('按含义查找没有成功')
+      expect(found.startsWith('Found 1 place')).toBe(true)
+      expect(found).toContain('The search by meaning did not work')
       expect(found).toContain('no such model')
     })
   })
@@ -1561,7 +1580,7 @@ describe('Session', () => {
         'A1',
       ]
       const answered = await session.ask(fakeClient(script, seen), { page: 1, questions: [q('记一下')] }, noEmit)
-      expect(lastResults(seen[1])[0].content).toBe('笔记还是空的。')
+      expect(lastResults(seen[1])[0].content).toBe('The notes are still empty.')
       expect(lastResults(seen[4])[0].content).toBe('学习率是 0.01。\n')
       expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('学习率是 0.01。\n')
       expect(told).toEqual(['学习率是 0.1。\n', '学习率是 0.01。\n'])
@@ -1599,10 +1618,10 @@ describe('Session', () => {
       const answered = await session.ask(fakeClient(['A1'], seen), { page: 1, questions: [q('今天几号')] }, noEmit)
       // Each message keeps its own time: a week lies between the page and the question.
       expect(seen[1].stamps.map((stamp) => stamp.replace(/ UTC.*$/, ''))).toEqual([
-        '<current_time>2026-12-13 星期日 17:05',
-        '<current_time>2026-12-20 星期日 09:30',
+        '<current_time>2026-12-13 Sunday 17:05',
+        '<current_time>2026-12-20 Sunday 09:30',
       ])
-      expect(seen[1].stamps[1]).toMatch(/^<current_time>2026-12-20 星期日 09:30 UTC[+-]\d{2}:\d{2} \S+<\/current_time>$/)
+      expect(seen[1].stamps[1]).toMatch(/^<current_time>2026-12-20 Sunday 09:30 UTC[+-]\d{2}:\d{2} \S+<\/current_time>$/)
       // The reader sees the question as it was typed, also after reopening the file.
       if (!answered.ok) throw new Error(answered.message)
       expect(answered.value[0].text).toBe('今天几号')
@@ -1617,7 +1636,7 @@ describe('Session', () => {
       await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
       const seen: SeenRequest[] = []
       await session.ask(fakeClient([use('current_time'), 'A1'], seen), { page: 1, questions: [q('Q1')] }, noEmit)
-      expect(String(lastResults(seen[1])[0].content)).toMatch(/^现在是 \d{4}-\d{2}-\d{2} 星期. \d{2}:\d{2}/)
+      expect(String(lastResults(seen[1])[0].content)).toMatch(/^It is \d{4}-\d{2}-\d{2}, \w+day, \d{2}:\d{2}/)
       // Its history now holds the call, so later requests of this thread define the tool; other threads do not.
       expect((seen[1].tools ?? []).map((t) => t.name)).toContain('current_time')
       await session.generatePage(fakeClient(['E2'], seen), page(2), noEmit)
@@ -1636,7 +1655,7 @@ describe('Session', () => {
       const answered = await session.ask(fakeClient([use('notes', { action: 'append', text: 'x' }), 'A1'], seen), { page: 1, questions: [q('Q')] }, (e) => {
         if (e.kind === 'action') live.push(e.action.kind)
       })
-      expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('没有批准') })
+      expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('did not approve') })
       expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('原来的内容\n')
       expect(live).toEqual(['notes-kept'])
       if (!answered.ok) throw new Error(answered.message)
@@ -1700,6 +1719,19 @@ describe('Session', () => {
       expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('全都换了\n')
     })
 
+    it('tells the reader and the model, each in their own words, that the notes would be too long', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config(), undefined, undefined, undefined, undefined, async () => true)
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      // The reader's editor: in the language of the interface.
+      expect(session.saveNotes({ text: 'x'.repeat(200_001), base: '' })).toEqual({ ok: false, code: 'error', message: '笔记太长了，无法保存。' })
+      // The model's tool: in the language the model is spoken to in.
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient([{ use: 'notes', input: { action: 'append', text: 'y'.repeat(200_001) } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
+      expect(lastResults(seen[1])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('would be too long to save') })
+      expect(readFileSync(notesPathFor(pdf), { encoding: 'utf8', flag: 'a+' })).toBe('')
+    })
+
     it('lets the notes be read but not changed while a page is explained', async () => {
       const pdf = tmpPdf()
       writeFileSync(ready(notesPathFor(pdf)), '原来的内容\n')
@@ -1710,7 +1742,7 @@ describe('Session', () => {
       const made = await session.generatePage(fakeClient([use('notes', { action: 'read' }), use('notes', { action: 'append', text: 'x' }), 'E1'], seen), page(1), noEmit)
       expect(made.ok).toBe(true)
       expect(lastResults(seen[1])[0].content).toBe('原来的内容\n')
-      expect(lastResults(seen[2])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('讲解课件时不能') })
+      expect(lastResults(seen[2])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('cannot be changed while the slides are being explained') })
       expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('原来的内容\n')
     })
 
@@ -1784,7 +1816,7 @@ describe('Session', () => {
     expect(seen[0].messages.slice(2)).toEqual([
       { role: 'user', content: 'Q1' },
       { role: 'assistant', content: [{ type: 'thinking', thinking: 'thought', signature: 'sig' }, { type: 'text', text: 'partial' }] },
-      { role: 'user', content: '（读者在这里中断了回答。）' },
+      { role: 'user', content: '(The reader stopped the answer here.)' },
       { role: 'user', content: 'Q2' },
     ])
     expect((await session.generatePage(fakeClient(['E2'], []), page(2), noEmit)).ok).toBe(true)
@@ -1834,7 +1866,7 @@ describe('Session', () => {
     await session.regenerateAnswer(client, { page: 1, answerId: session.state().branches[1].at(-1)?.id ?? '' }, noEmit)
     expect(Session.open(pdf, config()).result.state.branches[1].slice(-2)).toMatchObject([{ text: 'Q3' }, { text: 'B', model: 'model-b', versions: { index: 2, count: 2 } }])
     expect(seen.at(-1)?.messages.filter((m) => m.role === 'user').slice(1).map((m) => m.content)).toEqual([
-      'Q1', '（回答在这里因为出错中断了，不是读者中断的。）', 'Q2', '（回答在这里因为出错中断了，不是读者中断的。）', 'Q3',
+      'Q1', '(The answer broke off here because of an error; the reader did not stop it.)', 'Q2', '(The answer broke off here because of an error; the reader did not stop it.)', 'Q3',
     ])
   })
 
@@ -1888,7 +1920,7 @@ describe('Session', () => {
     expect(result).toMatchObject({ ok: true, value: [{ text: 'Q1' }, { text: 'lookweb_search', actions: [{ kind: 'search', detail: 'q' }], stopped: true }] })
     await session.ask(client, { page: 1, questions: [q('Q2')] }, noEmit)
     expect(seen[2].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'user', 'user'])
-    expect(seen[2].messages.slice(4)).toMatchObject([{ content: [{ type: 'tool_result', is_error: true, content: '读者中断了回答，这个工具没有执行完。' }] }, { content: '（读者在这里中断了回答。）' }, { content: 'Q2' }])
+    expect(seen[2].messages.slice(4)).toMatchObject([{ content: [{ type: 'tool_result', is_error: true, content: 'The reader stopped the answer; this tool did not finish.' }] }, { content: '(The reader stopped the answer here.)' }, { content: 'Q2' }])
   })
 
   describe('questions written while an answer is being worked on', () => {
@@ -1991,7 +2023,7 @@ describe('Session', () => {
     const first = Session.open(pdf, config()).session
     await first.generatePage(fakeClient(['E1'], []), page(1), noEmit)
     await first.ask(fakeClient(['A1'], []), { page: 1, questions: [q('Q1')] }, noEmit)
-    const later = readFileSync(file, 'utf8').replace('"version":4', '"version":5') + '{"type":"something-new"}\n'
+    const later = readFileSync(file, 'utf8').replace('"version":5', '"version":6') + '{"type":"something-new"}\n'
     writeFileSync(file, later)
 
     const { session, result } = Session.open(pdf, config())
