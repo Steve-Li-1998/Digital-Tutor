@@ -37,6 +37,8 @@ export interface StoredSettings {
 
 /** The most search results the setting can allow; both search services take up to this many. */
 export const MAX_SEARCH_RESULTS = 20
+/** The most places the setting lets a search of the questions and answers answer with. */
+export const MAX_LOOKUP_RESULTS = 50
 export const SEARCH_PROVIDERS: SearchProvider[] = ['tavily', 'brave']
 /** Where a search service's key is kept in the secret store, next to the profiles' keys. */
 const searchKeyId = (provider: SearchProvider): string => `search-${provider}`
@@ -73,7 +75,7 @@ export function defaultSettings(): StoredSettings {
     web: { search: 'off', maxResults: 5, fetch: false },
     mineru: { service: 'cloud', url: DEFAULT_MINERU_URL, autoStart: false, home: '' },
     translation: { profileId: '', model: '' },
-    lookup: { profileId: '', model: '' },
+    lookup: { profileId: '', model: '', maxResults: 10, siftProfileId: '', siftModel: '' },
   }
 }
 
@@ -97,6 +99,15 @@ export const canEmbed = (profile: { apiType: ApiType; urlMode: 'base' | 'full'; 
 export function embedderOf(settings: StoredSettings): StoredProfile | null {
   const profile = settings.profiles.find((p) => p.id === settings.lookup.profileId)
   return profile && settings.lookup.model && canEmbed(profile) ? { ...profile, model: settings.lookup.model } : null
+}
+
+/**
+ * The profile that sifts what a search of the questions and answers found, with the model chosen for it. Null
+ * when none was chosen: all that was found goes back.
+ */
+export function sifterOf(settings: StoredSettings): StoredProfile | null {
+  const profile = settings.profiles.find((p) => p.id === settings.lookup.siftProfileId)
+  return profile ? { ...profile, model: settings.lookup.siftModel || profile.model } : null
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -149,6 +160,8 @@ export function normalize(raw: unknown): StoredSettings {
   const translator = seen.has(text(translation.profileId)) ? text(translation.profileId) : ''
   const lookup = (typeof input.lookup === 'object' && input.lookup !== null ? input.lookup : {}) as Record<string, unknown>
   const embedder = seen.has(text(lookup.profileId)) ? text(lookup.profileId) : ''
+  const lookupMax = Math.round(Number(lookup.maxResults))
+  const sifter = seen.has(text(lookup.siftProfileId)) ? text(lookup.siftProfileId) : ''
   return {
     profiles,
     activeProfileId: seen.has(active) ? active : profiles[0].id,
@@ -176,7 +189,13 @@ export function normalize(raw: unknown): StoredSettings {
     },
     mineru: { service: mineru.service === 'local' ? 'local' : 'cloud', url: text(mineru.url).trim() || base.mineru.url, autoStart: mineru.autoStart === true, home: text(mineru.home).trim() },
     translation: { profileId: translator, model: translator ? text(translation.model).trim() : '' },
-    lookup: { profileId: embedder, model: embedder ? text(lookup.model).trim() : '' },
+    lookup: {
+      profileId: embedder,
+      model: embedder ? text(lookup.model).trim() : '',
+      maxResults: Number.isFinite(lookupMax) ? Math.min(MAX_LOOKUP_RESULTS, Math.max(1, lookupMax)) : base.lookup.maxResults,
+      siftProfileId: sifter,
+      siftModel: sifter ? text(lookup.siftModel).trim() : '',
+    },
   }
 }
 

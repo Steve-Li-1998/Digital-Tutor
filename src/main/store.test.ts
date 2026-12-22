@@ -4,7 +4,7 @@ import { dirname, join, basename } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { StoreHeader } from '../shared/types'
 import {
-  STORE_VERSION, UPGRADES, appendRecords, archiveStore, chainTo, loadStore, newLine, rewriteStore, storePathFor, threadOf, trunkReplies, upgradeStore, type StoreRecord,
+  STORE_VERSION, UPGRADES, appendRecords, archiveStore, chainTo, loadStore, newLine, partsOf, rewriteStore, storePathFor, threadOf, trunkReplies, upgradeStore, type StoreRecord,
 } from './store'
 
 const header: StoreHeader = {
@@ -70,7 +70,7 @@ describe('jsonl round trip', () => {
   })
 
   it('returns an empty store for a missing file', () => {
-    expect(loadStore(join(tmpdir(), 'does-not-exist.tutor.jsonl'))).toEqual({ header: null, lines: [], heads: new Map(), skipped: new Set(), vectors: new Map() })
+    expect(loadStore(join(tmpdir(), 'does-not-exist.tutor.jsonl'))).toEqual({ header: null, lines: [], heads: new Map(), skipped: new Set() })
   })
 
   it('archives instead of deleting', () => {
@@ -101,43 +101,42 @@ describe('rewriteStore', () => {
   })
 })
 
-describe('vectors', () => {
-  const named = (...keys: string[]): StoreHeader => ({ ...header, embedders: keys.map((key) => ({ key, profileId: 'p', profile: 'P', model: `m-${key}` })) })
-  const vector = (of: string, set: string, text: string) => ({ type: 'vector' as const, of, set, vector: text, scale: 0.01 })
-
-  it('are read by the sets the header names, and are no messages', () => {
-    const path = tmpFile()
-    const { all, q1, r1 } = sample()
-    appendRecords(path, [named('e1', 'e2'), ...all, vector(r1.id, 'e1', 'AAAA'), vector(r1.id, 'e2', 'BBBB'), vector(q1.id, 'e2', 'CCCC')])
-    const loaded = loadStore(path)
-    expect(loaded.lines).toHaveLength(all.length)
-    expect(loaded.header?.embedders).toEqual([{ key: 'e1', profileId: 'p', profile: 'P', model: 'm-e1' }, { key: 'e2', profileId: 'p', profile: 'P', model: 'm-e2' }])
-    expect([...(loaded.vectors.get('e1') ?? [])].map(([of, v]) => [of, v.vector, v.scale])).toEqual([[r1.id, 'AAAA', 0.01]])
-    expect([...(loaded.vectors.get('e2')?.keys() ?? [])]).toEqual([r1.id, q1.id])
-  })
-
-  it('count for nothing in a set the header does not name', () => {
+describe('what an earlier build left of vectors in a context file', () => {
+  it('is not read, and is gone once the file is written anew', () => {
     const path = tmpFile()
     const { all, r1 } = sample()
-    appendRecords(path, [named('e1'), ...all, vector(r1.id, 'e9', 'AAAA')])
-    expect(loadStore(path).vectors.size).toBe(0)
-    const plain = tmpFile()
-    appendRecords(plain, [header, ...all, vector(r1.id, 'e1', 'AAAA')])
-    expect(loadStore(plain).vectors.size).toBe(0)
+    const old = { ...header, embedders: [{ key: 'e1', profileId: 'p', profile: 'P', model: 'm' }], embedderDeclined: { profileId: 'q', model: 'n' } }
+    writeFileSync(path, [old, ...all, { type: 'vector', of: r1.id, set: 'e1', vector: 'AAAA', scale: 0.01 }].map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
+    const loaded = loadStore(path)
+    expect(loaded.lines).toHaveLength(all.length)
+    expect(loaded.header).toEqual(header)
+    rewriteStore(path, loaded.header!, loaded.lines, loaded.heads)
+    expect(readFileSync(path, 'utf8')).not.toMatch(/embedder|"vector"/)
+  })
+})
+
+describe('the pieces of a message', () => {
+  const stamp = '<current_time>2026-01-01 星期四 10:00 UTC+01:00 Europe/Berlin</current_time>'
+  const content = [{ type: 'text', text: stamp }, { type: 'text', text: 'What came before, in any words.' }, { type: 'image', source: {} }, { type: 'text', text: 'page 31' }]
+
+  it('are what the line says they are, whatever they hold', () => {
+    const line = newLine(null, 'trunk', 31, { role: 'user', content })
+    line.meta.parts = ['time', 'summaries', 'own', 'own']
+    expect(partsOf(line)).toEqual(['time', 'summaries', 'own', 'own'])
+    // A question that looks like a time stamp is still the reader's.
+    const question = newLine(null, 'branch', 1, { role: 'user', content: [{ type: 'text', text: stamp }, { type: 'text', text: stamp }] })
+    question.meta.parts = ['time', 'own']
+    expect(partsOf(question)).toEqual(['time', 'own'])
   })
 
-  it('go with the messages they were made from, and with their set, when the file is written anew', () => {
-    const path = tmpFile()
-    const { all, q1, r1 } = sample()
-    const vectors = [vector(q1.id, 'e1', 'Q100'), vector(r1.id, 'e1', 'R100'), vector(q1.id, 'e2', 'Q200')]
-    rewriteStore(path, named('e1', 'e2'), all.filter((l) => l !== r1), new Map(), new Set(), vectors)
-    const loaded = loadStore(path)
-    expect([...loaded.vectors].map(([set, of]) => [set, [...of.keys()]])).toEqual([['e1', [q1.id]], ['e2', [q1.id]]])
-    // A set the header no longer names is gone.
-    rewriteStore(path, named('e2'), all, new Map(), new Set(), vectors)
-    expect([...loadStore(path).vectors.keys()]).toEqual(['e2'])
-    rewriteStore(path, header, all, new Map(), new Set(), vectors)
-    expect(readFileSync(path, 'utf8')).not.toContain('"vector"')
+  it('are told by their looks on a line from before lines said so', () => {
+    const old = [{ type: 'text', text: stamp }, { type: 'text', text: '以下是这份课件前面各页的概述。这些页的截图……\n\n第 1 页：……' }, { type: 'image', source: {} }, { type: 'text', text: '第 31 页，共 60 页。' }]
+    expect(partsOf(newLine(null, 'trunk', 31, { role: 'user', content: old }))).toEqual(['time', 'summaries', 'own', 'own'])
+    // An app that did not know of the list changed the content and left the list as it was: the list no longer fits.
+    const changed = newLine(null, 'trunk', 31, { role: 'user', content: old })
+    changed.meta.parts = ['time', 'own', 'own']
+    expect(partsOf(changed)).toEqual(['time', 'summaries', 'own', 'own'])
+    expect(partsOf(newLine(null, 'branch', 1, { role: 'user', content: 'plain' }))).toEqual([])
   })
 })
 

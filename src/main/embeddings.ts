@@ -1,10 +1,14 @@
-import type { StoreVector } from '../shared/types'
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import type { StoreEmbedder, StoreVector } from '../shared/types'
+import { ready } from './files'
 import { unitText, type Finder, type Unit } from './qa'
 
-// The vectors a search by meaning compares. They are worked out from the questions and answers and stand in the
-// context file beside them, each by the id of the line it was made from: deleting a line takes its vector along,
-// and a vector that is missing is simply worked out again. A document can have the vectors of several embedding
-// models, a set for each.
+// The vectors a search by meaning compares. They are worked out from the questions and answers and can be worked
+// out again at any time, so they have a file of their own beside the context file: nothing of the conversation
+// depends on it, and the context file, which holds every screenshot, is never written anew for their sake. Each
+// vector goes by the id of the line it was made from. One whose line is gone finds nothing to stand for and is
+// dropped the next time the file is written; one that is missing is simply worked out. A document can have the
+// vectors of several embedding models, a set for each.
 
 /** Turns texts into vectors with one embedding model, one for each, in their order. */
 export interface Embedder {
@@ -81,6 +85,152 @@ export class Vectors {
       this.stored.set(record.of, record)
       this.read.delete(record.of)
     }
+  }
+
+  /** Gives up the vectors of lines that are not `there` any more. Answers with how many went. */
+  prune(there: ReadonlySet<string>): number {
+    let gone = 0
+    for (const of of [...this.stored.keys()]) {
+      if (there.has(of)) continue
+      this.stored.delete(of)
+      this.read.delete(of)
+      gone++
+    }
+    return gone
+  }
+}
+
+/** The file of a document's vectors, within the folder kept for the document. */
+export const VECTOR_FILE = 'embeddings.jsonl'
+
+const VECTOR_VERSION = 1
+
+/** The first line of the file: which sets it holds, each of one embedding model. */
+interface VectorHeader {
+  type: 'header'
+  version: number
+  embedders: StoreEmbedder[]
+  /**
+   * The embedding model the reader was last asked about and did not want a set of: chosen in the settings while
+   * the document had vectors of another. They are not asked about it again.
+   */
+  declined?: { profileId: string; model: string }
+}
+
+const isEmbedder = (value: unknown): value is StoreEmbedder => {
+  const v = value as Partial<StoreEmbedder> | null
+  return typeof v === 'object' && v !== null && typeof v.key === 'string' && typeof v.profileId === 'string' && typeof v.profile === 'string' && typeof v.model === 'string'
+}
+
+/**
+ * The vectors of one document, on disk: a first line that names the sets, then a line for every vector. New
+ * vectors are added at the end. The file is written anew, which is cheap, whenever a set is begun or deleted
+ * or vectors have lost their lines. A file that cannot be read, or is of a later format, counts as empty.
+ */
+export class VectorFile {
+  /** The embedding models there are sets of, oldest first. */
+  embedders: StoreEmbedder[] = []
+  declined: { profileId: string; model: string } | null = null
+  private readonly sets = new Map<string, Vectors>()
+
+  constructor(private readonly path: string) {
+    if (!existsSync(path)) return
+    const found = new Map<string, Map<string, StoreVector>>()
+    for (const text of readFileSync(path, 'utf8').split('\n')) {
+      if (!text.trim()) continue
+      let parsed: { type?: unknown; version?: unknown; embedders?: unknown; declined?: { profileId?: unknown; model?: unknown } | null; of?: unknown; set?: unknown; vector?: unknown; scale?: unknown }
+      try {
+        parsed = JSON.parse(text) ?? {}
+      } catch {
+        // A write that was cut off.
+        continue
+      }
+      if (parsed.type === 'header') {
+        if (parsed.version !== VECTOR_VERSION || !Array.isArray(parsed.embedders)) return
+        this.embedders = parsed.embedders.filter(isEmbedder)
+        const declined = parsed.declined
+        this.declined = typeof declined?.profileId === 'string' && typeof declined.model === 'string' ? { profileId: declined.profileId, model: declined.model } : null
+      } else if (parsed.type === 'vector' && typeof parsed.of === 'string' && typeof parsed.set === 'string' && typeof parsed.vector === 'string' && typeof parsed.scale === 'number') {
+        let set = found.get(parsed.set)
+        if (!set) found.set(parsed.set, (set = new Map()))
+        set.set(parsed.of, { type: 'vector', of: parsed.of, set: parsed.set, vector: parsed.vector, scale: parsed.scale })
+      }
+    }
+    for (const embedder of this.embedders) this.sets.set(embedder.key, new Vectors(embedder.key, found.get(embedder.key)))
+  }
+
+  /** The vectors of one set. */
+  set(key: string): Vectors | undefined {
+    return this.sets.get(key)
+  }
+
+  /** A key no set has. */
+  newKey(): string {
+    for (let n = 1; ; n++) if (!this.sets.has(`e${n}`)) return `e${n}`
+  }
+
+  /** Writes the whole file from what is here. */
+  private save(): void {
+    const header: VectorHeader = { type: 'header', version: VECTOR_VERSION, embedders: this.embedders, ...(this.declined ? { declined: this.declined } : {}) }
+    const vectors = this.embedders.flatMap((embedder) => [...(this.sets.get(embedder.key)?.kept ?? [])])
+    const temp = `${ready(this.path)}.tmp`
+    writeFileSync(temp, [header, ...vectors].map((record) => JSON.stringify(record) + '\n').join(''), 'utf8')
+    renameSync(temp, this.path)
+  }
+
+  /** Adds vectors to the end of the file. Their set has been begun, so the file is there. */
+  append(records: StoreVector[]): void {
+    appendFileSync(this.path, records.map((record) => JSON.stringify(record) + '\n').join(''), 'utf8')
+  }
+
+  /** Begins a set for an embedding model. Throws when the file cannot be written; nothing is begun then. */
+  begin(embedder: StoreEmbedder, vectors = new Vectors(embedder.key)): Vectors {
+    const before = this.embedders
+    this.embedders = [...before, { key: embedder.key, profileId: embedder.profileId, profile: embedder.profile, model: embedder.model }]
+    this.sets.set(embedder.key, vectors)
+    try {
+      this.save()
+    } catch (error) {
+      this.embedders = before
+      this.sets.delete(embedder.key)
+      throw error
+    }
+    return vectors
+  }
+
+  /** Deletes a set with its vectors. Throws when the file cannot be written; the set stays then. */
+  remove(key: string): void {
+    const before = this.embedders
+    const vectors = this.sets.get(key)
+    if (!vectors) return
+    this.embedders = before.filter((e) => e.key !== key)
+    this.sets.delete(key)
+    try {
+      this.save()
+    } catch (error) {
+      this.embedders = before
+      this.sets.set(key, vectors)
+      throw error
+    }
+  }
+
+  /** Notes the embedding model the reader did not want a set of. */
+  decline(model: { profileId: string; model: string }): void {
+    const before = this.declined
+    this.declined = { profileId: model.profileId, model: model.model }
+    try {
+      this.save()
+    } catch (error) {
+      this.declined = before
+      throw error
+    }
+  }
+
+  /** Gives up the vectors whose lines are not `there` any more, and writes the file anew when there were any. */
+  prune(there: ReadonlySet<string>): void {
+    let gone = 0
+    for (const vectors of this.sets.values()) gone += vectors.prune(there)
+    if (gone) this.save()
   }
 }
 

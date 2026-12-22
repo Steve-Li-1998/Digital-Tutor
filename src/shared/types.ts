@@ -20,16 +20,6 @@ export interface StoreHeader {
   request: Record<string, unknown>
   pdf: { sha256: string; pages: number }
   createdAt: string
-  /**
-   * The embedding models this file has vectors of. Left out: it has none. Vectors of two models cannot be
-   * compared, so each model has a set of its own, and every vector says which set it is in.
-   */
-  embedders?: StoreEmbedder[]
-  /**
-   * The embedding model the reader was last asked about and did not want a set of: chosen in the settings while
-   * the file had vectors of another. They are not asked about it again.
-   */
-  embedderDeclined?: { profileId: string; model: string }
 }
 
 /**
@@ -47,8 +37,9 @@ export interface StoreHead {
 }
 
 /**
- * An embedding model a file has vectors of: the profile whose endpoint has it, by id and by the name it had,
- * and the model. `key` names its set of vectors within the file.
+ * An embedding model a document has vectors of: the profile whose endpoint has it, by id and by the name it
+ * had, and the model. `key` names its set of vectors within the file of vectors. Vectors of two models cannot
+ * be compared, so each model has a set of its own.
  */
 export interface StoreEmbedder {
   key: string
@@ -59,8 +50,9 @@ export interface StoreEmbedder {
 
 /**
  * The vector of an answer with its questions, or of a question nothing was answered to: what a search by
- * meaning compares. `of`: the first line of the answer, or the question. Worked out from those lines, so it
- * goes when they are deleted and can be worked out again.
+ * meaning compares. `of`: the first line of the answer, or the question, in the context file. Worked out from
+ * those lines, so it goes when they are deleted and can be worked out again. Kept in a file of its own beside
+ * the context file.
  */
 export interface StoreVector {
   type: 'vector'
@@ -151,9 +143,22 @@ export interface StoreLine {
     dropStaleThinking?: boolean
     /** On a system line: which segment it starts, counting from 1. Absent means the first. */
     segment?: number
+    /**
+     * On a message the app wrote whose content is a list: what each piece of it is, in order. The pieces go to
+     * the model as they are, and the API only knows text from images, so what the app needs to tell apart is
+     * said here. Absent on lines written before this existed: see `partsOf`.
+     */
+    parts?: PartKind[]
   }
   raw: unknown
 }
+
+/**
+ * What one piece of a message's content is. `time`: the stamp of when it was sent, which the reader is not
+ * shown. `summaries`: the summaries of the segments before, which open a segment and move to whichever message
+ * comes to be its first. `own`: the message itself, a page with its prompt or a question with its images.
+ */
+export type PartKind = 'time' | 'summaries' | 'own'
 
 /** An image attached to a question. */
 export interface ImageAttachment {
@@ -484,6 +489,15 @@ export interface LookupSettings {
   profileId: string
   /** The embedding model. Empty: none either. */
   model: string
+  /** The most places one search answers with. How many it wants each time is for the model to say. */
+  maxResults: number
+  /**
+   * The profile whose model says which of the places found are about what was looked for, before they go back.
+   * Empty: nobody does, and all of them go back.
+   */
+  siftProfileId: string
+  /** The model of that profile to sift with. Empty: the model the profile has. */
+  siftModel: string
 }
 
 export interface Settings {

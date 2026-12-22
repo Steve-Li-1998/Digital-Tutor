@@ -169,13 +169,80 @@ export const byKeywords: Finder = async (query, units) => {
   })
 }
 
-/** How many places a search answers with. */
-export const MAX_HITS = 5
+/** How many places a search answers with when the model does not say, and at most when the reader set no other limit. */
+export const DEFAULT_HITS = 5
+export const MAX_HITS = 10
 
-/** The best places for a query, best first. */
-export async function find(finder: Finder, query: string, units: Unit[], signal: AbortSignal, limit = MAX_HITS): Promise<Unit[]> {
+/** How many places a search answers with. `count`: how many the model asked for, if it said. `most`: the reader's limit. */
+export function limitOf(count?: number, most = MAX_HITS): number {
+  const wanted = Math.round(Number(count))
+  return Math.min(Math.max(1, most), Number.isFinite(wanted) && count != null ? Math.max(1, wanted) : DEFAULT_HITS)
+}
+
+/** The best places for a query, best first, `limit` of them at most. */
+export async function find(finder: Finder, query: string, units: Unit[], signal: AbortSignal, limit = DEFAULT_HITS): Promise<Unit[]> {
   const scored = await finder(query, units, signal)
   return scored.sort((a, b) => b.score - a.score).slice(0, limit).map((s) => s.unit)
+}
+
+// A search by meaning gives the closest there is, close or not, and what it gives stays in the conversation for
+// every request after. So the places found can be put before a model of their own first, which says which of
+// them are about what was looked for: only those go back.
+
+/** Sends one question to a model, with what it is to go by, and resolves with the text of its answer. */
+export type AskOnce = (system: string, text: string, signal: AbortSignal) => Promise<string>
+
+export const SIFT_PROMPT = `You check search results for a tutor that helps a student read lecture slides. The tutor searched the questions the student asked earlier and the answers they got.
+
+You get a JSON object: "query" is what the tutor looked for, and "candidates" are the places the search found, each with an "id", a "question" and an "answer". Long answers are cut short.
+
+Answer with one JSON object and nothing else: {"relevant": [...]}, the ids of the candidates that are about what was looked for, the most relevant first.
+
+- A candidate counts when its question or its answer deals with the subject of the query, also in other words or in another language.
+- Leave out a candidate that is about something else, however many of them there are: the search always finds something, and most of what it finds may have nothing to do with the query.
+- When none of them fits, answer {"relevant": []}.`
+
+/** How much of an answer the model that sifts gets to see, in characters. */
+const SIFT_ANSWER = 1200
+
+/** How many more places are looked at than are wanted, so that there is something to choose from. */
+export const SIFT_FACTOR = 2
+
+/** What is asked about the places a search found: numbered from 1, so the answer need not repeat their ids. */
+export function siftRequest(query: string, units: Unit[]): string {
+  return JSON.stringify({
+    query,
+    candidates: units.map((unit, index) => ({ id: String(index + 1), question: unit.question, answer: unit.answer.length > SIFT_ANSWER ? `${unit.answer.slice(0, SIFT_ANSWER)}…` : unit.answer })),
+  })
+}
+
+/** Reads the model's answer: the places it found to fit, in its order. Null when the answer holds no such list. */
+export function readSift(answer: string, units: Unit[]): Unit[] | null {
+  const from = answer.indexOf('{')
+  const to = answer.lastIndexOf('}')
+  if (from < 0 || to < from) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(answer.slice(from, to + 1))
+  } catch {
+    return null
+  }
+  const ids = (parsed as { relevant?: unknown } | null)?.relevant
+  if (!Array.isArray(ids)) return null
+  const kept: Unit[] = []
+  for (const id of ids) {
+    const unit = units[Number(id) - 1]
+    if (Number.isInteger(Number(id)) && unit && !kept.includes(unit)) kept.push(unit)
+  }
+  return kept
+}
+
+/** Of the places a search found, those a model says are about the query. Throws when the model cannot be asked or says nothing usable. */
+export async function sift(ask: AskOnce, query: string, units: Unit[], signal: AbortSignal): Promise<Unit[]> {
+  if (units.length === 0) return []
+  const kept = readSift(await ask(SIFT_PROMPT, siftRequest(query, units), signal), units)
+  if (!kept) throw new Error('筛选模型的回答无法读取')
+  return kept
 }
 
 /** How much of a page's text is handed over when the model does not say, and at most. */

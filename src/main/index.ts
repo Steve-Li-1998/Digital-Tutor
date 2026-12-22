@@ -8,6 +8,8 @@ import type {
 } from '../shared/types'
 import { makeBackend, type Backend, unusable } from './backend'
 import { classifyError } from './claude'
+import { readReply } from './replies'
+import { newLine } from './store'
 import { opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS, fillTranslationPrompt } from './config'
 import { Session, type RunConfig } from './session'
@@ -15,7 +17,7 @@ import { fetchPage, searchWeb } from './web'
 import { Untranslated, saveAnalysis, translatePage, translationState } from './translation'
 import { MINERU_URL, analyse, analyseLocal } from './mineru'
 import { LocalMinerU, defaultMinerUHome } from './mineruLocal'
-import { SettingsStore, canEmbed, embedderOf, translatorOf, type SecretStore, type StoredProfile } from './settings'
+import { SettingsStore, canEmbed, embedderOf, sifterOf, translatorOf, type SecretStore, type StoredProfile } from './settings'
 import { LANGUAGE_NAMES, languageKey } from '../shared/i18n'
 import { locale, setLocale, t } from './i18n'
 import { UsageLog, recordOf } from './usage'
@@ -138,6 +140,23 @@ const noModel = async (pane: Pane): Promise<{ ok: false; code: 'error'; message:
  */
 const contentLanguage = (): string => settings.get().explainLanguage || LANGUAGE_NAMES[locale()]
 
+/**
+ * Asks a profile's model one question in a request of its own, apart from any conversation, and resolves with
+ * the text of its answer. What it cost is counted like any other request.
+ */
+async function askOnce(profile: StoredProfile, system: string, text: string, signal: AbortSignal): Promise<string> {
+  const client = clientOf(profile)
+  const first = newLine(null, 'system', null, { role: 'system', content: system })
+  const asked = newLine(first.id, 'trunk', null, { role: 'user', content: text })
+  const turn = await client.send({
+    model: profile.model, effort: profile.effortEnabled && profile.effort ? 'low' : null, cache: { ...profile.cache, enabled: false }, chain: [first, asked], tools: [],
+    native: { search: false, fetch: false }, dropStaleThinking: false, signal, onDelta: () => {},
+  })
+  if (turn.usage) usageLog.add(recordOf(profile.model, turn.usage))
+  if (turn.refused) throw new Error(t('模型拒绝了这次请求。'))
+  return readReply(client.api, turn.raw).text
+}
+
 function runConfig(pane: Pane): RunConfig {
   const { systemPrompt, pagePrompt, summary, web } = settings.get()
   const language = contentLanguage()
@@ -147,9 +166,13 @@ function runConfig(pane: Pane): RunConfig {
   const { name, model, effort, effortEnabled, cache } = profileOf(pane)
   // What was asked under the pages is searched by meaning when an embedding model was chosen for it.
   const chosen = embedderOf(settings.get())
+  const sifter = sifterOf(settings.get())
   return {
     profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, language, cache, summary,
     lookup: {
+      maxResults: settings.get().lookup.maxResults,
+      // Telling what fits from what does not takes little thought, whatever the explanations are given.
+      sift: sifter?.model ? (system, text, signal) => askOnce(sifter, system, text, signal) : null,
       current: chosen ? { profileId: chosen.id, profile: chosen.name, model: chosen.model } : null,
       open: (profileId, embedding) => {
         const profile = settings.profile(profileId)

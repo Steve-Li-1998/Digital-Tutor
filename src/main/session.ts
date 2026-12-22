@@ -5,7 +5,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type {
   Effort, ReplyUsage,
   ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, Question, Source, StoreHeader, StoreLine, StreamEvent,
-  NotesChange, SegmentState, StoreEmbedder, StoreVector, SummarySettings, VectorNotices, VectorSets,
+  NotesChange, PartKind, SegmentState, StoreEmbedder, SummarySettings, VectorNotices, VectorSets,
 } from '../shared/types'
 import { hasNativeFetch, hasNativeSearch, type Backend } from './backend'
 import { actionOf, classifyError, isAssistant, isStaleThinking, keepable, questionContent, toDisplay, type FailureCode } from './claude'
@@ -19,11 +19,12 @@ import { urlKey } from '../shared/citations'
 import { formatHits, formatPage, sourcesIn, type SearchHit } from './sources'
 import { MAX_NOTES_READ, mergeSave, notesPathFor, readNotes, writeNotes } from './notes'
 import { appendTo, applyPatch } from './notesPatch'
-import { Vectors, byEmbeddings, embedMissing, type Embedder, type VectorPlace } from './embeddings'
-import { askedPages, byKeywords, find, formatFound, formatRead, unitsOf, type Unit } from './qa'
+import { VECTOR_FILE, VectorFile, Vectors, byEmbeddings, embedMissing, type Embedder, type VectorPlace } from './embeddings'
+import { fileFor } from './files'
+import { SIFT_FACTOR, askedPages, byKeywords, find, formatFound, formatRead, limitOf, sift, unitsOf, type AskOnce, type Unit } from './qa'
 import {
   STORE_VERSION, appendRecords, archiveStore, canUpgrade, chainTo, loadStore, newLine, rewriteStore, skipsRecord, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf, upgradeStore,
-  pagesIn, trunkReplies, type Segment,
+  pagesIn, partsOf, trunkReplies, type Segment,
 } from './store'
 
 type Emit = (event: StreamEvent) => void
@@ -45,22 +46,31 @@ type Place = { after: StoreLine; next: StoreLine | null }
 
 type Content = { content?: unknown }
 
-/** The summaries that open a segment, where they stand in the message of its first page. */
-const summariesIn = (line: StoreLine): Anthropic.TextBlockParam[] => {
+/** The pieces of a message's content with what each is. Empty when the content is not a list. */
+const pieces = (line: StoreLine): Array<{ block: unknown; kind: PartKind }> => {
   const content = (line.raw as Content).content
-  return Array.isArray(content) ? (content as Anthropic.TextBlockParam[]).filter((b) => b.type === 'text' && b.text.startsWith(SUMMARY_INTRO)) : []
+  const parts = partsOf(line)
+  return Array.isArray(content) ? content.map((block: unknown, i) => ({ block, kind: parts[i] ?? 'own' })) : []
 }
+
+/** Gives a message other pieces. What each is goes with it, so the two never say different things. */
+function setPieces(line: StoreLine, to: Array<{ block: unknown; kind: PartKind }>): void {
+  line.raw = { ...(line.raw as object), content: to.map((p) => p.block) }
+  line.meta.parts = to.map((p) => p.kind)
+}
+
+/** The summaries that open a segment, where they stand in the message of its first page. */
+const summariesIn = (line: StoreLine): Array<{ block: unknown; kind: PartKind }> => pieces(line).filter((p) => p.kind === 'summaries')
 
 /** Gives a page's message the summaries another one has. They come after the time, ahead of the screenshot. */
 function copySummaries(from: StoreLine, to: StoreLine): void {
   const summaries = summariesIn(from)
-  const content = (to.raw as Content).content
-  if (summaries.length && Array.isArray(content)) to.raw = { ...(to.raw as object), content: [...content.slice(0, 1), ...summaries, ...content.slice(1)] }
+  const own = pieces(to)
+  if (summaries.length && own.length) setPieces(to, [...own.slice(0, 1), ...summaries, ...own.slice(1)])
 }
 
 function dropSummaries(line: StoreLine): void {
-  const summaries = new Set<unknown>(summariesIn(line))
-  if (summaries.size) line.raw = { ...(line.raw as object), content: ((line.raw as Content).content as unknown[]).filter((b) => !summaries.has(b)) }
+  if (summariesIn(line).length) setPieces(line, pieces(line).filter((p) => p.kind !== 'summaries'))
 }
 
 /** What a new stretch of the file is written with: the header for a new file, and the segment's system line. */
@@ -102,6 +112,10 @@ export interface Lookup {
   current: { profileId: string; profile: string; model: string } | null
   /** The embedding model of a profile. Null when the profile is gone or its endpoint has no such models. */
   open(profileId: string, model: string): Embedder | null
+  /** The most places one search answers with, however it is done. Left out: the usual limit. */
+  maxResults?: number
+  /** Asks the model that says which of the places found are about the query. Left out or null: all of them go back. */
+  sift?: AskOnce | null
 }
 
 /**
@@ -169,19 +183,14 @@ export class Session {
     return notesPathFor(this.pdfPath)
   }
 
-  /** The sets of vectors this document's questions and answers have, by the keys the file names them by. */
-  private vectors = new Map<string, Vectors>()
+  /** The vectors of this document's questions and answers, in their file beside the context file. Read whenever the context file is. */
+  private vectorFile!: VectorFile
   /** Settles when the vectors being worked out are there. */
   private indexing: Promise<unknown> = Promise.resolve()
 
   /** The embedding models this document has vectors of, oldest first. */
   private get embedders(): StoreEmbedder[] {
-    return this.header?.embedders ?? []
-  }
-
-  /** Every vector there is, for a file that is written anew. */
-  private keptVectors(): StoreVector[] {
-    return [...this.vectors.values()].flatMap((set) => [...set.kept])
+    return this.vectorFile.embedders
   }
 
   /**
@@ -204,11 +213,12 @@ export class Session {
    */
   private searching(): { embedder: Embedder; place: VectorPlace } | null {
     const lookup = this.config().lookup
-    if (!lookup?.current || this.readonly || !this.header || this.behind) return null
+    if (!lookup?.current || this.readonly) return null
+    const file = this.vectorFile
     const set = this.setInUse(lookup)
     if (set) {
       const embedder = lookup.open(set.profileId, set.model)
-      const vectors = this.vectors.get(set.key)
+      const vectors = file.set(set.key)
       if (!embedder || !vectors) return null
       return {
         embedder,
@@ -216,8 +226,8 @@ export class Session {
           vectors,
           write: (records) => {
             // The document was started over, or the set deleted, while these were worked out.
-            if (this.vectors.get(set.key) !== vectors) throw new Error('The vectors were given up meanwhile.')
-            appendRecords(this.storePath, records)
+            if (file !== this.vectorFile || file.set(set.key) !== vectors) throw new Error('The vectors were given up meanwhile.')
+            file.append(records)
           },
         },
       }
@@ -226,40 +236,31 @@ export class Session {
     const embedder = lookup.open(lookup.current.profileId, lookup.current.model)
     if (!embedder) return null
     // The set is begun with its first vectors: until then the file says nothing of it.
-    const begun: StoreEmbedder = { key: this.newKey(), ...lookup.current }
+    const begun: StoreEmbedder = { key: file.newKey(), ...lookup.current }
     const vectors = new Vectors(begun.key)
     return {
       embedder,
       place: {
         vectors,
         write: (records) => {
-          if (this.vectors.get(begun.key) !== vectors) {
-            if (this.embedders.length) throw new Error('Another set of vectors was begun meanwhile.')
-            this.addSet(begun, vectors)
+          if (file !== this.vectorFile) throw new Error('The vectors were given up meanwhile.')
+          if (file.set(begun.key) !== vectors) {
+            if (file.embedders.length) throw new Error('Another set of vectors was begun meanwhile.')
+            file.begin(begun, vectors)
           }
-          appendRecords(this.storePath, records)
+          file.append(records)
         },
       },
     }
   }
 
-  /** A key no set of this document has. */
-  private newKey(): string {
-    const used = new Set(this.embedders.map((e) => e.key))
-    for (let n = 1; ; n++) if (!used.has(`e${n}`)) return `e${n}`
-  }
-
-  /**
-   * Begins a set of vectors: writes into the head of the file which embedding model it is of. The file is
-   * written anew for it; throws when that does not work.
-   */
-  private addSet(embedder: StoreEmbedder, vectors = new Vectors(embedder.key)): void {
-    if (!this.header) throw new Error('There is no file yet.')
-    const named: StoreEmbedder = { key: embedder.key, profileId: embedder.profileId, profile: embedder.profile, model: embedder.model }
-    const header: StoreHeader = { ...this.header, embedders: [...this.embedders, named] }
-    rewriteStore(this.storePath, header, this.lines, this.heads, this.skipped, this.keptVectors())
-    this.header = header
-    this.vectors.set(named.key, vectors)
+  /** Vectors go with the lines they were made from: those whose lines were deleted are given up. */
+  private pruneVectors(): void {
+    try {
+      this.vectorFile.prune(new Set(this.lines.map((line) => line.id)))
+    } catch {
+      // They stand for nothing and are never found; the next time the file is written they go.
+    }
   }
 
   /**
@@ -274,7 +275,7 @@ export class Session {
     if (!lookup || !current || !newest) return { lostEmbedder: null, otherEmbedder: null }
     const inUse = this.setInUse(lookup)
     if (!inUse) return { lostEmbedder: { profile: newest.profile, model: newest.model }, otherEmbedder: null }
-    const declined = this.header?.embedderDeclined
+    const declined = this.vectorFile.declined
     const asked = declined?.profileId === current.profileId && declined.model === current.model
     const mine = inUse.profileId === current.profileId && inUse.model === current.model
     if (mine || asked || this.readonly) return { lostEmbedder: null, otherEmbedder: null }
@@ -288,15 +289,11 @@ export class Session {
   keepVectors(): ApiResult<DocState> {
     const current = this.config().lookup?.current
     const problem = this.unwritable()
-    if (problem || !this.header) return problem ?? { ok: false, code: 'error', message: t('这份讲解是只读的。') }
-    if (current) {
-      const header: StoreHeader = { ...this.header, embedderDeclined: { profileId: current.profileId, model: current.model } }
-      try {
-        rewriteStore(this.storePath, header, this.lines, this.heads, this.skipped, this.keptVectors())
-      } catch (error) {
-        return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: error instanceof Error ? error.message : String(error) }) }
-      }
-      this.header = header
+    if (problem) return problem
+    try {
+      if (current) this.vectorFile.decline(current)
+    } catch (error) {
+      return this.unwritten(error)
     }
     return { ok: true, value: this.state() }
   }
@@ -323,9 +320,11 @@ export class Session {
   }
 
   private unwritable(): { ok: false; code: 'error'; message: string } | null {
-    if (this.readonly || !this.header) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
-    if (this.behind) return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: '' }) }
-    return null
+    return this.readonly ? { ok: false, code: 'error', message: t('这份讲解是只读的。') } : null
+  }
+
+  private unwritten(error: unknown): { ok: false; code: 'error'; message: string } {
+    return { ok: false, code: 'error', message: t('没能写入课件的向量文件：{detail}', { detail: error instanceof Error ? error.message : String(error) }) }
   }
 
   /**
@@ -338,9 +337,9 @@ export class Session {
     if (problem) return problem
     if (!current) return { ok: false, code: 'error', message: t('设置里还没有选嵌入模型。') }
     try {
-      if (!this.embedders.some((e) => e.profileId === current.profileId && e.model === current.model)) this.addSet({ key: this.newKey(), ...current })
+      if (!this.embedders.some((e) => e.profileId === current.profileId && e.model === current.model)) this.vectorFile.begin({ key: this.vectorFile.newKey(), ...current })
     } catch (error) {
-      return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: error instanceof Error ? error.message : String(error) }) }
+      return this.unwritten(error)
     }
     this.indexAsked()
     return { ok: true, value: this.state() }
@@ -358,7 +357,7 @@ export class Session {
         key: e.key,
         profile: e.profile,
         model: e.model,
-        count: units.filter((u) => this.vectors.get(e.key)?.has(u.id)).length,
+        count: units.filter((u) => this.vectorFile.set(e.key)?.has(u.id)).length,
         total: units.length,
         usable: Boolean(lookup?.open(e.profileId, e.model)),
         inUse: inUse?.key === e.key,
@@ -367,21 +366,14 @@ export class Session {
     }
   }
 
-  /** Deletes one set of vectors from the file. */
+  /** Deletes one set of vectors. */
   removeVectors(key: string): ApiResult<VectorSets> {
     const problem = this.unwritable()
-    if (problem || !this.header) return problem ?? { ok: false, code: 'error', message: t('这份讲解是只读的。') }
-    if (this.embedders.some((e) => e.key === key)) {
-      const left = this.embedders.filter((e) => e.key !== key)
-      const { embedders: _gone, ...rest } = this.header
-      const header: StoreHeader = left.length ? { ...rest, embedders: left } : rest
-      try {
-        rewriteStore(this.storePath, header, this.lines, this.heads, this.skipped, this.keptVectors())
-      } catch (error) {
-        return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: error instanceof Error ? error.message : String(error) }) }
-      }
-      this.header = header
-      this.vectors.delete(key)
+    if (problem) return problem
+    try {
+      this.vectorFile.remove(key)
+    } catch (error) {
+      return this.unwritten(error)
     }
     return { ok: true, value: this.vectorSets() }
   }
@@ -392,7 +384,7 @@ export class Session {
    * and by their words when there is none or it fails.
    */
   private async lookUp(call: { id: string; input: unknown }, signal: AbortSignal): Promise<Anthropic.ToolResultBlockParam> {
-    const input = (call.input ?? {}) as { query?: unknown; page?: unknown; offset?: unknown; length?: unknown }
+    const input = (call.input ?? {}) as { query?: unknown; count?: unknown; page?: unknown; offset?: unknown; length?: unknown }
     const fail = (content: string): Anthropic.ToolResultBlockParam => ({ type: 'tool_result', tool_use_id: call.id, is_error: true, content })
     const number = (value: unknown): number | undefined => (value != null && Number.isFinite(Number(value)) ? Number(value) : undefined)
     const page = number(input.page)
@@ -405,6 +397,10 @@ export class Session {
     // One source for now: the document that is open. A search across documents hands over the units of each.
     const units = unitsOf('', this.lines, page)
     const searching = this.searching()
+    const lookup = this.config().lookup
+    const limit = limitOf(number(input.count), lookup?.maxResults)
+    // With a model to sift them, more places are found than wanted, so that it has something to choose from.
+    const looked = lookup?.sift ? limit * SIFT_FACTOR : limit
     let found: Unit[] | null = null
     let note = ''
     if (searching && units.length) {
@@ -412,13 +408,23 @@ export class Session {
         // Vectors may be on their way already. The reader can stop the answer while they are.
         await Promise.race([this.indexing, new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))])
         if (signal.aborted) return fail(STOPPED_TOOL)
-        found = await find(byEmbeddings(searching.embedder, () => searching.place), query, units, signal)
+        found = await find(byEmbeddings(searching.embedder, () => searching.place), query, units, signal, looked)
       } catch (error) {
         if (signal.aborted) return fail(STOPPED_TOOL)
         note = `\n\n（按含义查找没有成功：${classifyError(error).message}。以上是按关键词找到的。）`
       }
     }
-    found ??= await find(byKeywords, query, units, signal)
+    found ??= await find(byKeywords, query, units, signal, looked)
+    if (lookup?.sift && found.length) {
+      try {
+        found = await sift(lookup.sift, query, found, signal)
+      } catch (error) {
+        if (signal.aborted) return fail(STOPPED_TOOL)
+        // Better too much than nothing: the model is told that it has to judge these itself.
+        note += `\n\n（没能筛选这些结果：${classifyError(error).message}。其中可能有不相关的。）`
+      }
+    }
+    found = found.slice(0, limit)
     return { type: 'tool_result', tool_use_id: call.id, content: formatFound(found, askedPages(this.lines), page) + note }
   }
 
@@ -441,8 +447,8 @@ export class Session {
   }
 
   private load(): void {
-    const { header, lines, heads, skipped, vectors } = loadStore(this.storePath)
-    this.vectors = new Map((header?.embedders ?? []).map((e) => [e.key, new Vectors(e.key, vectors.get(e.key))]))
+    const { header, lines, heads, skipped } = loadStore(this.storePath)
+    this.vectorFile = new VectorFile(fileFor(this.pdfPath, VECTOR_FILE))
     this.skipped = skipped
     this.header = header
     this.lines = lines
@@ -613,6 +619,8 @@ export class Session {
   reset(): DocState {
     archiveStore(this.storePath)
     this.load()
+    // What was asked is gone from here, and its vectors with it.
+    this.pruneVectors()
     return this.state()
   }
 
@@ -675,18 +683,17 @@ export class Session {
   private carriedPages(system: StoreLine, segment: Segment, keep: number, summaries: string): StoreLine[] {
     const pages = (keep > 0 ? segment.replies.slice(-keep) : []).flatMap((reply) => {
       const asked = this.lines.find((l) => l.id === this.replyStart(reply).parent)
-      const content = (asked?.raw as { content?: unknown } | undefined)?.content
       const text = toDisplay(reply).text
-      if (!Array.isArray(content) || !text) return []
       // A page that opened its own segment was sent with the summaries of that time: those are not part of the page.
-      const blocks = (content as Anthropic.ContentBlockParam[]).filter((b) => !(b.type === 'text' && b.text.startsWith(SUMMARY_INTRO)))
+      const blocks = asked ? pieces(asked).filter((p) => p.kind !== 'summaries') : []
+      if (!blocks.length || !text) return []
       return [{ page: reply.meta.page, blocks, text }]
     })
     const lines: StoreLine[] = []
     for (const [i, { page, blocks, text }] of pages.entries()) {
       const note = `${summaries}\n\n${carriedNote(pages[0].page ?? 0, pages[pages.length - 1].page ?? 0)}`
-      const content = i === 0 ? [{ type: 'text' as const, text: note }, ...blocks] : blocks
-      const user = newLine((lines.at(-1) ?? system).id, 'carried', page, { role: 'user', content })
+      const user = newLine((lines.at(-1) ?? system).id, 'carried', page, { role: 'user', content: [] })
+      setPieces(user, i === 0 ? [{ block: { type: 'text', text: note }, kind: 'summaries' }, ...blocks] : blocks)
       const answer = newLine(user.id, 'carried', page, { role: 'assistant', content: [{ type: 'text', text }] })
       // Written here as plain text in Anthropic's shape, whichever API the explanation first came from.
       answer.meta.api_type = 'anthropic-messages'
@@ -910,7 +917,8 @@ export class Session {
       const pages = trunkReplies(this.lines).map((reply) => reply.meta.page ?? 0)
       // From the last one back, so that each is the end of the trunk when its turn comes.
       for (const page of pages.reverse()) if (page === args.page || (args.following && page > args.page)) this.cut(page)
-      rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped, this.keptVectors())
+      rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped)
+      this.pruneVectors()
     } catch (error) {
       this.lines = before.lines
       this.heads = before.heads
@@ -1002,15 +1010,16 @@ export class Session {
       if (!this.totalPages) this.totalPages = args.total
       const { summary, pagePrompt, language } = this.config()
       const current = segmentsOf(this.lines).at(-1)
-      const content: Anthropic.ContentBlockParam[] = [
-        { type: 'text', text: timeTag(this.now()) },
-        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: args.imageBase64 } },
-        { type: 'text', text: fillPagePrompt(pagePrompt, args.page, args.total, language) },
+      const content: Array<{ block: Anthropic.ContentBlockParam; kind: PartKind }> = [
+        { block: { type: 'text', text: timeTag(this.now()) }, kind: 'time' },
+        { block: { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: args.imageBase64 } }, kind: 'own' },
+        { block: { type: 'text', text: fillPagePrompt(pagePrompt, args.page, args.total, language) }, kind: 'own' },
       ]
       if (missing) {
         const place = this.placeOf(args.page)
         const before = chainTo(this.lines, place.after.id)
-        const user = newLine(place.after.id, 'trunk', args.page, { role: 'user', content })
+        const user = newLine(place.after.id, 'trunk', args.page, { role: 'user', content: [] })
+        setPieces(user, content)
         if (place.next) copySummaries(place.next, user)
         const reply = await this.complete(client, [...before, user], 'trunk', args.page, emit, null, place)
         return reply.ok ? { ok: true, value: { page: args.page, ...this.display(reply.value) } } : reply
@@ -1038,11 +1047,12 @@ export class Session {
         start = { header: null, system, carried }
         trunk = [system, ...carried]
         // The summaries open the segment: ahead of the repeated pages when there are any, else ahead of this page.
-        if (carried.length === 0) content.splice(1, 0, { type: 'text', text: summaries })
+        if (carried.length === 0) content.splice(1, 0, { block: { type: 'text', text: summaries }, kind: 'summaries' })
       } else {
         trunk = chainTo(this.lines, (current.replies.at(-1) ?? current.system).id)
       }
-      const user = newLine(trunk[trunk.length - 1].id, 'trunk', args.page, { role: 'user', content })
+      const user = newLine(trunk[trunk.length - 1].id, 'trunk', args.page, { role: 'user', content: [] })
+      setPieces(user, content)
       const reply = await this.complete(client, [...trunk, user], 'trunk', args.page, emit, start)
       if (!reply.ok) return reply
       return { ok: true, value: { page: args.page, ...this.display(reply.value) } }
@@ -1133,8 +1143,9 @@ export class Session {
 
     this.lines = kept
     heads.set(page, fallback ? this.leafUnder(fallback).id : parent)
-    rewriteStore(this.storePath, header, kept, heads, this.skipped, this.keptVectors())
+    rewriteStore(this.storePath, header, kept, heads, this.skipped)
     this.heads = heads
+    this.pruneVectors()
     return { ok: true, value: this.thread(page) }
   }
 
@@ -1164,7 +1175,9 @@ export class Session {
     const asked = questionContent(text, images)
     // Every question says when it was asked: see `timeTag`.
     const content = [{ type: 'text' as const, text: timeTag(this.now()) }, ...(typeof asked === 'string' ? [{ type: 'text' as const, text: asked }] : asked)]
-    return newLine(parent, 'branch', page, { role: 'user', content })
+    const line = newLine(parent, 'branch', page, { role: 'user', content })
+    line.meta.parts = content.map((_, i) => (i === 0 ? 'time' : 'own'))
+    return line
   }
 
   /** Questions that follow on one another, each a message of its own, the first after `parent`. */
@@ -1376,7 +1389,7 @@ export class Session {
       const header = this.header ? null : start?.header
       const whole = this.behind && this.header
       const write = (): void => {
-        if (whole) rewriteStore(this.storePath, whole, [...this.lines, ...records], new Map([...this.heads, ...(lane === 'branch' ? [[page, reply.id] as const] : [])]), this.skipped, this.keptVectors())
+        if (whole) rewriteStore(this.storePath, whole, [...this.lines, ...records], new Map([...this.heads, ...(lane === 'branch' ? [[page, reply.id] as const] : [])]), this.skipped)
         else appendRecords(this.storePath, [...(header ? [header] : []), ...records, ...(unskipped ? [skipsRecord(this.skipped)] : [])])
         this.behind = false
       }
@@ -1427,7 +1440,7 @@ export class Session {
       this.prefixChanged(chainTo(lines, after.id)[0], next)
     }
     this.lines = lines
-    rewriteStore(this.storePath, header, lines, this.heads, this.skipped, this.keptVectors())
+    rewriteStore(this.storePath, header, lines, this.heads, this.skipped)
   }
 
   /**
@@ -1438,7 +1451,7 @@ export class Session {
     const system = this.lines.find((l) => l.id === this.refusedSegment)
     if (this.readonly || !this.header || !system) return { ok: false, code: 'error', message: t('没有需要处理的请求。') }
     system.meta.dropStaleThinking = true
-    rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped, this.keptVectors())
+    rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped)
     this.refusedSegment = null
     return { ok: true, value: true }
   }

@@ -71,11 +71,12 @@ const VIEW_PAGE = {
 const ASKED = {
   name: ASKED_TOOL,
   description:
-    '查看或查找学生在课件各页下提过的问题和当时的回答。对话里只有当前这一页的问答，其他页的不在其中；学生提到以前问过的内容，或眼前的问题可能在别的页问过时，用这个工具。两种用法：给 query，按内容查找，返回最相关的几处，每处有页码、位置、长度和开头的一小段；给 page，读取那一页下问答的文字，较长时只返回一段并说明全长，其余部分用 offset 和 length 接着读。query 和 page 都给时，只在那一页里查找。位置和长度按字符计。同一个问题有过几个版本的回答时，各个版本都在其中。逐页讲解课件时一般不需要它。',
+    '查看或查找学生在课件各页下提过的问题和当时的回答。对话里只有当前这一页的问答，其他页的不在其中；学生提到以前问过的内容，或眼前的问题可能在别的页问过时，用这个工具。两种用法：给 query，按内容查找，返回最相关的几处，每处有页码、位置、长度和开头的一小段，要几处可以用 count 指定；给 page，读取那一页下问答的文字，较长时只返回一段并说明全长，其余部分用 offset 和 length 接着读。query 和 page 都给时，只在那一页里查找。位置和长度按字符计。同一个问题有过几个版本的回答时，各个版本都在其中。逐页讲解课件时一般不需要它。',
   input_schema: {
     type: 'object' as const,
     properties: {
       query: { type: 'string' as const, description: '要查找的内容，用一句话或几个词描述。' },
+      count: { type: 'integer' as const, description: '查找时：想要几处结果，可不填。只想确认有没有问过时要一两处即可，需要把相关的都看一遍时再多要；超过程序允许的上限时按上限返回。' },
       page: { type: 'integer' as const, description: '页码，从 1 开始。读取时必填；查找时可不填，不填就在所有页里找。' },
       offset: { type: 'integer' as const, description: '读取时：从这一页问答文字的哪个位置开始，不填是 0。' },
       length: { type: 'integer' as const, description: '读取时：读多少个字符，不填时由程序决定；超过程序允许的上限时按上限返回。' },
@@ -210,6 +211,12 @@ export const MAX_TOOL_ROUNDS = 8
 /** Asks for the summary that stands in for a segment's pages from then on. */
 export const SUMMARY_PROMPT =
   '请为上面第 {from}–{to} 页分别写一条简短的概述：每页一条，以“第 N 页：”开头，一到两句话，说明这一页讲了什么，出现了哪些关键概念、公式或图。只概述课件这些页本身的内容，只输出这些概述，不要有其他内容。之后的对话里，这些概述会代替这些页的截图和讲解。'
+
+/**
+ * How the summaries at the start of a segment opened in files written before a message said what its pieces
+ * are (`meta.parts`): they are recognised by these words there. Never changed, whatever `SUMMARY_INTRO` becomes.
+ */
+export const LEGACY_SUMMARY_INTRO = '以下是这份课件前面各页的概述。'
 
 /** Opens the first message of a later segment, ahead of the summaries of the earlier pages. */
 export const SUMMARY_INTRO =

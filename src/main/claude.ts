@@ -2,10 +2,10 @@ import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import type { CacheSettings, Delta, Effort, ImageAttachment, ReplyPart, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
 import type { NativeWeb } from './backend'
-import { ASKED_TOOL, NOTES_TOOL, REQUEST, TIME_TOOL, VIEW_PAGE_TOOL, isFetchTool, isSearchTool, isTimeTag } from './config'
+import { ASKED_TOOL, NOTES_TOOL, REQUEST, TIME_TOOL, VIEW_PAGE_TOOL, isFetchTool, isSearchTool } from './config'
 import { t } from './i18n'
 import { ApiFailure, Stopped, Unsendable, apiOf, broken, citation, readReply, replyOf, type Call } from './replies'
-import { roleOf } from './store'
+import { roleOf, partsOf } from './store'
 
 // Adapter between the provider-neutral tree in the store and the Claude API.
 // It does two things: turn a chain of stored lines into a request, and pull
@@ -187,9 +187,10 @@ function lineDisplay(line: StoreLine): ReplyView {
   let text = ''
   const images: ImageAttachment[] = []
   type Block = { type: string; text?: string; source?: { type?: string; media_type?: string; data?: string } }
-  for (const block of Array.isArray(content) ? (content as Block[]) : []) {
+  const parts = partsOf(line)
+  for (const [i, block] of (Array.isArray(content) ? (content as Block[]) : []).entries()) {
     // The time stamp on a message is for the model; the reader does not see it.
-    if (block.type === 'text') text += isTimeTag(block.text ?? '') ? '' : (block.text ?? '')
+    if (block.type === 'text') text += parts[i] === 'time' ? '' : (block.text ?? '')
     else if (block.type === 'image' && block.source?.type === 'base64' && block.source.data) {
       images.push({ mediaType: block.source.media_type as ImageAttachment['mediaType'], data: block.source.data })
     }

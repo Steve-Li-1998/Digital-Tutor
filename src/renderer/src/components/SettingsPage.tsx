@@ -121,7 +121,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       stale = true
     }
   }, [translation.profileId])
-  const [lookup, setLookup] = useState<LookupSettings>({ profileId: '', model: '' })
+  const [lookup, setLookup] = useState<LookupSettings>({ profileId: '', model: '', maxResults: 10, siftProfileId: '', siftModel: '' })
   // The embedding models the profile chosen for the search lists, as far as its API can tell them from the others.
   const [embedderModels, setEmbedderModels] = useState<ModelInfo[]>([])
   useEffect(() => {
@@ -135,6 +135,19 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       stale = true
     }
   }, [lookup.profileId])
+  // The models the profile chosen for sifting lists, to pick from.
+  const [sifterModels, setSifterModels] = useState<ModelInfo[]>([])
+  useEffect(() => {
+    setSifterModels([])
+    if (!lookup.siftProfileId) return
+    let stale = false
+    void window.tutor.listModels(lookup.siftProfileId).then((result) => {
+      if (!stale && result.ok) setSifterModels(result.value)
+    })
+    return () => {
+      stale = true
+    }
+  }, [lookup.siftProfileId])
   // The sets of vectors the document in this window has. Null: no document is open here.
   const [vectorSets, setVectorSets] = useState<VectorSets | null>(null)
   const loadVectorSets = (): void => {
@@ -914,7 +927,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               <>
                 <label className="field inline">
                   <span>{t('嵌入模型所在的配置')}</span>
-                  <select value={embedder?.id ?? ''} onChange={(e) => setLookup({ profileId: e.target.value, model: '' })}>
+                  <select value={embedder?.id ?? ''} onChange={(e) => setLookup({ ...lookup, profileId: e.target.value, model: '' })}>
                     <option value="">{t('不用，按关键词查找')}</option>
                     {able.map((p) => (
                       <option key={p.id} value={p.id}>{p.name}</option>
@@ -928,11 +941,62 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                     </div>
                     <ModelField id="lookup-model" value={lookup.model} onChange={(model) => setLookup({ ...lookup, model })} models={embedderModels} />
                     <small className="muted">
-                      {t('填这组配置的接口提供的嵌入模型，不是写讲解的模型；留空则按关键词查找。问答的文字会发给它来计算向量，向量和问答保存在同一个记录文件里。已经有向量的课件会继续用原来的那一套，直到你为它用新的模型再建一套。')}
+                      {t('填这组配置的接口提供的嵌入模型，不是写讲解的模型；留空则按关键词查找。问答的文字会发给它来计算向量，向量保存在课件记录旁边一个单独的文件里。已经有向量的课件会继续用原来的那一套，直到你为它用新的模型再建一套。')}
                     </small>
                   </div>
                 ) : (
                   <small className="muted option-note">{t('Anthropic 类型的配置和填了完整 URL 的配置没有嵌入接口，不在可选之列。')}</small>
+                )}
+              </>
+            )
+          })()}
+          <label className="field inline">
+            <span>
+              {withParts(t('每次查找最多返回{n}处'), {
+                n: (
+                  <input
+                    className="number-input"
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={lookup.maxResults}
+                    onChange={(e) => setLookup({ ...lookup, maxResults: Math.round(Number(e.target.value) || 0) })}
+                    onBlur={() => setLookup((l) => ({ ...l, maxResults: Math.min(50, Math.max(1, l.maxResults)) }))}
+                    aria-label={t('每次查找最多返回的处数')}
+                  />
+                ),
+              })}
+            </span>
+            <small className="muted">{t('每次要几处由模型决定，不说时是 5 处，这里是上限。按含义查找时，不相关的问答也会排进来凑数，所以不宜太多。')}</small>
+          </label>
+          {(() => {
+            // A profile deleted here takes the choice with it, as it does once saved.
+            const sifter = profiles.find((p) => p.id === lookup.siftProfileId)
+            return (
+              <>
+                <label className="field inline">
+                  <span>{t('筛选结果用的配置')}</span>
+                  <select value={sifter?.id ?? ''} onChange={(e) => setLookup({ ...lookup, siftProfileId: e.target.value, siftModel: '' })}>
+                    <option value="">{t('不筛选')}</option>
+                    {profiles.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </label>
+                {sifter ? (
+                  <div className="field">
+                    <div className="field-head">
+                      <label htmlFor="sift-model">{t('筛选结果用的模型')}</label>
+                    </div>
+                    <ModelField id="sift-model" value={lookup.siftModel} onChange={(siftModel) => setLookup({ ...lookup, siftModel })} models={sifterModels} placeholder={sifter.model} />
+                    <small className="muted">
+                      {t('查找到的问答先交给这个模型，由它判断哪些和要找的内容有关，只有相关的才交给讲解的模型。每次查找多一个请求，可以交给便宜的模型。留空则用这组配置自己的模型。')}
+                    </small>
+                  </div>
+                ) : (
+                  <small className="muted option-note">
+                    {t('查找到的问答原样交给讲解的模型。按含义查找总会找到最接近的几处，其中不相关的也会留在对话里。')}
+                  </small>
                 )}
               </>
             )
@@ -970,7 +1034,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                 </button>
               )}
               <small className="muted">
-                {t('向量保存在这份课件的记录文件里，一个嵌入模型一套。查找时用设置里所选模型的那一套；课件没有那一套时，用最新的一套还能用的。删除向量不影响问答本身，建立和删除都立即生效，不用点保存。')}
+                {t('向量保存在这份课件记录旁边的 embeddings.jsonl 里，一个嵌入模型一套。查找时用设置里所选模型的那一套；课件没有那一套时，用最新的一套还能用的。删除向量不影响问答本身，这个文件丢了也只是重新计算。建立和删除都立即生效，不用点保存。')}
               </small>
             </div>
           )}

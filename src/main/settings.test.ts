@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { SettingsDraft } from '../shared/types'
 import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
 import { defaultMinerUHome } from './mineruLocal'
-import { SettingsStore, defaultSettings, embedderOf, normalize, translatorOf, validateDraft, type SecretStore } from './settings'
+import { SettingsStore, defaultSettings, embedderOf, normalize, sifterOf, translatorOf, validateDraft, type SecretStore } from './settings'
 
 class MemorySecrets implements SecretStore {
   readonly keys = new Map<string, string>()
@@ -40,7 +40,7 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     web: { search: 'off', maxResults: 5, fetch: false },
     mineru: { service: 'cloud', url: 'http://127.0.0.1:8000', autoStart: false, home: '' },
     translation: { profileId: '', model: '' },
-    lookup: { profileId: '', model: '' },
+    lookup: { profileId: '', model: '', maxResults: 10, siftProfileId: '', siftModel: '' },
     ...overrides,
   }
 }
@@ -276,25 +276,37 @@ describe('SettingsStore', () => {
     const openai = { id: 'oa', name: 'OpenAI', apiType: 'openai-chat-completions' as const, urlMode: 'base' as const, url: '', model: 'gpt', effort: 'medium' as const, effortEnabled: true, cache: { enabled: true, ttl: '5m' as const } }
     const profiles = [...draft().profiles, openai]
     const store = new SettingsStore(tmpFile(), new MemorySecrets())
-    expect(store.save(draft({ profiles })).lookup).toEqual({ profileId: '', model: '' })
+    expect(store.save(draft({ profiles })).lookup).toEqual({ profileId: '', model: '', maxResults: 10, siftProfileId: '', siftModel: '' })
     expect(embedderOf(store.get())).toBeNull()
 
-    expect(store.save(draft({ profiles, lookup: { profileId: 'oa', model: ' text-embedding-3-small ' } })).lookup).toEqual({ profileId: 'oa', model: 'text-embedding-3-small' })
+    expect(store.save(draft({ profiles, lookup: { profileId: 'oa', model: ' text-embedding-3-small ', maxResults: 10, siftProfileId: '', siftModel: '' } })).lookup).toEqual({ profileId: 'oa', model: 'text-embedding-3-small', maxResults: 10, siftProfileId: '', siftModel: '' })
     expect(embedderOf(store.get())).toMatchObject({ id: 'oa', model: 'text-embedding-3-small' })
 
     // No model: the model the profile writes with is no embedding model.
-    store.save(draft({ profiles, lookup: { profileId: 'oa', model: '' } }))
+    store.save(draft({ profiles, lookup: { profileId: 'oa', model: '', maxResults: 10, siftProfileId: '', siftModel: '' } }))
     expect(embedderOf(store.get())).toBeNull()
     // Anthropic's API has no embedding models, and a full URL only leads to the conversations.
-    store.save(draft({ profiles, lookup: { profileId: 'default', model: 'x' } }))
+    store.save(draft({ profiles, lookup: { profileId: 'default', model: 'x', maxResults: 10, siftProfileId: '', siftModel: '' } }))
     expect(embedderOf(store.get())).toBeNull()
-    store.save(draft({ profiles: [...draft().profiles, { ...openai, urlMode: 'full', url: 'https://example.com/v1/chat/completions' }], lookup: { profileId: 'oa', model: 'x' } }))
+    store.save(draft({ profiles: [...draft().profiles, { ...openai, urlMode: 'full', url: 'https://example.com/v1/chat/completions' }], lookup: { profileId: 'oa', model: 'x', maxResults: 10, siftProfileId: '', siftModel: '' } }))
     expect(embedderOf(store.get())).toBeNull()
 
     // Its profile is deleted, settings from before there was such a choice, and junk.
-    expect(store.save(draft({ lookup: { profileId: 'oa', model: 'x' } })).lookup).toEqual({ profileId: '', model: '' })
-    expect(normalize({}).lookup).toEqual({ profileId: '', model: '' })
-    expect(normalize({ lookup: { profileId: 7, model: 'x' } }).lookup).toEqual({ profileId: '', model: '' })
+    expect(store.save(draft({ lookup: { profileId: 'oa', model: 'x', maxResults: 10, siftProfileId: '', siftModel: '' } })).lookup).toEqual({ profileId: '', model: '', maxResults: 10, siftProfileId: '', siftModel: '' })
+    expect(normalize({}).lookup).toEqual({ profileId: '', model: '', maxResults: 10, siftProfileId: '', siftModel: '' })
+    expect(normalize({ lookup: { profileId: 7, model: 'x', maxResults: 10, siftProfileId: '', siftModel: '' } }).lookup).toEqual({ profileId: '', model: '', maxResults: 10, siftProfileId: '', siftModel: '' })
+    // How many places a search may answer with is kept within bounds.
+    expect(normalize({ lookup: { maxResults: 999 } }).lookup.maxResults).toBe(50)
+    expect(normalize({ lookup: { maxResults: 0 } }).lookup.maxResults).toBe(1)
+    expect(normalize({ lookup: { maxResults: 'many' } }).lookup.maxResults).toBe(10)
+
+    // What was found is sifted with the profile and model chosen for that, or not at all.
+    expect(sifterOf(store.get())).toBeNull()
+    store.save(draft({ profiles, lookup: { profileId: '', model: '', maxResults: 10, siftProfileId: 'default', siftModel: ' small ' } }))
+    expect(sifterOf(store.get())).toMatchObject({ id: 'default', model: 'small' })
+    store.save(draft({ profiles, lookup: { profileId: '', model: '', maxResults: 10, siftProfileId: 'default', siftModel: '' } }))
+    expect(sifterOf(store.get())).toMatchObject({ id: 'default', model: 'm1' })
+    expect(store.save(draft({ lookup: { profileId: '', model: '', maxResults: 10, siftProfileId: 'oa', siftModel: 'x' } })).lookup).toMatchObject({ siftProfileId: '', siftModel: '' })
   })
 
   it('removes the key of a deleted profile', () => {

@@ -1,6 +1,9 @@
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { StoreVector } from '../shared/types'
-import { Vectors, byEmbeddings, embedMissing, vectorRecord, type Embedder, type VectorPlace } from './embeddings'
+import { VectorFile, Vectors, byEmbeddings, embedMissing, vectorRecord, type Embedder, type VectorPlace } from './embeddings'
 import { find, type Unit } from './qa'
 
 const never = new AbortController().signal
@@ -50,6 +53,88 @@ describe('the vectors of a document', () => {
 
   it('read nothing from what is no vector', () => {
     expect(new Vectors('e1', new Map([['a', { type: 'vector' as const, of: 'a', set: 'e1', vector: '', scale: 1 }]])).get('a')).toBeUndefined()
+  })
+})
+
+describe('the file of a document\'s vectors', () => {
+  const tmp = (): string => join(mkdtempSync(join(tmpdir(), 'tutor-vec-')), 'kept', 'embeddings.jsonl')
+  const one = { key: 'e1', profileId: 'p1', profile: 'One', model: 'embed-a' }
+  const two = { key: 'e2', profileId: 'p2', profile: 'Two', model: 'embed-b' }
+
+  it('is not there until a set is begun, and then names the set in its first line', () => {
+    const path = tmp()
+    const file = new VectorFile(path)
+    expect(file.embedders).toEqual([])
+    expect(existsSync(path)).toBe(false)
+    expect(file.newKey()).toBe('e1')
+    file.begin(one)
+    expect(readFileSync(path, 'utf8')).toBe('{"type":"header","version":1,"embedders":[{"key":"e1","profileId":"p1","profile":"One","model":"embed-a"}]}\n')
+    expect(file.newKey()).toBe('e2')
+  })
+
+  it('takes vectors at its end and gives them back, each in its set', () => {
+    const path = tmp()
+    const file = new VectorFile(path)
+    file.begin(one)
+    file.begin(two)
+    const records = [vectorRecord('a', 'e1', [3, 4]), vectorRecord('a', 'e2', [1, 0, 0]), vectorRecord('b', 'e2', [0, 1, 0])]
+    file.append(records)
+    const again = new VectorFile(path)
+    expect(again.embedders).toEqual([one, two])
+    expect([...again.set('e1')!.get('a')!]).toEqual([expect.closeTo(0.6, 2), expect.closeTo(0.8, 2)])
+    expect(again.set('e2')!.has('b')).toBe(true)
+    expect(again.set('e1')!.has('b')).toBe(false)
+  })
+
+  it('loses a set with its vectors when the set is deleted, and keeps the others', () => {
+    const path = tmp()
+    const file = new VectorFile(path)
+    file.begin(one).keep([vectorRecord('a', 'e1', [1, 0])])
+    file.begin(two).keep([vectorRecord('a', 'e2', [0, 1])])
+    file.remove('e1')
+    const again = new VectorFile(path)
+    expect(again.embedders).toEqual([two])
+    expect(again.set('e1')).toBeUndefined()
+    expect(again.set('e2')!.has('a')).toBe(true)
+    expect(readFileSync(path, 'utf8')).not.toContain('"set":"e1"')
+    // A key that was used is taken again only once it is free.
+    expect(again.newKey()).toBe('e1')
+  })
+
+  it('gives up the vectors whose lines are gone, and is left alone when none are', () => {
+    const path = tmp()
+    const file = new VectorFile(path)
+    file.begin(one).keep([vectorRecord('a', 'e1', [1, 0]), vectorRecord('b', 'e1', [0, 1])])
+    file.prune(new Set(['a', 'b']))
+    // Nothing went, so nothing was written: the vectors kept above are only in memory.
+    expect(readFileSync(path, 'utf8').split('\n').filter(Boolean)).toHaveLength(1)
+    file.prune(new Set(['b']))
+    const again = new VectorFile(path)
+    expect(again.set('e1')!.has('a')).toBe(false)
+    expect(again.set('e1')!.has('b')).toBe(true)
+  })
+
+  it('remembers the model the reader did not want a set of', () => {
+    const path = tmp()
+    const file = new VectorFile(path)
+    file.begin(one)
+    expect(file.declined).toBeNull()
+    file.decline({ profileId: 'p2', model: 'embed-b' })
+    expect(new VectorFile(path).declined).toEqual({ profileId: 'p2', model: 'embed-b' })
+  })
+
+  it('reads past a line that was cut off, and takes a file it cannot read for empty', () => {
+    const path = tmp()
+    const file = new VectorFile(path)
+    file.begin(one)
+    file.append([vectorRecord('a', 'e1', [1, 0])])
+    writeFileSync(path, readFileSync(path, 'utf8') + '{"type":"vector","of":"b","se', 'utf8')
+    expect(new VectorFile(path).set('e1')!.has('a')).toBe(true)
+    writeFileSync(path, '{"type":"header","version":99,"embedders":[]}\n', 'utf8')
+    expect(new VectorFile(path).embedders).toEqual([])
+    // A vector of a set the first line does not name stands for nothing.
+    writeFileSync(path, '{"type":"header","version":1,"embedders":[]}\n' + JSON.stringify(vectorRecord('a', 'e1', [1, 0])) + '\n', 'utf8')
+    expect(new VectorFile(path).set('e1')).toBeUndefined()
   })
 })
 

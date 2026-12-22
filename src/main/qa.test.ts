@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { StoreLine } from '../shared/types'
 import { newLine } from './store'
-import { DEFAULT_READ, askedPages, byKeywords, entriesOf, find, formatFound, formatRead, pageText, unitText, unitsOf } from './qa'
+import { DEFAULT_HITS, DEFAULT_READ, MAX_HITS, SIFT_PROMPT, askedPages, byKeywords, entriesOf, find, formatFound, formatRead, limitOf, pageText, readSift, sift, unitText, unitsOf, type Unit } from './qa'
 
 const never = new AbortController().signal
 const said = (text: string) => ({ role: 'assistant', content: [{ type: 'text', text }] })
@@ -117,6 +117,21 @@ describe('finding by words', () => {
     expect(await find(byKeywords, 'momentum', unitsOf('', all, 1), never)).toEqual([])
   })
 
+  it('gives as many places as were asked for, within what is allowed', async () => {
+    const { all, a1 } = sample()
+    const many = Array.from({ length: 30 }, (_, i) => newLine(a1.id, 'branch', 1, { role: 'user', content: `学习率 ${i}` }))
+    const units = unitsOf('', [...all, ...many])
+    expect(await find(byKeywords, '学习率', units, never)).toHaveLength(DEFAULT_HITS)
+    expect(await find(byKeywords, '学习率', units, never, 2)).toHaveLength(2)
+    expect(limitOf()).toBe(DEFAULT_HITS)
+    expect(limitOf(2)).toBe(2)
+    expect(limitOf(0)).toBe(1)
+    expect(limitOf(999)).toBe(MAX_HITS)
+    // The reader's limit: the model gets no more than that, also when it does not say how many it wants.
+    expect(limitOf(999, 25)).toBe(25)
+    expect(limitOf(undefined, 3)).toBe(3)
+  })
+
   it('finds a stretch of Chinese that is worded a little differently, behind what holds it whole', async () => {
     const { all, r1, r2 } = sample()
     const found = await find(byKeywords, '梯度下降的学习率', unitsOf('', all), never)
@@ -133,6 +148,34 @@ describe('finding by words', () => {
     )
     expect(formatFound([], [1, 2])).toBe('没有找到相关的问答。有问答的页：1、2。')
     expect(formatFound([{ ...found[0], source: '第 2 讲' }], [1])).toContain('1. 来源 第 2 讲，第 1 页，')
+  })
+})
+
+describe('sifting what a search found', () => {
+  const unit = (id: string, question: string, answer: string): Unit => ({ source: '', id, page: 1, offset: 0, length: 1, question, answer })
+  const found = [unit('a', 'test', 'ok'), unit('b', 'What is redundancy?', 'More joints than needed.'), unit('c', 'long', 'x'.repeat(5000))]
+
+  it('asks a model which places are about the query, with long answers cut short', async () => {
+    const asked: string[] = []
+    const kept = await sift(async (system, text) => (asked.push(system, text), 'Here: {"relevant": ["2"]}'), 'redundancy', found, never)
+    expect(kept.map((u) => u.id)).toEqual(['b'])
+    expect(asked[0]).toBe(SIFT_PROMPT)
+    const request = JSON.parse(asked[1]) as { query: string; candidates: Array<{ id: string; question: string; answer: string }> }
+    expect(request.query).toBe('redundancy')
+    expect(request.candidates.map((c) => [c.id, c.question])).toEqual([['1', 'test'], ['2', 'What is redundancy?'], ['3', 'long']])
+    expect(request.candidates[2].answer).toHaveLength(1201)
+  })
+
+  it('takes the places in the order the model gives them, each once, and none it made up', () => {
+    expect(readSift('{"relevant": [3, "1", 3, 9, "x"]}', found)?.map((u) => u.id)).toEqual(['c', 'a'])
+    expect(readSift('{"relevant": []}', found)).toEqual([])
+  })
+
+  it('fails when the answer cannot be read, and asks nobody about nothing', async () => {
+    expect(readSift('none of them', found)).toBeNull()
+    expect(readSift('{"relevant": "2"}', found)).toBeNull()
+    await expect(sift(async () => 'sorry', 'q', found, never)).rejects.toThrow()
+    expect(await sift(async () => Promise.reject(new Error('not asked')), 'q', [], never)).toEqual([])
   })
 })
 

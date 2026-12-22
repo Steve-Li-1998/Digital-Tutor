@@ -82,8 +82,19 @@ export const en: Dictionary = {
   嵌入模型所在的配置: 'Profile with the embedding model',
   '不用，按关键词查找': 'None: search by keywords',
   嵌入模型: 'Embedding model',
-  '填这组配置的接口提供的嵌入模型，不是写讲解的模型；留空则按关键词查找。问答的文字会发给它来计算向量，向量和问答保存在同一个记录文件里。已经有向量的课件会继续用原来的那一套，直到你为它用新的模型再建一套。':
-    'An embedding model this profile’s endpoint offers, not a model that writes explanations. Leave empty to search by keywords. The text of your questions and their answers is sent to it to work out vectors, which are kept in the same record file as the questions. Slides that have vectors already go on with the set they have, until you have another set made for them with the new model.',
+  '填这组配置的接口提供的嵌入模型，不是写讲解的模型；留空则按关键词查找。问答的文字会发给它来计算向量，向量保存在课件记录旁边一个单独的文件里。已经有向量的课件会继续用原来的那一套，直到你为它用新的模型再建一套。':
+    'An embedding model this profile’s endpoint offers, not a model that writes explanations. Leave empty to search by keywords. The text of your questions and their answers is sent to it to work out vectors, which are kept in a file of their own beside the records of the slides. Slides that have vectors already go on with the set they have, until you have another set made for them with the new model.',
+  '每次查找最多返回{n}处': 'Return at most {n} places per search',
+  每次查找最多返回的处数: 'Maximum number of places per search',
+  '每次要几处由模型决定，不说时是 5 处，这里是上限。按含义查找时，不相关的问答也会排进来凑数，所以不宜太多。':
+    'How many it wants each time is for the model to say, 5 when it does not; this is the limit. A search by meaning fills up with questions that have nothing to do with it, so the limit should not be high.',
+  筛选结果用的配置: 'Profile for sifting what was found',
+  不筛选: 'None: do not sift',
+  筛选结果用的模型: 'Model for sifting what was found',
+  '查找到的问答先交给这个模型，由它判断哪些和要找的内容有关，只有相关的才交给讲解的模型。每次查找多一个请求，可以交给便宜的模型。留空则用这组配置自己的模型。':
+    'What a search finds goes to this model first, which says which of it is about what was looked for: only that is handed to the model that explains. Each search takes one more request, which a cheaper model can do. Leave empty to use the model this profile has.',
+  '查找到的问答原样交给讲解的模型。按含义查找总会找到最接近的几处，其中不相关的也会留在对话里。':
+    'What a search finds is handed to the model that explains as it is. A search by meaning always finds the closest few places, and those that have nothing to do with the question stay in the conversation too.',
   当前课件的向量: 'Vectors of the slides open here',
   刷新: 'Refresh',
   '这份课件还没有向量。': 'These slides have no vectors yet.',
@@ -92,8 +103,8 @@ export const en: Dictionary = {
   配置不可用: 'profile not available',
   删除这一套: 'Delete this set',
   '用已保存的嵌入模型 {model} 建一套': 'Make a set with the saved embedding model {model}',
-  '向量保存在这份课件的记录文件里，一个嵌入模型一套。查找时用设置里所选模型的那一套；课件没有那一套时，用最新的一套还能用的。删除向量不影响问答本身，建立和删除都立即生效，不用点保存。':
-    'The vectors are kept in the record file of these slides, one set for each embedding model. A search goes by the set of the model chosen in the settings, and where the slides have none of it, by the newest set that can still be used. Deleting vectors leaves the questions and answers as they are. Making and deleting a set takes effect at once, without saving.',
+  '向量保存在这份课件记录旁边的 embeddings.jsonl 里，一个嵌入模型一套。查找时用设置里所选模型的那一套；课件没有那一套时，用最新的一套还能用的。删除向量不影响问答本身，这个文件丢了也只是重新计算。建立和删除都立即生效，不用点保存。':
+    'The vectors are kept in embeddings.jsonl beside the records of these slides, one set for each embedding model. A search goes by the set of the model chosen in the settings, and where the slides have none of it, by the newest set that can still be used. Deleting vectors leaves the questions and answers as they are, and should the file be lost they are only worked out again. Making and deleting a set takes effect at once, without saving.',
   'Anthropic 类型的配置和填了完整 URL 的配置没有嵌入接口，不在可选之列。':
     'Profiles of the Anthropic type and profiles with a full URL have no embedding endpoint, so they are not listed.',
   解析服务: 'Analysis by',
@@ -318,8 +329,19 @@ export const de: Dictionary = {
   嵌入模型所在的配置: 'Profil mit dem Embedding-Modell',
   '不用，按关键词查找': 'Keines: nach Stichwörtern suchen',
   嵌入模型: 'Embedding-Modell',
-  '填这组配置的接口提供的嵌入模型，不是写讲解的模型；留空则按关键词查找。问答的文字会发给它来计算向量，向量和问答保存在同一个记录文件里。已经有向量的课件会继续用原来的那一套，直到你为它用新的模型再建一套。':
-    'Ein Embedding-Modell, das der Endpunkt dieses Profils anbietet, kein Modell, das Erklärungen schreibt. Leer lassen, um nach Stichwörtern zu suchen. Der Text Ihrer Fragen und der Antworten wird an dieses Modell geschickt, um Vektoren zu berechnen; sie stehen in derselben Aufzeichnungsdatei wie die Fragen. Folien, die schon Vektoren haben, bleiben bei ihrem bisherigen Satz, bis Sie für sie einen weiteren mit dem neuen Modell anlegen lassen.',
+  '填这组配置的接口提供的嵌入模型，不是写讲解的模型；留空则按关键词查找。问答的文字会发给它来计算向量，向量保存在课件记录旁边一个单独的文件里。已经有向量的课件会继续用原来的那一套，直到你为它用新的模型再建一套。':
+    'Ein Embedding-Modell, das der Endpunkt dieses Profils anbietet, kein Modell, das Erklärungen schreibt. Leer lassen, um nach Stichwörtern zu suchen. Der Text Ihrer Fragen und der Antworten wird an dieses Modell geschickt, um Vektoren zu berechnen; sie stehen in einer eigenen Datei bei den Aufzeichnungen zu den Folien. Folien, die schon Vektoren haben, bleiben bei ihrem bisherigen Satz, bis Sie für sie einen weiteren mit dem neuen Modell anlegen lassen.',
+  '每次查找最多返回{n}处': 'Pro Suche höchstens {n} Stellen',
+  每次查找最多返回的处数: 'Höchstzahl der Stellen pro Suche',
+  '每次要几处由模型决定，不说时是 5 处，这里是上限。按含义查找时，不相关的问答也会排进来凑数，所以不宜太多。':
+    'Wie viele es jeweils sein sollen, sagt das Modell, sonst sind es 5; hier steht die Obergrenze. Eine Suche nach der Bedeutung füllt mit Fragen auf, die nichts damit zu tun haben, die Grenze sollte also nicht hoch sein.',
+  筛选结果用的配置: 'Profil zum Sichten der Treffer',
+  不筛选: 'Keines: nicht sichten',
+  筛选结果用的模型: 'Modell zum Sichten der Treffer',
+  '查找到的问答先交给这个模型，由它判断哪些和要找的内容有关，只有相关的才交给讲解的模型。每次查找多一个请求，可以交给便宜的模型。留空则用这组配置自己的模型。':
+    'Was eine Suche findet, geht zuerst an dieses Modell; es sagt, was davon zum Gesuchten gehört, und nur das wird dem erklärenden Modell übergeben. Jede Suche braucht so eine Anfrage mehr, die ein günstigeres Modell übernehmen kann. Leer lassen, um das Modell dieses Profils zu verwenden.',
+  '查找到的问答原样交给讲解的模型。按含义查找总会找到最接近的几处，其中不相关的也会留在对话里。':
+    'Was eine Suche findet, wird dem erklärenden Modell unverändert übergeben. Eine Suche nach der Bedeutung findet immer die nächstliegenden Stellen, und auch die, die nichts mit der Frage zu tun haben, bleiben im Gespräch.',
   当前课件的向量: 'Vektoren der hier geöffneten Folien',
   刷新: 'Aktualisieren',
   '这份课件还没有向量。': 'Zu diesen Folien gibt es noch keine Vektoren.',
@@ -328,8 +350,8 @@ export const de: Dictionary = {
   配置不可用: 'Profil nicht verfügbar',
   删除这一套: 'Diesen Satz löschen',
   '用已保存的嵌入模型 {model} 建一套': 'Einen Satz mit dem gespeicherten Embedding-Modell {model} anlegen',
-  '向量保存在这份课件的记录文件里，一个嵌入模型一套。查找时用设置里所选模型的那一套；课件没有那一套时，用最新的一套还能用的。删除向量不影响问答本身，建立和删除都立即生效，不用点保存。':
-    'Die Vektoren stehen in der Aufzeichnungsdatei dieser Folien, ein Satz je Embedding-Modell. Gesucht wird mit dem Satz des in den Einstellungen gewählten Modells und, wenn die Folien keinen davon haben, mit dem neuesten Satz, der noch verwendbar ist. Das Löschen von Vektoren lässt die Fragen und Antworten unverändert. Anlegen und Löschen wirken sofort, ohne Speichern.',
+  '向量保存在这份课件记录旁边的 embeddings.jsonl 里，一个嵌入模型一套。查找时用设置里所选模型的那一套；课件没有那一套时，用最新的一套还能用的。删除向量不影响问答本身，这个文件丢了也只是重新计算。建立和删除都立即生效，不用点保存。':
+    'Die Vektoren stehen in embeddings.jsonl bei den Aufzeichnungen zu diesen Folien, ein Satz je Embedding-Modell. Gesucht wird mit dem Satz des in den Einstellungen gewählten Modells und, wenn die Folien keinen davon haben, mit dem neuesten Satz, der noch verwendbar ist. Das Löschen von Vektoren lässt die Fragen und Antworten unverändert, und geht die Datei verloren, werden sie nur neu berechnet. Anlegen und Löschen wirken sofort, ohne Speichern.',
   'Anthropic 类型的配置和填了完整 URL 的配置没有嵌入接口，不在可选之列。':
     'Profile vom Typ Anthropic und Profile mit vollständiger URL haben keinen Endpunkt für Embeddings und stehen deshalb nicht zur Auswahl.',
   解析服务: 'Analyse durch',
