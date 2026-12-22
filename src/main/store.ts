@@ -1,7 +1,7 @@
 import { appendFileSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
-import { apiTypeOf, type Lane, type StoreHead, type StoreSkips, type StoreHeader, type StoreLine } from '../shared/types'
+import { apiTypeOf, type Lane, type StoreHead, type StoreSkips, type StoreHeader, type StoreLine, type StoreVector } from '../shared/types'
 import { fileFor, ready } from './files'
 
 /** The context file of a PDF: `context.jsonl` in the folder kept for it. */
@@ -16,6 +16,8 @@ export interface LoadedStore {
   heads: Map<number, string>
   /** The pages generation leaves out. */
   skipped: Set<number>
+  /** The vectors of each set the header names, by the line each stands for. */
+  vectors: Map<string, Map<string, StoreVector>>
 }
 
 /**
@@ -98,7 +100,8 @@ const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-')
 export function loadStore(path: string): LoadedStore {
   const heads = new Map<number, string>()
   let skipped = new Set<number>()
-  if (!existsSync(path)) return { header: null, lines: [], heads, skipped }
+  const vectors = new Map<string, Map<string, StoreVector>>()
+  if (!existsSync(path)) return { header: null, lines: [], heads, skipped, vectors }
   let header: StoreHeader | null = null
   const lines: StoreLine[] = []
   for (const text of readFileSync(path, 'utf8').split('\n')) {
@@ -112,13 +115,21 @@ export function loadStore(path: string): LoadedStore {
     if (isHeader(parsed)) header = parsed
     else if (isSkips(parsed)) skipped = new Set(parsed.pages)
     else if (isHead(parsed)) heads.set(parsed.page, parsed.leaf)
+    else if (isVector(parsed)) {
+      let set = vectors.get(parsed.set)
+      if (!set) vectors.set(parsed.set, (set = new Map()))
+      set.set(parsed.of, parsed)
+    }
     else if (isLine(parsed)) {
       lines.push(parsed)
       // Replayed in file order: the newest message of a page's thread is its end, until a head record says otherwise.
       if (parsed.meta.lane === 'branch' && parsed.meta.page !== null) heads.set(parsed.meta.page, parsed.id)
     }
   }
-  return { header, lines, heads, skipped }
+  // Vectors of a set the header does not name cannot be compared with anything.
+  const named = new Set((header?.embedders ?? []).map((e) => e.key))
+  for (const key of [...vectors.keys()]) if (!named.has(key)) vectors.delete(key)
+  return { header, lines, heads, skipped, vectors }
 }
 
 function isHeader(value: unknown): value is StoreHeader {
@@ -135,25 +146,42 @@ function isSkips(value: unknown): value is StoreSkips {
   return typeof v === 'object' && v !== null && v.type === 'skips' && Array.isArray(v.pages)
 }
 
+function isVector(value: unknown): value is StoreVector {
+  const v = value as Partial<StoreVector> | null
+  return typeof v === 'object' && v !== null && v.type === 'vector' && typeof v.of === 'string' && typeof v.set === 'string' && typeof v.vector === 'string' && typeof v.scale === 'number'
+}
+
 function isLine(value: unknown): value is StoreLine {
   const v = value as Partial<StoreLine> | null
   return typeof v === 'object' && v !== null && typeof v.id === 'string' && 'raw' in v && typeof v.meta === 'object'
 }
 
 /** Appends records, one JSON document per line. Existing lines are never rewritten. */
-export function appendRecords(path: string, records: Array<StoreHeader | StoreLine | StoreHead | StoreSkips>): void {
+export function appendRecords(path: string, records: Array<StoreHeader | StoreLine | StoreHead | StoreSkips | StoreVector>): void {
   appendFileSync(ready(path), records.map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
 }
 
 /**
  * Replaces the whole file: used only when messages are deleted for good.
  * Written to a temporary file first, so a crash cannot leave half a file.
+ * Of `vectors`, those are kept whose line is still there and whose set the header names: a vector goes with
+ * what it was made from, and with its set.
  */
-export function rewriteStore(path: string, header: StoreHeader, lines: StoreLine[], heads: Map<number, string>, skipped: ReadonlySet<number> = new Set()): void {
+export function rewriteStore(
+  path: string,
+  header: StoreHeader,
+  lines: StoreLine[],
+  heads: Map<number, string>,
+  skipped: ReadonlySet<number> = new Set(),
+  vectors: Iterable<StoreVector> = [],
+): void {
   const now = new Date().toISOString()
   const headRecords: StoreHead[] = [...heads].map(([page, leaf]) => ({ type: 'head', page, leaf, at: now }))
+  const there = new Set(lines.map((line) => line.id))
+  const named = new Set((header.embedders ?? []).map((e) => e.key))
+  const vectorRecords = [...vectors].filter((vector) => there.has(vector.of) && named.has(vector.set))
   const temp = `${ready(path)}.tmp`
-  writeFileSync(temp, [header, ...lines, ...headRecords, ...(skipped.size ? [skipsRecord(skipped)] : [])].map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
+  writeFileSync(temp, [header, ...lines, ...headRecords, ...(skipped.size ? [skipsRecord(skipped)] : []), ...vectorRecords].map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
   renameSync(temp, path)
 }
 

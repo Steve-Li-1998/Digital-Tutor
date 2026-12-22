@@ -3,7 +3,7 @@ import { CACHE_TTLS, fitCache } from '../../../shared/cache'
 import { EXPLAIN_LANGUAGES, LANGUAGE_NAMES, LOCALES, type LocaleSetting } from '../../../shared/i18n'
 import { t } from '../i18n'
 import { moved } from '../order'
-import type { ApiType, GenerationSettings, ModelInfo, ProfileDraft, SearchProvider, SettingsView, SummarySettings, TranslationSettings, WebSettings, MinerUSettings, LocalMinerUState } from '../../../shared/types'
+import type { ApiType, GenerationSettings, LookupSettings, ModelInfo, VectorSets, ProfileDraft, SearchProvider, SettingsView, SummarySettings, TranslationSettings, WebSettings, MinerUSettings, LocalMinerUState } from '../../../shared/types'
 import { Icon } from './Icon'
 import { KeyInput } from './KeyInput'
 import { ModelField } from './ModelField'
@@ -121,6 +121,36 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       stale = true
     }
   }, [translation.profileId])
+  const [lookup, setLookup] = useState<LookupSettings>({ profileId: '', model: '' })
+  // The embedding models the profile chosen for the search lists, as far as its API can tell them from the others.
+  const [embedderModels, setEmbedderModels] = useState<ModelInfo[]>([])
+  useEffect(() => {
+    setEmbedderModels([])
+    if (!lookup.profileId) return
+    let stale = false
+    void window.tutor.listModels(lookup.profileId, 'embedding').then((result) => {
+      if (!stale && result.ok) setEmbedderModels(result.value)
+    })
+    return () => {
+      stale = true
+    }
+  }, [lookup.profileId])
+  // The sets of vectors the document in this window has. Null: no document is open here.
+  const [vectorSets, setVectorSets] = useState<VectorSets | null>(null)
+  const loadVectorSets = (): void => {
+    void window.tutor.vectorSets().then((result) => setVectorSets(result.ok ? result.value : null))
+  }
+  useEffect(loadVectorSets, [])
+  const addVectorSet = async (): Promise<void> => {
+    const result = await window.tutor.renewVectors()
+    if (!result.ok) setError(result.message)
+    loadVectorSets()
+  }
+  const removeVectorSet = async (key: string): Promise<void> => {
+    const result = await window.tutor.removeVectors(key)
+    if (result.ok) setVectorSets(result.value)
+    else setError(result.message)
+  }
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -141,6 +171,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       setTranslationPrompt(loaded.translationPrompt)
       setMineru(loaded.mineru)
       setTranslation(loaded.translation)
+      setLookup(loaded.lookup)
       setMineruKey(undefined)
       setMineruLocalKey(undefined)
       setLocaleSetting(loaded.locale)
@@ -250,6 +281,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       mineru,
       mineruLocalKey,
       translation,
+      lookup,
       revision: view?.revision,
     })
     setSaving(false)
@@ -867,6 +899,81 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               })}
             </small>
           </div>
+        </section>
+
+        <section className="settings-section">
+          <h2>{t('问答查找')}</h2>
+          <p className="muted">
+            {t('回答问题时，模型可以查看你在其他页下问过的问题和当时的回答，也可以按内容查找。选了嵌入模型就按含义查找，没有选就按关键词查找。')}
+          </p>
+          {(() => {
+            // Anthropic's API has no embedding models, and a full URL only leads to the conversations.
+            const able = profiles.filter((p) => p.apiType !== 'anthropic-messages' && !(p.urlMode === 'full' && p.url.trim()))
+            const embedder = able.find((p) => p.id === lookup.profileId)
+            return (
+              <>
+                <label className="field inline">
+                  <span>{t('嵌入模型所在的配置')}</span>
+                  <select value={embedder?.id ?? ''} onChange={(e) => setLookup({ profileId: e.target.value, model: '' })}>
+                    <option value="">{t('不用，按关键词查找')}</option>
+                    {able.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </label>
+                {embedder ? (
+                  <div className="field">
+                    <div className="field-head">
+                      <label htmlFor="lookup-model">{t('嵌入模型')}</label>
+                    </div>
+                    <ModelField id="lookup-model" value={lookup.model} onChange={(model) => setLookup({ ...lookup, model })} models={embedderModels} />
+                    <small className="muted">
+                      {t('填这组配置的接口提供的嵌入模型，不是写讲解的模型；留空则按关键词查找。问答的文字会发给它来计算向量，向量和问答保存在同一个记录文件里。已经有向量的课件会继续用原来的那一套，直到你为它用新的模型再建一套。')}
+                    </small>
+                  </div>
+                ) : (
+                  <small className="muted option-note">{t('Anthropic 类型的配置和填了完整 URL 的配置没有嵌入接口，不在可选之列。')}</small>
+                )}
+              </>
+            )
+          })()}
+          {vectorSets && (
+            <div className="field">
+              <div className="field-head">
+                <label>{t('当前课件的向量')}</label>
+                <button className="link" onClick={loadVectorSets}>
+                  {t('刷新')}
+                </button>
+              </div>
+              {vectorSets.sets.length === 0 ? (
+                <small className="muted">{t('这份课件还没有向量。')}</small>
+              ) : (
+                <ul className="vector-sets">
+                  {vectorSets.sets.map((set) => (
+                    <li key={set.key}>
+                      <span>
+                        {set.profile} · {set.model}
+                      </span>
+                      <small className="muted">
+                        {[t('{count} / {total} 条问答', { count: set.count, total: set.total }), set.inUse ? t('查找时在用') : '', set.usable ? '' : t('配置不可用')].filter(Boolean).join(' · ')}
+                      </small>
+                      <button className="link" onClick={() => void removeVectorSet(set.key)}>
+                        {t('删除这一套')}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {vectorSets.chosen && !vectorSets.sets.some((set) => set.chosen) && (
+                <button className="link" onClick={() => void addVectorSet()}>
+                  {t('用已保存的嵌入模型 {model} 建一套', { model: vectorSets.chosen.model })}
+                </button>
+              )}
+              <small className="muted">
+                {t('向量保存在这份课件的记录文件里，一个嵌入模型一套。查找时用设置里所选模型的那一套；课件没有那一套时，用最新的一套还能用的。删除向量不影响问答本身，建立和删除都立即生效，不用点保存。')}
+              </small>
+            </div>
+          )}
         </section>
 
         <section className="settings-section">

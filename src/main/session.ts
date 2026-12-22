@@ -5,20 +5,22 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type {
   Effort, ReplyUsage,
   ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, Question, Source, StoreHeader, StoreLine, StreamEvent,
-  NotesChange, SegmentState, SummarySettings,
+  NotesChange, SegmentState, StoreEmbedder, StoreVector, SummarySettings, VectorNotices, VectorSets,
 } from '../shared/types'
 import { hasNativeFetch, hasNativeSearch, type Backend } from './backend'
 import { actionOf, classifyError, isAssistant, isStaleThinking, keepable, questionContent, toDisplay, type FailureCode } from './claude'
 import { t } from './i18n'
 import { Stopped, apiOf, replyOf } from './replies'
 import {
-  NOTES_CLOSED, NOTES_REFUSED, NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
+  ASKED_TOOL, NOTES_CLOSED, NOTES_REFUSED, NOTES_TOOL, TIME_TOOL, describeTime, timeTag,
   FAILED_NOTE, MORE_ASKED, STOPPED_NOTE, STOPPED_TOOL, MAX_TOOL_ROUNDS, REQUEST, SUMMARY_INTRO, isFetchTool, isSearchTool, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
 } from './config'
 import { urlKey } from '../shared/citations'
 import { formatHits, formatPage, sourcesIn, type SearchHit } from './sources'
 import { MAX_NOTES_READ, mergeSave, notesPathFor, readNotes, writeNotes } from './notes'
 import { appendTo, applyPatch } from './notesPatch'
+import { Vectors, byEmbeddings, embedMissing, type Embedder, type VectorPlace } from './embeddings'
+import { askedPages, byKeywords, find, formatFound, formatRead, unitsOf, type Unit } from './qa'
 import {
   STORE_VERSION, appendRecords, archiveStore, canUpgrade, chainTo, loadStore, newLine, rewriteStore, skipsRecord, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf, upgradeStore,
   pagesIn, trunkReplies, type Segment,
@@ -85,8 +87,21 @@ export interface RunConfig {
   cache: CacheSettings
   summary: SummarySettings
   web: WebTools
+  /** The embedding models the questions and answers can be searched with. Left out: they are searched by their words. */
+  lookup?: Lookup
   /** The clock messages are stamped with; the computer's own when left out. */
   now?: () => Date
+}
+
+/**
+ * The embedding models a search by meaning can use. A document goes on with the model its vectors were made
+ * with, whatever is chosen in the settings since: vectors of two models cannot be compared.
+ */
+export interface Lookup {
+  /** The profile and embedding model chosen in the settings. Null: none, and nothing is searched by meaning. */
+  current: { profileId: string; profile: string; model: string } | null
+  /** The embedding model of a profile. Null when the profile is gone or its endpoint has no such models. */
+  open(profileId: string, model: string): Embedder | null
 }
 
 /**
@@ -154,6 +169,259 @@ export class Session {
     return notesPathFor(this.pdfPath)
   }
 
+  /** The sets of vectors this document's questions and answers have, by the keys the file names them by. */
+  private vectors = new Map<string, Vectors>()
+  /** Settles when the vectors being worked out are there. */
+  private indexing: Promise<unknown> = Promise.resolve()
+
+  /** The embedding models this document has vectors of, oldest first. */
+  private get embedders(): StoreEmbedder[] {
+    return this.header?.embedders ?? []
+  }
+
+  /** Every vector there is, for a file that is written anew. */
+  private keptVectors(): StoreVector[] {
+    return [...this.vectors.values()].flatMap((set) => [...set.kept])
+  }
+
+  /**
+   * The set searches go by: that of the embedding model chosen in the settings when the document has one,
+   * and else the newest whose model can still be asked. Null when nothing is searched by meaning, or none
+   * of the sets can be used.
+   */
+  private setInUse(lookup: Lookup | undefined): StoreEmbedder | null {
+    const current = lookup?.current
+    if (!lookup || !current) return null
+    const usable = this.embedders.filter((e) => lookup.open(e.profileId, e.model))
+    return usable.find((e) => e.profileId === current.profileId && e.model === current.model) ?? usable.at(-1) ?? null
+  }
+
+  /**
+   * The embedding model this document is searched with, and where its vectors go. A document without any
+   * vectors begins a set with the model chosen in the settings; one whose sets can no longer be asked waits
+   * for the reader to say so. Null when nothing is to be searched by meaning, or the file cannot take
+   * vectors now.
+   */
+  private searching(): { embedder: Embedder; place: VectorPlace } | null {
+    const lookup = this.config().lookup
+    if (!lookup?.current || this.readonly || !this.header || this.behind) return null
+    const set = this.setInUse(lookup)
+    if (set) {
+      const embedder = lookup.open(set.profileId, set.model)
+      const vectors = this.vectors.get(set.key)
+      if (!embedder || !vectors) return null
+      return {
+        embedder,
+        place: {
+          vectors,
+          write: (records) => {
+            // The document was started over, or the set deleted, while these were worked out.
+            if (this.vectors.get(set.key) !== vectors) throw new Error('The vectors were given up meanwhile.')
+            appendRecords(this.storePath, records)
+          },
+        },
+      }
+    }
+    if (this.embedders.length) return null
+    const embedder = lookup.open(lookup.current.profileId, lookup.current.model)
+    if (!embedder) return null
+    // The set is begun with its first vectors: until then the file says nothing of it.
+    const begun: StoreEmbedder = { key: this.newKey(), ...lookup.current }
+    const vectors = new Vectors(begun.key)
+    return {
+      embedder,
+      place: {
+        vectors,
+        write: (records) => {
+          if (this.vectors.get(begun.key) !== vectors) {
+            if (this.embedders.length) throw new Error('Another set of vectors was begun meanwhile.')
+            this.addSet(begun, vectors)
+          }
+          appendRecords(this.storePath, records)
+        },
+      },
+    }
+  }
+
+  /** A key no set of this document has. */
+  private newKey(): string {
+    const used = new Set(this.embedders.map((e) => e.key))
+    for (let n = 1; ; n++) if (!used.has(`e${n}`)) return `e${n}`
+  }
+
+  /**
+   * Begins a set of vectors: writes into the head of the file which embedding model it is of. The file is
+   * written anew for it; throws when that does not work.
+   */
+  private addSet(embedder: StoreEmbedder, vectors = new Vectors(embedder.key)): void {
+    if (!this.header) throw new Error('There is no file yet.')
+    const named: StoreEmbedder = { key: embedder.key, profileId: embedder.profileId, profile: embedder.profile, model: embedder.model }
+    const header: StoreHeader = { ...this.header, embedders: [...this.embedders, named] }
+    rewriteStore(this.storePath, header, this.lines, this.heads, this.skipped, this.keptVectors())
+    this.header = header
+    this.vectors.set(named.key, vectors)
+  }
+
+  /**
+   * What there is to tell the reader of this document's vectors. `lostEmbedder`: it has sets, and none of
+   * their models can be asked any more; names the newest. `otherEmbedder`: the settings name a model it has no
+   * set of, while it goes on with another, and the reader has not been asked about that model yet.
+   */
+  vectorNotices(): VectorNotices {
+    const lookup = this.config().lookup
+    const current = lookup?.current
+    const newest = this.embedders.at(-1)
+    if (!lookup || !current || !newest) return { lostEmbedder: null, otherEmbedder: null }
+    const inUse = this.setInUse(lookup)
+    if (!inUse) return { lostEmbedder: { profile: newest.profile, model: newest.model }, otherEmbedder: null }
+    const declined = this.header?.embedderDeclined
+    const asked = declined?.profileId === current.profileId && declined.model === current.model
+    const mine = inUse.profileId === current.profileId && inUse.model === current.model
+    if (mine || asked || this.readonly) return { lostEmbedder: null, otherEmbedder: null }
+    return { lostEmbedder: null, otherEmbedder: { has: { profile: inUse.profile, model: inUse.model }, chosen: { profile: current.profile, model: current.model } } }
+  }
+
+  /**
+   * The reader's no to a set of the embedding model chosen in the settings: noted in the file, so that they
+   * are not asked about that model again. The document goes on with the set it has.
+   */
+  keepVectors(): ApiResult<DocState> {
+    const current = this.config().lookup?.current
+    const problem = this.unwritable()
+    if (problem || !this.header) return problem ?? { ok: false, code: 'error', message: t('这份讲解是只读的。') }
+    if (current) {
+      const header: StoreHeader = { ...this.header, embedderDeclined: { profileId: current.profileId, model: current.model } }
+      try {
+        rewriteStore(this.storePath, header, this.lines, this.heads, this.skipped, this.keptVectors())
+      } catch (error) {
+        return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: error instanceof Error ? error.message : String(error) }) }
+      }
+      this.header = header
+    }
+    return { ok: true, value: this.state() }
+  }
+
+  /**
+   * Works out, behind everything else, the vectors of the questions and answers that have none yet. One that
+   * cannot be worked out now is tried again with the next answer, or when something is looked for.
+   */
+  private indexAsked(): void {
+    this.indexing = this.indexing
+      .then(() => {
+        const searching = this.searching()
+        return searching ? embedMissing(searching.embedder, searching.place, unitsOf('', this.lines), this.aborter.signal) : undefined
+      })
+      .catch(() => {})
+  }
+
+  /**
+   * Sees to it that the set of vectors in use holds all that was asked: called when the document is opened and
+   * when the settings change. Does nothing when no embedding model is chosen or nothing is missing.
+   */
+  syncVectors(): void {
+    this.indexAsked()
+  }
+
+  private unwritable(): { ok: false; code: 'error'; message: string } | null {
+    if (this.readonly || !this.header) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
+    if (this.behind) return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: '' }) }
+    return null
+  }
+
+  /**
+   * Begins a set of vectors with the embedding model chosen in the settings, when the document has none of
+   * that model, and works the vectors out. The sets there are stay.
+   */
+  renewVectors(): ApiResult<DocState> {
+    const current = this.config().lookup?.current
+    const problem = this.unwritable()
+    if (problem) return problem
+    if (!current) return { ok: false, code: 'error', message: t('设置里还没有选嵌入模型。') }
+    try {
+      if (!this.embedders.some((e) => e.profileId === current.profileId && e.model === current.model)) this.addSet({ key: this.newKey(), ...current })
+    } catch (error) {
+      return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: error instanceof Error ? error.message : String(error) }) }
+    }
+    this.indexAsked()
+    return { ok: true, value: this.state() }
+  }
+
+  /** The sets of vectors this document has, as the settings show them. */
+  vectorSets(): VectorSets {
+    const lookup = this.config().lookup
+    const current = lookup?.current ?? null
+    const units = unitsOf('', this.lines)
+    const inUse = this.setInUse(lookup)
+    return {
+      chosen: current ? { profile: current.profile, model: current.model } : null,
+      sets: this.embedders.map((e) => ({
+        key: e.key,
+        profile: e.profile,
+        model: e.model,
+        count: units.filter((u) => this.vectors.get(e.key)?.has(u.id)).length,
+        total: units.length,
+        usable: Boolean(lookup?.open(e.profileId, e.model)),
+        inUse: inUse?.key === e.key,
+        chosen: current !== null && e.profileId === current.profileId && e.model === current.model,
+      })),
+    }
+  }
+
+  /** Deletes one set of vectors from the file. */
+  removeVectors(key: string): ApiResult<VectorSets> {
+    const problem = this.unwritable()
+    if (problem || !this.header) return problem ?? { ok: false, code: 'error', message: t('这份讲解是只读的。') }
+    if (this.embedders.some((e) => e.key === key)) {
+      const left = this.embedders.filter((e) => e.key !== key)
+      const { embedders: _gone, ...rest } = this.header
+      const header: StoreHeader = left.length ? { ...rest, embedders: left } : rest
+      try {
+        rewriteStore(this.storePath, header, this.lines, this.heads, this.skipped, this.keptVectors())
+      } catch (error) {
+        return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: error instanceof Error ? error.message : String(error) }) }
+      }
+      this.header = header
+      this.vectors.delete(key)
+    }
+    return { ok: true, value: this.vectorSets() }
+  }
+
+  /**
+   * Answers a call of the tool for what was asked under the pages: a stretch of one page's questions and
+   * answers, or the places that fit a query. Those are found by meaning when there is an embedding model,
+   * and by their words when there is none or it fails.
+   */
+  private async lookUp(call: { id: string; input: unknown }, signal: AbortSignal): Promise<Anthropic.ToolResultBlockParam> {
+    const input = (call.input ?? {}) as { query?: unknown; page?: unknown; offset?: unknown; length?: unknown }
+    const fail = (content: string): Anthropic.ToolResultBlockParam => ({ type: 'tool_result', tool_use_id: call.id, is_error: true, content })
+    const number = (value: unknown): number | undefined => (value != null && Number.isFinite(Number(value)) ? Number(value) : undefined)
+    const page = number(input.page)
+    if (page !== undefined && (!Number.isInteger(page) || page < 1)) return fail('页码要是从 1 开始的整数。')
+    const query = typeof input.query === 'string' ? input.query.trim() : ''
+    if (!query) {
+      if (page === undefined) return fail('要给出 query（查找）或 page（读取那一页的问答）。')
+      return { type: 'tool_result', tool_use_id: call.id, content: formatRead(this.lines, page, number(input.offset), number(input.length)) }
+    }
+    // One source for now: the document that is open. A search across documents hands over the units of each.
+    const units = unitsOf('', this.lines, page)
+    const searching = this.searching()
+    let found: Unit[] | null = null
+    let note = ''
+    if (searching && units.length) {
+      try {
+        // Vectors may be on their way already. The reader can stop the answer while they are.
+        await Promise.race([this.indexing, new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))])
+        if (signal.aborted) return fail(STOPPED_TOOL)
+        found = await find(byEmbeddings(searching.embedder, () => searching.place), query, units, signal)
+      } catch (error) {
+        if (signal.aborted) return fail(STOPPED_TOOL)
+        note = `\n\n（按含义查找没有成功：${classifyError(error).message}。以上是按关键词找到的。）`
+      }
+    }
+    found ??= await find(byKeywords, query, units, signal)
+    return { type: 'tool_result', tool_use_id: call.id, content: formatFound(found, askedPages(this.lines), page) + note }
+  }
+
   static open(
     pdfPath: string,
     config: () => RunConfig,
@@ -167,11 +435,14 @@ export class Session {
     const sha256 = createHash('sha256').update(data).digest('hex')
     const session = new Session(pdfPath, storePathFor(pdfPath), sha256, config, onUsage, renderPage, onNotes, takeWaiting, approveNotes)
     session.load()
+    // With an embedding model chosen, what was asked earlier is brought up to date as soon as the document is open.
+    session.syncVectors()
     return { session, result: { state: session.state(), pdfData: new Uint8Array(data), paused: false, notes: readNotes(session.notesPath) } }
   }
 
   private load(): void {
-    const { header, lines, heads, skipped } = loadStore(this.storePath)
+    const { header, lines, heads, skipped, vectors } = loadStore(this.storePath)
+    this.vectors = new Map((header?.embedders ?? []).map((e) => [e.key, new Vectors(e.key, vectors.get(e.key))]))
     this.skipped = skipped
     this.header = header
     this.lines = lines
@@ -196,6 +467,8 @@ export class Session {
       const thread = this.thread(page)
       if (thread.length) branches[page] = thread
     }
+    const { lostEmbedder, otherEmbedder } = this.vectorNotices()
+    const lost = { ...(lostEmbedder ? { lostEmbedder } : {}), ...(otherEmbedder ? { otherEmbedder } : {}) }
     return {
       pdfPath: this.pdfPath,
       name: basename(this.pdfPath),
@@ -206,6 +479,7 @@ export class Session {
       trunk,
       skipped: [...this.skipped],
       branches,
+      ...lost,
     }
   }
 
@@ -442,6 +716,7 @@ export class Session {
     asked: number | null,
   ): Promise<Anthropic.ToolResultBlockParam> {
     if (call.name === VIEW_PAGE_TOOL) return this.viewPage(call, visible)
+    if (call.name === ASKED_TOOL) return this.lookUp(call, signal)
     if (call.name === NOTES_TOOL) return this.useNotes(call, asked, signal)
     if (call.name === TIME_TOOL) return { type: 'tool_result', tool_use_id: call.id, content: describeTime(new Date()) }
     const input = (call.input ?? {}) as { query?: unknown; count?: unknown; url?: unknown }
@@ -635,7 +910,7 @@ export class Session {
       const pages = trunkReplies(this.lines).map((reply) => reply.meta.page ?? 0)
       // From the last one back, so that each is the end of the trunk when its turn comes.
       for (const page of pages.reverse()) if (page === args.page || (args.following && page > args.page)) this.cut(page)
-      rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped)
+      rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped, this.keptVectors())
     } catch (error) {
       this.lines = before.lines
       this.heads = before.heads
@@ -858,7 +1133,7 @@ export class Session {
 
     this.lines = kept
     heads.set(page, fallback ? this.leafUnder(fallback).id : parent)
-    rewriteStore(this.storePath, header, kept, heads, this.skipped)
+    rewriteStore(this.storePath, header, kept, heads, this.skipped, this.keptVectors())
     this.heads = heads
     return { ok: true, value: this.thread(page) }
   }
@@ -970,6 +1245,8 @@ export class Session {
     // What went wrong with an answer that is kept as far as it got.
     let failed: { code: FailureCode | 'refusal' | 'stale-thinking'; message: string } | null = null
     const chain = [{ ...stored, raw: this.systemMessage() }, ...asStored.slice(1)]
+    // The model may look something up while it answers: the vectors that are missing are worked out meanwhile.
+    if (lane === 'branch') this.indexAsked()
     try {
       const { profile, model, effort, cache, web } = this.config()
       // Set once the reader agreed to go on without thinking the API no longer accepts in this segment.
@@ -1099,7 +1376,7 @@ export class Session {
       const header = this.header ? null : start?.header
       const whole = this.behind && this.header
       const write = (): void => {
-        if (whole) rewriteStore(this.storePath, whole, [...this.lines, ...records], new Map([...this.heads, ...(lane === 'branch' ? [[page, reply.id] as const] : [])]), this.skipped)
+        if (whole) rewriteStore(this.storePath, whole, [...this.lines, ...records], new Map([...this.heads, ...(lane === 'branch' ? [[page, reply.id] as const] : [])]), this.skipped, this.keptVectors())
         else appendRecords(this.storePath, [...(header ? [header] : []), ...records, ...(unskipped ? [skipsRecord(this.skipped)] : [])])
         this.behind = false
       }
@@ -1117,7 +1394,10 @@ export class Session {
         this.status = 'ok'
       }
       this.lines.push(...records)
-      if (lane === 'branch') this.heads.set(page, reply.id)
+      if (lane === 'branch') {
+        this.heads.set(page, reply.id)
+        this.indexAsked()
+      }
       if (unwritten !== null) return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: unwritten }), thread: this.thread(page) }
       if (failed) return { ok: false, ...failed, thread: this.thread(page) }
       return { ok: true, value: reply }
@@ -1147,7 +1427,7 @@ export class Session {
       this.prefixChanged(chainTo(lines, after.id)[0], next)
     }
     this.lines = lines
-    rewriteStore(this.storePath, header, lines, this.heads, this.skipped)
+    rewriteStore(this.storePath, header, lines, this.heads, this.skipped, this.keptVectors())
   }
 
   /**
@@ -1158,7 +1438,7 @@ export class Session {
     const system = this.lines.find((l) => l.id === this.refusedSegment)
     if (this.readonly || !this.header || !system) return { ok: false, code: 'error', message: t('没有需要处理的请求。') }
     system.meta.dropStaleThinking = true
-    rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped)
+    rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped, this.keptVectors())
     this.refusedSegment = null
     return { ok: true, value: true }
   }

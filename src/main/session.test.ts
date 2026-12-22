@@ -2,10 +2,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ImageAttachment, NotesChange, Question, StreamEvent } from '../shared/types'
 import { anthropicBackend, unusable, type Backend } from './backend'
-import { Session, type ApproveNotes, type RunConfig } from './session'
+import { Session, type ApproveNotes, type Lookup, type RunConfig } from './session'
+import type { Embedder } from './embeddings'
 import { notesPathFor } from './notes'
 import { ready } from './files'
 import { Stopped } from './replies'
@@ -1127,9 +1128,9 @@ describe('Session', () => {
       }
       const search = async (): Promise<never[]> => []
       const fetch = async (): Promise<{ url: string; text: string }> => ({ url: '', text: '' })
-      expect(await names({ search: null, fetch: null })).toEqual(['view_page', 'notes'])
-      expect(await names({ search, fetch: null })).toEqual(['view_page', 'notes', 'web_search'])
-      expect(await names({ search, fetch })).toEqual(['view_page', 'notes', 'web_search', 'web_fetch'])
+      expect(await names({ search: null, fetch: null })).toEqual(['view_page', 'page_questions', 'notes'])
+      expect(await names({ search, fetch: null })).toEqual(['view_page', 'page_questions', 'notes', 'web_search'])
+      expect(await names({ search, fetch })).toEqual(['view_page', 'page_questions', 'notes', 'web_search', 'web_fetch'])
     })
 
     it("offers the API's own web tools in place of the app's, and goes on with a turn the API broke off", async () => {
@@ -1140,14 +1141,14 @@ describe('Session', () => {
       const { session } = Session.open(pdf, config({ web: { search: null, fetch, native: true } }))
       const done = await session.generatePage(fakeClient(['pause', 'E1'], seen), page(1), noEmit)
       expect(done.ok).toBe(true)
-      expect(types(seen[0])).toEqual(['view_page', 'notes', 'web_search_20250305', 'web_fetch_20250910'])
+      expect(types(seen[0])).toEqual(['view_page', 'page_questions', 'notes', 'web_search_20250305', 'web_fetch_20250910'])
       // The broken-off reply went back as it was, with nothing said after it; both parts are shown as one reply.
       expect(seen).toHaveLength(2)
       expect(seen[1].messages.map((m) => m.role)).toEqual(['user', 'assistant'])
       expect(done.ok && done.value.text).toBe('pause\n\nE1')
       // Reading pages was not allowed: only the search.
       await Session.open(tmpPdf(), config({ web: { search: null, fetch: null, native: true } })).session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
-      expect(types(seen[2])).toEqual(['view_page', 'notes', 'web_search_20250305'])
+      expect(types(seen[2])).toEqual(['view_page', 'page_questions', 'notes', 'web_search_20250305'])
     })
 
     it('hands over what the web tools found, and knows the links an answer cites it by', async () => {
@@ -1259,6 +1260,223 @@ describe('Session', () => {
     })
   })
 
+  describe('what was asked under the pages', () => {
+    type Result = { tool_use_id: string; is_error?: boolean; content: unknown }
+    const lastResult = (request: SeenRequest): Result => (request.messages[request.messages.length - 1].content as Result[])[0]
+
+    /** Two pages, with a question about gradients under the first and one about momentum under the second. */
+    async function asked(overrides: Partial<RunConfig> = {}): Promise<{ session: Session; pdf: string }> {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config(overrides))
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      await session.generatePage(fakeClient(['E2'], []), page(2), noEmit)
+      await session.ask(fakeClient(['The gradient points uphill.'], []), { page: 1, questions: [q('What is a gradient?')] }, noEmit)
+      await session.ask(fakeClient(['Momentum keeps part of the last step.'], []), { page: 2, questions: [q('What is momentum?')] }, noEmit)
+      return { session, pdf }
+    }
+
+    /** Stands for an embedding model: a text's vector says how often it holds each of two words. */
+    const model = (sent: string[][] = []): Embedder => ({
+      embed: async (texts) => (sent.push(texts), texts.map((text) => ['gradient', 'momentum'].map((word) => text.toLowerCase().split(word).length - 1))),
+    })
+    /** The settings name the embedding model `embed-a` of profile `one`; the profiles in `open` can be asked. */
+    const lookup = (open: Record<string, Embedder>, current: { profileId: string; profile: string; model: string } | null = { profileId: 'one', profile: 'One', model: 'embed-a' }): Lookup => ({
+      current,
+      open: (profileId) => open[profileId] ?? null,
+    })
+    const records = (pdf: string): Array<{ type?: string; of?: string; set?: string; embedders?: unknown }> =>
+      readFileSync(storePathFor(pdf), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+
+    it('lets the model read what was asked under another page', async () => {
+      const { session } = await asked()
+      const seen: SeenRequest[] = []
+      const events: StreamEvent[] = []
+      const answered = await session.ask(fakeClient([{ use: 'page_questions', input: { page: 1 } }, 'A'], seen), { page: 2, questions: [q('Q')] }, (e) => events.push(e))
+      expect(answered.ok).toBe(true)
+      expect(lastResult(seen[1])).toEqual({
+        type: 'tool_result',
+        tool_use_id: 'call-page_questions',
+        content: '第 1 页的问答，全文共 58 个字符：\n\n【提问】\nWhat is a gradient?\n\n【回答】\nThe gradient points uphill.',
+      })
+      expect(events).toContainEqual({ lane: 'branch', page: 2, kind: 'action', action: { kind: 'asked-read', detail: '1' } })
+      // A stretch of it, and a page with nothing.
+      await session.ask(fakeClient([{ many: [{ name: 'page_questions', input: { page: 1, offset: 5, length: 4 } }, { name: 'page_questions', input: { page: 9 } }, { name: 'page_questions', input: {} }] }, 'A'], seen), { page: 2, questions: [q('Q')] }, noEmit)
+      const results = seen.at(-1)!.messages.at(-1)!.content as Result[]
+      expect(results[0].content).toBe('第 1 页的问答共 58 个字符，以下是位置 5 到 9 的部分：\n\nWhat\n\n（后面还有：用 offset=9 接着读。）')
+      expect(results[1].content).toBe('第 9 页下没有问答。有问答的页：1、2。')
+      expect(results[2]).toMatchObject({ is_error: true })
+    })
+
+    it('finds by the words when there is no embedding model, and writes no vectors', async () => {
+      const { session, pdf } = await asked()
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient([{ use: 'page_questions', input: { query: 'momentum' } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
+      expect(lastResult(seen[1]).content).toBe(
+        '找到 1 处，最相关的在前。这里只有开头，要看全文就用 page、offset 和 length 读取。\n\n1. 第 2 页，位置 0，长度 66\n   问：What is momentum?\n   答：Momentum keeps part of the last step.',
+      )
+      expect(records(pdf).some((r) => r.type === 'vector' || r.embedders)).toBe(false)
+    })
+
+    it('works out the vectors after an answer, and finds by them', async () => {
+      const sent: string[][] = []
+      const { session, pdf } = await asked({ lookup: lookup({ one: model(sent) }) })
+      await vi.waitFor(() => expect(sent.flat()).toHaveLength(2))
+      expect(sent.flat()).toEqual(['问：What is a gradient?\n\n答：The gradient points uphill.', '问：What is momentum?\n\n答：Momentum keeps part of the last step.'])
+      // They stand in the context file, whose header says which model they are of.
+      expect(records(pdf)[0]).toMatchObject({ type: 'header', embedders: [{ key: 'e1', profileId: 'one', profile: 'One', model: 'embed-a' }] })
+      expect(records(pdf).filter((r) => r.type === 'vector').map((r) => r.set)).toEqual(['e1', 'e1'])
+      // Nothing else of the file changed for it.
+      expect(loadStore(storePathFor(pdf)).lines).toHaveLength(9)
+
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient([{ use: 'page_questions', input: { query: 'gradient, mostly' } }, 'A'], seen), { page: 2, questions: [q('Q')] }, noEmit)
+      // Only the query was sent: the vectors of the answers were there.
+      expect(sent).toContainEqual(['gradient, mostly'])
+      expect(sent.flat().filter((text) => text.includes('What is a gradient?'))).toHaveLength(1)
+      const found = String(lastResult(seen[1]).content)
+      expect(found.indexOf('第 1 页')).toBeGreaterThan(0)
+      expect(found.indexOf('第 1 页')).toBeLessThan(found.indexOf('第 2 页'))
+      // Within one page.
+      await session.ask(fakeClient([{ use: 'page_questions', input: { query: 'gradient', page: 2 } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
+      expect(String(lastResult(seen.at(-1)!).content)).not.toContain('第 1 页')
+    })
+
+    it('works out the vectors a document lacks as soon as it is opened, and again when asked to', async () => {
+      const { session, pdf } = await asked()
+      await session.close()
+      const sent: string[][] = []
+      let now: Lookup = lookup({}, null)
+      const again = Session.open(pdf, config({ get lookup() { return now } }))
+      // No embedding model is chosen: nothing happens.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(again.session.vectorSets().sets).toEqual([])
+      // One is chosen while the document is open.
+      now = lookup({ one: model(sent) })
+      again.session.syncVectors()
+      await vi.waitFor(() => expect(again.session.vectorSets().sets).toMatchObject([{ key: 'e1', count: 2, total: 2 }]))
+      await again.session.close()
+
+      // Opened with a model chosen, and with an answer that has no vector yet.
+      const more = Session.open(pdf, config({ lookup: lookup({}, null) }))
+      await more.session.ask(fakeClient(['A third answer.'], []), { page: 1, questions: [q('Q3')] }, noEmit)
+      await more.session.close()
+      const opened = Session.open(pdf, config({ lookup: lookup({ one: model(sent) }) }))
+      await vi.waitFor(() => expect(opened.session.vectorSets().sets).toMatchObject([{ key: 'e1', count: 3, total: 3 }]))
+      expect(sent.flat()).toHaveLength(3)
+    })
+
+    it('goes on with the model a document has vectors of, whatever the settings name since', async () => {
+      const first: string[][] = []
+      const second: string[][] = []
+      const { session, pdf } = await asked({ lookup: lookup({ one: model(first) }) })
+      await vi.waitFor(() => expect(first.flat()).toHaveLength(2))
+      await session.close()
+
+      const now = lookup({ one: model(first), two: model(second) }, { profileId: 'two', profile: 'Two', model: 'embed-b' })
+      const again = Session.open(pdf, config({ lookup: now }))
+      expect(again.result.state.lostEmbedder).toBeUndefined()
+      const seen: SeenRequest[] = []
+      await again.session.ask(fakeClient([{ use: 'page_questions', input: { query: 'momentum' } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
+      expect(first).toContainEqual(['momentum'])
+      expect(second).toEqual([])
+      expect(String(lastResult(seen[1]).content).indexOf('第 2 页')).toBeLessThan(String(lastResult(seen[1]).content).indexOf('第 1 页'))
+    })
+
+    it('says so when that model can no longer be asked, and begins another set with the one chosen now once the reader agrees', async () => {
+      const first: string[][] = []
+      const second: string[][] = []
+      const { session, pdf } = await asked({ lookup: lookup({ one: model(first) }) })
+      await vi.waitFor(() => expect(first.flat()).toHaveLength(2))
+      await session.close()
+
+      // The profile is gone.
+      const now = lookup({ two: model(second) }, { profileId: 'two', profile: 'Two', model: 'embed-b' })
+      const again = Session.open(pdf, config({ lookup: now }))
+      expect(again.result.state.lostEmbedder).toEqual({ profile: 'One', model: 'embed-a' })
+      // Until then: by the words, and nothing is worked out.
+      const seen: SeenRequest[] = []
+      await again.session.ask(fakeClient([{ use: 'page_questions', input: { query: 'momentum' } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
+      expect(String(lastResult(seen[1]).content).startsWith('找到 1 处')).toBe(true)
+      expect(second).toEqual([])
+
+      const renewed = again.session.renewVectors()
+      expect(renewed.ok && renewed.value.lostEmbedder).toBeUndefined()
+      await vi.waitFor(() => expect(second.flat()).toHaveLength(3))
+      await again.session.close()
+      // The set of the model that is gone stays beside the new one.
+      const reopened = loadStore(storePathFor(pdf))
+      expect(reopened.header?.embedders).toEqual([
+        { key: 'e1', profileId: 'one', profile: 'One', model: 'embed-a' },
+        { key: 'e2', profileId: 'two', profile: 'Two', model: 'embed-b' },
+      ])
+      expect([...reopened.vectors].map(([key, set]) => [key, set.size])).toEqual([['e1', 2], ['e2', 3]])
+      // With no embedding model chosen there is nothing to say.
+      expect(Session.open(pdf, config({ lookup: lookup({}, null) })).result.state.lostEmbedder).toBeUndefined()
+    })
+
+    it('searches by the set of the model chosen now when the document has one, and lets sets be looked at and deleted', async () => {
+      const first: string[][] = []
+      const second: string[][] = []
+      const one = lookup({ one: model(first), two: model(second) })
+      const two = lookup({ one: model(first), two: model(second) }, { profileId: 'two', profile: 'Two', model: 'embed-b' })
+      let now = one
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config({ get lookup() { return now } }))
+      await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+      await session.ask(fakeClient(['The gradient points uphill.'], []), { page: 1, questions: [q('What is a gradient?')] }, noEmit)
+      await vi.waitFor(() => expect(first.flat()).toHaveLength(1))
+      expect(session.vectorSets()).toEqual({
+        chosen: { profile: 'One', model: 'embed-a' },
+        sets: [{ key: 'e1', profile: 'One', model: 'embed-a', count: 1, total: 1, usable: true, inUse: true, chosen: true }],
+      })
+
+      expect(session.state().otherEmbedder).toBeUndefined()
+      // Another model is chosen: the set there goes on being used until one is begun for the new model, and the reader is asked.
+      now = two
+      expect(session.vectorSets().sets).toMatchObject([{ key: 'e1', inUse: true, chosen: false }])
+      expect(session.state().otherEmbedder).toEqual({ has: { profile: 'One', model: 'embed-a' }, chosen: { profile: 'Two', model: 'embed-b' } })
+      // Their no is kept in the file: they are not asked about this model again, here or when the document is opened again.
+      const keptAs = session.keepVectors()
+      expect(keptAs.ok && keptAs.value.otherEmbedder).toBeUndefined()
+      expect(second).toEqual([])
+      expect(loadStore(storePathFor(pdf)).header?.embedderDeclined).toEqual({ profileId: 'two', model: 'embed-b' })
+      expect(loadStore(storePathFor(pdf)).vectors.get('e1')?.size).toBe(1)
+      expect(Session.open(pdf, config({ lookup: two })).result.state.otherEmbedder).toBeUndefined()
+      // They can still have the set made.
+      expect(session.renewVectors().ok).toBe(true)
+      await vi.waitFor(() => expect(second.flat()).toHaveLength(1))
+      expect(session.vectorSets().sets).toMatchObject([{ key: 'e1', count: 1, inUse: false }, { key: 'e2', model: 'embed-b', count: 1, inUse: true, chosen: true }])
+      expect(session.state().otherEmbedder).toBeUndefined()
+      // Asked for again, nothing is begun twice.
+      expect(session.renewVectors().ok).toBe(true)
+      expect(session.vectorSets().sets).toHaveLength(2)
+
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient([{ use: 'page_questions', input: { query: 'gradient' } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
+      expect(second).toContainEqual(['gradient'])
+      expect(first).not.toContainEqual(['gradient'])
+
+      // Deleted, a set is gone from the file, and the other is used again.
+      const left = session.removeVectors('e2')
+      expect(left.ok && left.value.sets).toMatchObject([{ key: 'e1', inUse: true }])
+      await session.close()
+      const kept = loadStore(storePathFor(pdf))
+      expect(kept.header?.embedders).toEqual([{ key: 'e1', profileId: 'one', profile: 'One', model: 'embed-a' }])
+      expect([...kept.vectors.keys()]).toEqual(['e1'])
+      expect(readFileSync(storePathFor(pdf), 'utf8')).not.toContain('"set":"e2"')
+    })
+
+    it('finds by the words when the embedding model fails, and says so', async () => {
+      const { session } = await asked({ lookup: lookup({ one: { embed: async () => Promise.reject(new Error('no such model')) } }) })
+      const seen: SeenRequest[] = []
+      await session.ask(fakeClient([{ use: 'page_questions', input: { query: 'momentum' } }, 'A'], seen), { page: 1, questions: [q('Q')] }, noEmit)
+      const found = String(lastResult(seen[1]).content)
+      expect(found.startsWith('找到 1 处')).toBe(true)
+      expect(found).toContain('按含义查找没有成功')
+      expect(found).toContain('no such model')
+    })
+  })
+
   describe('notes', () => {
     type Result = { tool_use_id: string; is_error?: boolean; content: unknown }
     const lastResults = (request: SeenRequest): Result[] => request.messages[request.messages.length - 1].content as Result[]
@@ -1271,7 +1489,7 @@ describe('Session', () => {
       const opened = Session.open(pdf, config())
       expect(opened.result.notes).toBe('# 我的笔记\n')
       await opened.session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
-      expect((seen[0].tools ?? []).map((t) => t.name)).toEqual(['view_page', 'notes'])
+      expect((seen[0].tools ?? []).map((t) => t.name)).toEqual(['view_page', 'page_questions', 'notes'])
     })
 
     it('lets the model read, add to and change the notes, and tells the interface', async () => {

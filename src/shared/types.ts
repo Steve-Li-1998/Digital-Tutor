@@ -20,6 +20,16 @@ export interface StoreHeader {
   request: Record<string, unknown>
   pdf: { sha256: string; pages: number }
   createdAt: string
+  /**
+   * The embedding models this file has vectors of. Left out: it has none. Vectors of two models cannot be
+   * compared, so each model has a set of its own, and every vector says which set it is in.
+   */
+  embedders?: StoreEmbedder[]
+  /**
+   * The embedding model the reader was last asked about and did not want a set of: chosen in the settings while
+   * the file had vectors of another. They are not asked about it again.
+   */
+  embedderDeclined?: { profileId: string; model: string }
 }
 
 /**
@@ -34,6 +44,55 @@ export interface StoreHead {
   /** Id of the last message of the thread, or of the page's explanation when the thread is empty. */
   leaf: string
   at: string
+}
+
+/**
+ * An embedding model a file has vectors of: the profile whose endpoint has it, by id and by the name it had,
+ * and the model. `key` names its set of vectors within the file.
+ */
+export interface StoreEmbedder {
+  key: string
+  profileId: string
+  profile: string
+  model: string
+}
+
+/**
+ * The vector of an answer with its questions, or of a question nothing was answered to: what a search by
+ * meaning compares. `of`: the first line of the answer, or the question. Worked out from those lines, so it
+ * goes when they are deleted and can be worked out again.
+ */
+export interface StoreVector {
+  type: 'vector'
+  of: string
+  /** The `key` of the embedding model it was made with. */
+  set: string
+  /** The vector at length one, each number as a signed byte, in base64. A number is its byte times `scale`. */
+  vector: string
+  scale: number
+}
+
+/** One set of vectors a document has, as the settings show it. */
+export interface VectorSet {
+  key: string
+  /** The profile, by the name it had when the set was begun, and the embedding model. */
+  profile: string
+  model: string
+  /** How many vectors it holds, and how many questions and answers there are to have one. */
+  count: number
+  total: number
+  /** The model can still be asked: its profile is there and has embedding models. */
+  usable: boolean
+  /** It is the set searches go by now. */
+  inUse: boolean
+  /** It is of the embedding model chosen in the settings. */
+  chosen: boolean
+}
+
+/** The sets of vectors a document has, and the embedding model the settings name, if they name one. */
+export interface VectorSets {
+  sets: VectorSet[]
+  chosen: { profile: string; model: string } | null
 }
 
 /** The pages the reader wants left out of generation. The last of these records counts. */
@@ -142,8 +201,11 @@ export interface NotesChange {
 
 /** One use of a tool, as the interface names it. `notes-kept`: a change of the notes that was not made. */
 export interface ToolAction {
-  kind: 'page' | 'search' | 'fetch' | 'notes-read' | 'notes-write' | 'notes-kept' | 'time'
-  /** The page number, the search words, or the address; empty for the notes and the clock. */
+  kind: 'page' | 'search' | 'fetch' | 'notes-read' | 'notes-write' | 'notes-kept' | 'time' | 'asked-read' | 'asked-search'
+  /**
+   * The page number, the search words, or the address; empty for the notes and the clock. `asked-read`: the page
+   * whose questions and answers were read; `asked-search`: what was looked for among them.
+   */
   detail: string
 }
 
@@ -231,6 +293,22 @@ export interface DocState {
   /** The pages generation leaves out, as long as they have no explanation. */
   skipped: number[]
   branches: Record<number, QaView[]>
+  /**
+   * Set when the vectors of this document's questions and answers cannot be used: they were made with an
+   * embedding model of a profile that is gone or has no such models any more. Names that profile and model.
+   */
+  lostEmbedder?: { profile: string; model: string }
+  /**
+   * Set when the settings name another embedding model than the one this document's vectors are of, and the
+   * reader has not said yet whether a set of that one is to be made. `has`: the set searches go by now.
+   */
+  otherEmbedder?: { has: { profile: string; model: string }; chosen: { profile: string; model: string } }
+}
+
+/** What a window is told of its document's vectors: the two notices of `DocState`, each null when there is nothing to say. */
+export interface VectorNotices {
+  lostEmbedder: NonNullable<DocState['lostEmbedder']> | null
+  otherEmbedder: NonNullable<DocState['otherEmbedder']> | null
 }
 
 export interface OpenResult {
@@ -397,6 +475,17 @@ export interface TranslationSettings {
   model: string
 }
 
+/**
+ * What the questions and answers of other pages are searched with when the model looks something up in them.
+ * A search by meaning needs an embedding model, which is not one of those that write the explanations.
+ */
+export interface LookupSettings {
+  /** The profile whose endpoint has the embedding model. Empty: none, and the search goes by the words alone. */
+  profileId: string
+  /** The embedding model. Empty: none either. */
+  model: string
+}
+
 export interface Settings {
   profiles: ApiProfile[]
   activeProfileId: string
@@ -417,6 +506,7 @@ export interface Settings {
   web: WebSettings
   mineru: MinerUSettings
   translation: TranslationSettings
+  lookup: LookupSettings
 }
 
 export interface SettingsView extends Settings {
@@ -516,6 +606,14 @@ export interface TutorApi {
   openDocument(pdfPath: string): Promise<ApiResult<OpenResult>>
   /** Moves the existing context file aside and starts a fresh one. */
   resetDocument(): Promise<ApiResult<DocState>>
+  /** Begins a set of vectors for this document with the embedding model chosen in the settings; the sets there are stay. */
+  renewVectors(): Promise<ApiResult<DocState>>
+  /** The reader's no to a set of the embedding model chosen in the settings: the document goes on with the set it has, and is not asked again. */
+  keepVectors(): Promise<ApiResult<DocState>>
+  /** The sets of vectors the document in this window has, and whether an embedding model is chosen to begin another with. */
+  vectorSets(): Promise<ApiResult<VectorSets>>
+  /** Deletes one set of vectors from the document in this window. Answers with the sets that are left. */
+  removeVectors(key: string): Promise<ApiResult<VectorSets>>
   /** Converts a context file of an earlier format to the one this app writes. The file as it was is kept beside it. */
   convertDocument(): Promise<ApiResult<DocState>>
   generatePage(args: { page: number; total: number; imageBase64: string }): Promise<ApiResult<PageView>>
@@ -555,8 +653,8 @@ export interface TutorApi {
   /** A saved key, for the reader to look at in the settings. Null: none is saved. */
   revealKey(of: { profile: string } | { search: SearchProvider } | { service: 'mineru' | 'mineru-local' }): Promise<string | null>
   saveSettings(draft: SettingsDraft): Promise<ApiResult<SettingsView>>
-  /** Asks the profile's endpoint which models it offers. */
-  listModels(profileId: string): Promise<ApiResult<ModelInfo[]>>
+  /** Asks the profile's endpoint which models it offers. `embedding`: those that turn text into vectors, where the API can tell. */
+  listModels(profileId: string, kind?: 'text' | 'embedding'): Promise<ApiResult<ModelInfo[]>>
   /** Makes a profile the active one and sets the model it uses. */
   selectModel(args: { profileId: string; model: string; effort?: Effort; effortEnabled?: boolean }): Promise<ApiResult<SettingsView>>
   /** Token usage recorded on this computer, summed per day and model. */
@@ -590,5 +688,7 @@ export interface TutorApi {
   onRenderPage(render: (page: number) => Promise<string | null>): () => void
   /** Called when the settings were changed from another window. */
   onSettingsChanged(listener: (view: SettingsView) => void): () => void
+  /** Told whenever what there is to say of this window's document's vectors may have changed. */
+  onVectorNotices(listener: (notices: VectorNotices) => void): () => void
   onStream(listener: (event: StreamEvent) => void): () => void
 }

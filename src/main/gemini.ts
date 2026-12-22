@@ -234,14 +234,14 @@ export async function streamInteraction(client: GoogleGenAI, args: GeminiArgs): 
   return { raw, reply: readReply('gemini-interactions', raw) }
 }
 
-/** The models the endpoint lists that write text. */
-export async function listModels(client: GoogleGenAI): Promise<ModelInfo[]> {
+/** The models the endpoint lists that write text, or those that turn text into vectors. */
+export async function listModels(client: GoogleGenAI, kind: 'text' | 'embedding' = 'text'): Promise<ModelInfo[]> {
   const models: ModelInfo[] = []
   try {
     for await (const model of await client.models.list({ config: { pageSize: 1000 } })) {
       if (!model.name) continue
-      // Models for embeddings, pictures and the like are listed too: they say they do not generate content.
-      if (model.supportedActions && !model.supportedActions.includes('generateContent')) continue
+      // Models for embeddings, pictures and the like are listed too: each says what it can be asked to do.
+      if (model.supportedActions && !model.supportedActions.includes(kind === 'embedding' ? 'embedContent' : 'generateContent')) continue
       const id = model.name.replace(/^models\//, '')
       models.push({ id, name: model.displayName || id })
     }
@@ -249,4 +249,14 @@ export async function listModels(client: GoogleGenAI): Promise<ModelInfo[]> {
     throw failure(error)
   }
   return models.sort((a, b) => a.id.localeCompare(b.id))
+}
+
+/** Turns texts into vectors, one for each, in their order. */
+export async function embedTexts(client: GoogleGenAI, model: string, texts: string[], signal: AbortSignal): Promise<number[][]> {
+  try {
+    const response = await client.models.embedContent({ model, contents: texts, config: { abortSignal: signal } })
+    return (response.embeddings ?? []).map((embedding) => embedding.values ?? [])
+  } catch (error) {
+    throw failure(error)
+  }
 }

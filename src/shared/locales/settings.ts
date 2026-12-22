@@ -76,6 +76,26 @@ export const en: Dictionary = {
   '翻译每一页是一个单独的请求，可以交给便宜的模型。留空则用这组配置自己的模型。修改只影响之后翻译的页。':
     'Each page is translated in a request of its own, so a cheaper model can do it. Leave empty to use the model this profile has. A change only affects pages translated from now on.',
   '用讲解正在用的那组配置和模型来翻译。': 'Pages are translated with the profile and model the explanations are written with.',
+  问答查找: 'Looking up earlier questions',
+  '回答问题时，模型可以查看你在其他页下问过的问题和当时的回答，也可以按内容查找。选了嵌入模型就按含义查找，没有选就按关键词查找。':
+    'While answering, the model can read what you asked under other pages and the answers you got, and search them. With an embedding model it searches by meaning, without one by keywords.',
+  嵌入模型所在的配置: 'Profile with the embedding model',
+  '不用，按关键词查找': 'None: search by keywords',
+  嵌入模型: 'Embedding model',
+  '填这组配置的接口提供的嵌入模型，不是写讲解的模型；留空则按关键词查找。问答的文字会发给它来计算向量，向量和问答保存在同一个记录文件里。已经有向量的课件会继续用原来的那一套，直到你为它用新的模型再建一套。':
+    'An embedding model this profile’s endpoint offers, not a model that writes explanations. Leave empty to search by keywords. The text of your questions and their answers is sent to it to work out vectors, which are kept in the same record file as the questions. Slides that have vectors already go on with the set they have, until you have another set made for them with the new model.',
+  当前课件的向量: 'Vectors of the slides open here',
+  刷新: 'Refresh',
+  '这份课件还没有向量。': 'These slides have no vectors yet.',
+  '{count} / {total} 条问答': '{count} of {total} questions and answers',
+  查找时在用: 'used for searching',
+  配置不可用: 'profile not available',
+  删除这一套: 'Delete this set',
+  '用已保存的嵌入模型 {model} 建一套': 'Make a set with the saved embedding model {model}',
+  '向量保存在这份课件的记录文件里，一个嵌入模型一套。查找时用设置里所选模型的那一套；课件没有那一套时，用最新的一套还能用的。删除向量不影响问答本身，建立和删除都立即生效，不用点保存。':
+    'The vectors are kept in the record file of these slides, one set for each embedding model. A search goes by the set of the model chosen in the settings, and where the slides have none of it, by the newest set that can still be used. Deleting vectors leaves the questions and answers as they are. Making and deleting a set takes effect at once, without saving.',
+  'Anthropic 类型的配置和填了完整 URL 的配置没有嵌入接口，不在可选之列。':
+    'Profiles of the Anthropic type and profiles with a full URL have no embedding endpoint, so they are not listed.',
   解析服务: 'Analysis by',
   'MinerU 云端': 'MinerU’s hosted service',
   '本机的 MinerU 服务': 'A MinerU service of your own',
@@ -292,6 +312,26 @@ export const de: Dictionary = {
   '翻译每一页是一个单独的请求，可以交给便宜的模型。留空则用这组配置自己的模型。修改只影响之后翻译的页。':
     'Jede Seite wird in einer eigenen Anfrage übersetzt, das kann also ein günstigeres Modell übernehmen. Leer lassen, um das Modell dieses Profils zu verwenden. Eine Änderung wirkt nur auf Seiten, die danach übersetzt werden.',
   '用讲解正在用的那组配置和模型来翻译。': 'Seiten werden mit dem Profil und dem Modell übersetzt, mit denen die Erklärungen geschrieben werden.',
+  问答查找: 'Frühere Fragen nachschlagen',
+  '回答问题时，模型可以查看你在其他页下问过的问题和当时的回答，也可以按内容查找。选了嵌入模型就按含义查找，没有选就按关键词查找。':
+    'Beim Antworten kann das Modell lesen, was Sie zu anderen Seiten gefragt haben und welche Antworten Sie bekamen, und darin suchen. Mit einem Embedding-Modell sucht es nach der Bedeutung, ohne eines nach Stichwörtern.',
+  嵌入模型所在的配置: 'Profil mit dem Embedding-Modell',
+  '不用，按关键词查找': 'Keines: nach Stichwörtern suchen',
+  嵌入模型: 'Embedding-Modell',
+  '填这组配置的接口提供的嵌入模型，不是写讲解的模型；留空则按关键词查找。问答的文字会发给它来计算向量，向量和问答保存在同一个记录文件里。已经有向量的课件会继续用原来的那一套，直到你为它用新的模型再建一套。':
+    'Ein Embedding-Modell, das der Endpunkt dieses Profils anbietet, kein Modell, das Erklärungen schreibt. Leer lassen, um nach Stichwörtern zu suchen. Der Text Ihrer Fragen und der Antworten wird an dieses Modell geschickt, um Vektoren zu berechnen; sie stehen in derselben Aufzeichnungsdatei wie die Fragen. Folien, die schon Vektoren haben, bleiben bei ihrem bisherigen Satz, bis Sie für sie einen weiteren mit dem neuen Modell anlegen lassen.',
+  当前课件的向量: 'Vektoren der hier geöffneten Folien',
+  刷新: 'Aktualisieren',
+  '这份课件还没有向量。': 'Zu diesen Folien gibt es noch keine Vektoren.',
+  '{count} / {total} 条问答': '{count} von {total} Fragen und Antworten',
+  查找时在用: 'wird für die Suche verwendet',
+  配置不可用: 'Profil nicht verfügbar',
+  删除这一套: 'Diesen Satz löschen',
+  '用已保存的嵌入模型 {model} 建一套': 'Einen Satz mit dem gespeicherten Embedding-Modell {model} anlegen',
+  '向量保存在这份课件的记录文件里，一个嵌入模型一套。查找时用设置里所选模型的那一套；课件没有那一套时，用最新的一套还能用的。删除向量不影响问答本身，建立和删除都立即生效，不用点保存。':
+    'Die Vektoren stehen in der Aufzeichnungsdatei dieser Folien, ein Satz je Embedding-Modell. Gesucht wird mit dem Satz des in den Einstellungen gewählten Modells und, wenn die Folien keinen davon haben, mit dem neuesten Satz, der noch verwendbar ist. Das Löschen von Vektoren lässt die Fragen und Antworten unverändert. Anlegen und Löschen wirken sofort, ohne Speichern.',
+  'Anthropic 类型的配置和填了完整 URL 的配置没有嵌入接口，不在可选之列。':
+    'Profile vom Typ Anthropic und Profile mit vollständiger URL haben keinen Endpunkt für Embeddings und stehen deshalb nicht zur Auswahl.',
   解析服务: 'Analyse durch',
   'MinerU 云端': 'Den gehosteten MinerU-Dienst',
   '本机的 MinerU 服务': 'Einen eigenen MinerU-Dienst',

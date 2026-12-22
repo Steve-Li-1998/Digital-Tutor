@@ -647,6 +647,19 @@ export function App() {
     [],
   )
 
+  // Whether the document's vectors can still be used changes with the settings and with its sets of vectors.
+  useEffect(
+    () =>
+      window.tutor.onVectorNotices(({ lostEmbedder, otherEmbedder }) =>
+        setDoc((doc) => {
+          if (!doc) return doc
+          const { lostEmbedder: _lost, otherEmbedder: _other, ...rest } = doc
+          return { ...rest, ...(lostEmbedder ? { lostEmbedder } : {}), ...(otherEmbedder ? { otherEmbedder } : {}) }
+        }),
+      ),
+    [],
+  )
+
   // Ctrl+N (Cmd+N) opens another window.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -749,6 +762,18 @@ export function App() {
       return
     }
     applyState(result.value)
+  }
+
+  // The notices these answer go away by themselves: the window is told what there is to say of the vectors now.
+  // The state that comes back is not taken over, so that pages being explained meanwhile are left alone.
+  const renewVectors = async (): Promise<void> => {
+    const result = await window.tutor.renewVectors()
+    if (!result.ok) setGenError(result.message)
+  }
+
+  const keepVectors = async (): Promise<void> => {
+    const result = await window.tutor.keepVectors()
+    if (!result.ok) setGenError(result.message)
   }
 
   const regenerateAll = async (): Promise<void> => {
@@ -919,6 +944,40 @@ export function App() {
                 {t('转换')}
               </button>
             )}
+          </div>
+        </div>
+      )}
+      {doc?.lostEmbedder && (
+        <div className="notice">
+          <Icon name="alert" size={16} />
+          <div>
+            <p>
+              {t('这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，这组配置现在不能用了。在它恢复之前，问答只能按关键词查找。', doc.lostEmbedder)}
+            </p>
+            <button className="link" onClick={() => void renewVectors()}>
+              {t('用现在的嵌入模型再建一套索引')}
+            </button>
+          </div>
+        </div>
+      )}
+      {doc?.otherEmbedder && (
+        <div className="notice">
+          <Icon name="alert" size={16} />
+          <div>
+            <p>
+              {t('这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，设置里现在选的是“{chosenProfile}”的 {chosenModel}。要用现在选的模型再建一套吗？建好之前和不建的话，都继续用原来的那一套。', {
+                profile: doc.otherEmbedder.has.profile,
+                model: doc.otherEmbedder.has.model,
+                chosenProfile: doc.otherEmbedder.chosen.profile,
+                chosenModel: doc.otherEmbedder.chosen.model,
+              })}
+            </p>
+            <button className="link" onClick={() => void renewVectors()}>
+              {t('再建一套')}
+            </button>{' '}
+            <button className="link" onClick={() => void keepVectors()}>
+              {t('继续用原来的')}
+            </button>
           </div>
         </div>
       )}

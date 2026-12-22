@@ -23,6 +23,13 @@ export const en: Dictionary = {
     'These explanations are in the format of an earlier version and are read-only for now. Once converted to the new format they can be continued; the file as it was is kept in the folder "old" beside the records of the slides. After that, earlier versions of Digital Tutor can only view it.',
   '这份讲解的格式太旧，无法转换，只能查看。': 'The format of these explanations is too old to be converted: they can only be viewed.',
   转换: 'Convert',
+  '这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，这组配置现在不能用了。在它恢复之前，问答只能按关键词查找。':
+    'The questions and answers of these slides were indexed with the embedding model {model} of the profile “{profile}”, which can no longer be used. Until it can, they are searched by keywords only.',
+  '用现在的嵌入模型再建一套索引': 'Make another index with the embedding model chosen now',
+  '这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，设置里现在选的是“{chosenProfile}”的 {chosenModel}。要用现在选的模型再建一套吗？建好之前和不建的话，都继续用原来的那一套。':
+    'The questions and answers of these slides were indexed with the embedding model {model} of the profile “{profile}”; the settings now name {chosenModel} of “{chosenProfile}”. Make another index with the model chosen now? Until it is there, and if you make none, the index they have goes on being used.',
+  再建一套: 'Make another',
+  继续用原来的: 'Keep the one they have',
   '转换没有成功，文件没有改动：{message}': 'The conversion did not work, and the file has not been changed: {message}',
   '课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。':
     'The PDF was changed after its explanations were written, so they may no longer match it. It is read-only for now.',
@@ -124,6 +131,13 @@ export const de: Dictionary = {
     'Diese Erklärungen haben das Format einer früheren Version und sind vorerst schreibgeschützt. Nach der Umwandlung in das neue Format können sie fortgesetzt werden; die Datei im bisherigen Zustand bleibt im Ordner „old“ bei den Aufzeichnungen zu den Folien erhalten. Frühere Versionen von Digital Tutor können sie danach nur noch anzeigen.',
   '这份讲解的格式太旧，无法转换，只能查看。': 'Das Format dieser Erklärungen ist zu alt, um umgewandelt zu werden: Sie können nur angezeigt werden.',
   转换: 'Umwandeln',
+  '这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，这组配置现在不能用了。在它恢复之前，问答只能按关键词查找。':
+    'Die Fragen und Antworten zu diesen Folien wurden mit dem Embedding-Modell {model} des Profils „{profile}“ indexiert, das nicht mehr verwendet werden kann. Bis es wieder geht, wird in ihnen nur nach Stichwörtern gesucht.',
+  '用现在的嵌入模型再建一套索引': 'Mit dem jetzt gewählten Embedding-Modell einen weiteren Index anlegen',
+  '这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，设置里现在选的是“{chosenProfile}”的 {chosenModel}。要用现在选的模型再建一套吗？建好之前和不建的话，都继续用原来的那一套。':
+    'Die Fragen und Antworten zu diesen Folien wurden mit dem Embedding-Modell {model} des Profils „{profile}“ indexiert; in den Einstellungen ist jetzt {chosenModel} von „{chosenProfile}“ gewählt. Einen weiteren Index mit dem jetzt gewählten Modell anlegen? Bis er fertig ist, und wenn Sie keinen anlegen, wird weiter der bisherige verwendet.',
+  再建一套: 'Weiteren anlegen',
+  继续用原来的: 'Den bisherigen behalten',
   '转换没有成功，文件没有改动：{message}': 'Die Umwandlung ist nicht gelungen, die Datei wurde nicht verändert: {message}',
   '课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。':
     'Das PDF wurde geändert, nachdem die Erklärungen erstellt wurden; sie passen möglicherweise nicht mehr dazu. Es ist vorerst schreibgeschützt.',

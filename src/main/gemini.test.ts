@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { StoreLine } from '../shared/types'
 import { classifyError } from './claude'
-import { interactionRequest, listModels, makeGemini, streamInteraction, toInteractionInput, type GeminiArgs } from './gemini'
+import { embedTexts, interactionRequest, listModels, makeGemini, streamInteraction, toInteractionInput, type GeminiArgs } from './gemini'
 import { Stopped, readReply } from './replies'
 
 let seq = 0
@@ -236,5 +236,31 @@ describe('listModels', () => {
     })
     expect(await listModels(makeGemini({ urlMode: 'base', url: '' }, 'KEY', fetcher))).toEqual([{ id: 'gemini-a', name: 'gemini-a' }, { id: 'gemini-b', name: 'Gemini B' }])
     expect(asked[0].url).toContain('https://generativelanguage.googleapis.com/v1/models')
+  })
+})
+
+describe('embedding with Gemini', () => {
+  it('lists the models that turn text into vectors when asked for those', async () => {
+    const { fetcher } = endpoint([], 200, {
+      models: [
+        { name: 'models/gemini-b', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/embed-1', displayName: 'Embedding', supportedGenerationMethods: ['embedContent'] },
+      ],
+    })
+    expect(await listModels(makeGemini({ urlMode: 'base', url: '' }, 'KEY', fetcher), 'embedding')).toEqual([{ id: 'embed-1', name: 'Embedding' }])
+  })
+
+  it('gives one vector for each text, in their order', async () => {
+    const asked: Array<{ url: string; body: { requests?: Array<{ content?: { parts?: Array<{ text?: string }> } }> } }> = []
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      asked.push({ url: request.url, body: JSON.parse(await request.text()) })
+      return new Response(JSON.stringify({ embeddings: [{ values: [1, 0] }, { values: [0, 1] }] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch
+    const vectors = await embedTexts(makeGemini({ urlMode: 'base', url: '' }, 'KEY', fetcher), 'embed-1', ['a', 'b'], new AbortController().signal)
+    expect(vectors).toEqual([[1, 0], [0, 1]])
+    expect(asked).toHaveLength(1)
+    expect(asked[0].url).toContain('models/embed-1:batchEmbedContents')
+    expect(asked[0].body.requests?.map((r) => r.content?.parts?.[0]?.text)).toEqual(['a', 'b'])
   })
 })

@@ -1,0 +1,210 @@
+import type { StoreLine } from '../shared/types'
+import { isAssistant, toDisplay } from './claude'
+import { roleOf } from './store'
+
+// What was asked under the pages, as the model can look it up. A page's questions and answers are one text:
+// every question and every answer there is, also those another version took the place of, in the order they
+// were written. A place in it is a page and a position within that text, so nothing has to be remembered
+// between two calls of the tool.
+
+/** A question, or all the model said in one reply. */
+export interface Entry {
+  /** A question: its line. An answer: the first line of the reply. */
+  id: string
+  role: 'question' | 'answer'
+  text: string
+  /** An answer: the questions it answers, the one asked last at the end. Several when more was asked meanwhile. */
+  asked: string[]
+}
+
+const isQuestion = (line: StoreLine): boolean => roleOf(line) === 'user' && !line.meta.step
+
+/** The pages something was asked under, in page order. */
+export function askedPages(lines: StoreLine[]): number[] {
+  const pages = new Set<number>()
+  for (const line of lines) if (line.meta.lane === 'branch' && line.meta.page !== null && isQuestion(line)) pages.add(line.meta.page)
+  return [...pages].sort((a, b) => a - b)
+}
+
+/** The questions and answers of a page in the order they were written. What the tools did is left out. */
+export function entriesOf(lines: StoreLine[], page: number): Entry[] {
+  const mine = lines.filter((l) => l.meta.lane === 'branch' && l.meta.page === page)
+  const byId = new Map(mine.map((l) => [l.id, l]))
+  const entries: Entry[] = []
+  /** By line: the answer it is part of. */
+  const part = new Map<string, Entry>()
+  for (const line of mine) {
+    if (isQuestion(line)) {
+      const view = toDisplay(line)
+      const images = view.images?.length ? `（附了 ${view.images.length} 张图片）` : ''
+      entries.push({ id: line.id, role: 'question', text: [view.text.trim(), images].filter(Boolean).join('\n'), asked: [] })
+      continue
+    }
+    const parent = line.parent ? byId.get(line.parent) : undefined
+    // A reply is the messages that follow one another up to the next question.
+    let entry = parent && !isQuestion(parent) ? part.get(parent.id) : undefined
+    if (!entry) {
+      const asked: string[] = []
+      for (let before = parent; before && isQuestion(before); before = before.parent ? byId.get(before.parent) : undefined) asked.unshift(before.id)
+      entry = { id: line.id, role: 'answer', text: '', asked }
+      entries.push(entry)
+    }
+    part.set(line.id, entry)
+    const text = isAssistant(line) ? toDisplay(line).text.trim() : ''
+    if (text) entry.text += (entry.text ? '\n\n' : '') + text
+    if (line.meta.stopped) entry.text += `${entry.text ? '\n\n' : ''}（这条回答没有写完。）`
+  }
+  return entries.filter((entry) => entry.text)
+}
+
+/** Where an entry stands in the text of its page. */
+export interface Piece {
+  entry: Entry
+  start: number
+  end: number
+}
+
+const short = (text: string, length: number): string => {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > length ? `${line.slice(0, length)}…` : line
+}
+
+/** A page's questions and answers as one text. An answer that does not follow its question says which one it answers. */
+export function pageText(entries: Entry[]): { text: string; pieces: Piece[] } {
+  const byId = new Map(entries.map((e) => [e.id, e]))
+  const pieces: Piece[] = []
+  let text = ''
+  for (const [i, entry] of entries.entries()) {
+    let head = entry.role === 'question' ? '【提问】' : '【回答】'
+    const question = byId.get(entry.asked.at(-1) ?? '')
+    // Another answer to a question asked earlier, written after the thread had gone on.
+    if (entry.role === 'answer' && question && entries[i - 1] !== question) head += `（回答的是前面的提问：“${short(question.text, 40)}”）`
+    const start = text.length
+    text += `${head}\n${entry.text}`
+    pieces.push({ entry, start, end: text.length })
+    text += '\n\n'
+  }
+  return { text: text.trimEnd(), pieces }
+}
+
+/**
+ * What is looked for as one: an answer with the questions it answers, or a question nothing was answered to.
+ * `source` says which document it is from: empty for the one that is open.
+ */
+export interface Unit {
+  source: string
+  id: string
+  page: number
+  /** Where it stands in the text of its page. */
+  offset: number
+  length: number
+  question: string
+  answer: string
+}
+
+/** The units of one page, or of every page when none is given. */
+export function unitsOf(source: string, lines: StoreLine[], page?: number): Unit[] {
+  const units: Unit[] = []
+  for (const each of page === undefined ? askedPages(lines) : [page]) {
+    const entries = entriesOf(lines, each)
+    const { pieces } = pageText(entries)
+    const answered = new Set<string>()
+    for (const [i, piece] of pieces.entries()) {
+      if (piece.entry.role !== 'answer') continue
+      const asked = piece.entry.asked.flatMap((id) => pieces.filter((p) => p.entry.id === id))
+      for (const question of asked) answered.add(question.entry.id)
+      // The questions belong to the place when they stand right before the answer.
+      let first = i
+      for (let k = asked.length - 1; k >= 0 && pieces[first - 1] === asked[k]; k--) first--
+      const offset = pieces[first].start
+      units.push({ source, id: piece.entry.id, page: each, offset, length: piece.end - offset, question: asked.map((q) => q.entry.text).join('\n'), answer: piece.entry.text })
+    }
+    for (const piece of pieces) {
+      if (piece.entry.role !== 'question' || answered.has(piece.entry.id)) continue
+      units.push({ source, id: piece.entry.id, page: each, offset: piece.start, length: piece.end - piece.start, question: piece.entry.text, answer: '' })
+    }
+  }
+  return units
+}
+
+/** A unit as the text that stands for it when it is compared with what is looked for. The question is kept whole first. */
+export function unitText(unit: Unit, limit: number): string {
+  const question = unit.question.slice(0, Math.ceil(limit / 2))
+  const text = unit.answer ? `问：${question}\n\n答：${unit.answer}` : `问：${question}`
+  return text.slice(0, limit)
+}
+
+export interface Scored {
+  unit: Unit
+  score: number
+}
+
+/** One way of finding what a query is about: gives every unit that fits a score, the better the higher. */
+export type Finder = (query: string, units: Unit[], signal: AbortSignal) => Promise<Scored[]>
+
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/
+
+/**
+ * Finds by the words of the query. A word counts when it stands in the text; a longer stretch of Chinese,
+ * Japanese or Korean, which has no spaces between its words, also counts in part when some of its pairs of
+ * characters do.
+ */
+export const byKeywords: Finder = async (query, units) => {
+  const terms = [...new Set(query.toLowerCase().split(/[\s,，。；;、？?！!：:"“”'‘’()（）]+/).filter(Boolean))]
+  if (terms.length === 0) return []
+  return units.flatMap((unit) => {
+    const text = `${unit.question}\n${unit.answer}`.toLowerCase()
+    let score = 0
+    for (const term of terms) {
+      const times = text.split(term).length - 1
+      if (times > 0) score += 1 + Math.min(times, 5) * 0.1
+      else if (term.length >= 3 && CJK.test(term)) {
+        const pairs = Array.from({ length: term.length - 1 }, (_, i) => term.slice(i, i + 2))
+        const found = pairs.filter((pair) => text.includes(pair)).length
+        // One pair alone is too often a word of its own that says nothing.
+        if (found >= 2) score += (found / pairs.length) * 0.6
+      }
+    }
+    return score > 0 ? [{ unit, score: score / terms.length }] : []
+  })
+}
+
+/** How many places a search answers with. */
+export const MAX_HITS = 5
+
+/** The best places for a query, best first. */
+export async function find(finder: Finder, query: string, units: Unit[], signal: AbortSignal, limit = MAX_HITS): Promise<Unit[]> {
+  const scored = await finder(query, units, signal)
+  return scored.sort((a, b) => b.score - a.score).slice(0, limit).map((s) => s.unit)
+}
+
+/** How much of a page's text is handed over when the model does not say, and at most. */
+export const DEFAULT_READ = 6000
+export const MAX_READ = 12000
+
+const listed = (pages: number[]): string => (pages.length ? `有问答的页：${pages.join('、')}。` : '这份课件的各页下都还没有问答。')
+
+/** What a search answers the model with. */
+export function formatFound(units: Unit[], pages: number[], page?: number): string {
+  if (units.length === 0) return `${page === undefined ? '没有找到相关的问答。' : `第 ${page} 页的问答里没有找到相关的内容。`}${listed(pages)}`
+  const places = units.map((unit, i) => {
+    const from = unit.source ? `来源 ${unit.source}，` : ''
+    const lines = [`${i + 1}. ${from}第 ${unit.page} 页，位置 ${unit.offset}，长度 ${unit.length}`]
+    if (unit.question) lines.push(`   问：${short(unit.question, 100)}`)
+    if (unit.answer) lines.push(`   答：${short(unit.answer, 200)}`)
+    return lines.join('\n')
+  })
+  return `找到 ${units.length} 处，最相关的在前。这里只有开头，要看全文就用 page、offset 和 length 读取。\n\n${places.join('\n\n')}`
+}
+
+/** What reading a page answers the model with: the stretch asked for, and how long the whole is. */
+export function formatRead(lines: StoreLine[], page: number, offset?: number, length?: number): string {
+  const { text } = pageText(entriesOf(lines, page))
+  if (!text) return `第 ${page} 页下没有问答。${listed(askedPages(lines))}`
+  const start = Math.min(Math.max(0, Math.trunc(offset ?? 0) || 0), text.length)
+  const wanted = Math.trunc(length ?? DEFAULT_READ) || DEFAULT_READ
+  const end = Math.min(text.length, start + Math.min(MAX_READ, Math.max(1, wanted)))
+  if (start === 0 && end === text.length) return `第 ${page} 页的问答，全文共 ${text.length} 个字符：\n\n${text}`
+  const rest = end < text.length ? `\n\n（后面还有：用 offset=${end} 接着读。）` : ''
+  return `第 ${page} 页的问答共 ${text.length} 个字符，以下是位置 ${start} 到 ${end} 的部分：\n\n${text.slice(start, end)}${rest}`
+}

@@ -446,3 +446,20 @@ describe('the models an OpenAI endpoint lists', () => {
     ])
   })
 })
+
+describe('embedding with an OpenAI endpoint', () => {
+  it('asks for plain numbers and gives the vectors in the order of the texts', async () => {
+    const asked: unknown[] = []
+    const client = {
+      embeddings: {
+        create: async (body: unknown, options: unknown) => {
+          asked.push(body, options)
+          return { data: [{ index: 1, embedding: [0, 1] }, { index: 0, embedding: [1, 0] }] }
+        },
+      },
+    } as unknown as OpenAI
+    const signal = new AbortController().signal
+    expect(await openAiBackend(client, 'openai-chat-completions').embed?.('embed-x', ['a', 'b'], signal)).toEqual([[1, 0], [0, 1]])
+    expect(asked).toEqual([{ model: 'embed-x', input: ['a', 'b'], encoding_format: 'float' }, { signal }])
+  })
+})

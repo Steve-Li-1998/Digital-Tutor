@@ -43,8 +43,9 @@ export function fillPagePrompt(template: string, page: number, total: number, la
   return template.replaceAll('{page}', String(page)).replaceAll('{total}', String(total)).replaceAll('{language}', () => language)
 }
 
-/** Names of the tools: a page of the PDF, the reader's notes, a web search, the text of a web page. */
+/** Names of the tools: a page of the PDF, what was asked under the pages, the reader's notes, a web search, the text of a web page. */
 export const VIEW_PAGE_TOOL = 'view_page'
+export const ASKED_TOOL = 'page_questions'
 
 export const NOTES_TOOL = 'notes'
 export const TIME_TOOL = 'current_time'
@@ -64,6 +65,22 @@ const VIEW_PAGE = {
     type: 'object' as const,
     properties: { page: { type: 'integer' as const, description: '页码，从 1 开始。' } },
     required: ['page'],
+  },
+}
+
+const ASKED = {
+  name: ASKED_TOOL,
+  description:
+    '查看或查找学生在课件各页下提过的问题和当时的回答。对话里只有当前这一页的问答，其他页的不在其中；学生提到以前问过的内容，或眼前的问题可能在别的页问过时，用这个工具。两种用法：给 query，按内容查找，返回最相关的几处，每处有页码、位置、长度和开头的一小段；给 page，读取那一页下问答的文字，较长时只返回一段并说明全长，其余部分用 offset 和 length 接着读。query 和 page 都给时，只在那一页里查找。位置和长度按字符计。同一个问题有过几个版本的回答时，各个版本都在其中。逐页讲解课件时一般不需要它。',
+  input_schema: {
+    type: 'object' as const,
+    properties: {
+      query: { type: 'string' as const, description: '要查找的内容，用一句话或几个词描述。' },
+      page: { type: 'integer' as const, description: '页码，从 1 开始。读取时必填；查找时可不填，不填就在所有页里找。' },
+      offset: { type: 'integer' as const, description: '读取时：从这一页问答文字的哪个位置开始，不填是 0。' },
+      length: { type: 'integer' as const, description: '读取时：读多少个字符，不填时由程序决定；超过程序允许的上限时按上限返回。' },
+    },
+    required: [] as string[],
   },
 }
 
@@ -130,11 +147,11 @@ const FETCH = {
 /**
  * The tools offered with every request. They are not stored with the
  * conversation: each request carries them as the app has them now. The page
- * viewer and the notes are always there; the web tools only when the reader
- * switched them on.
+ * viewer, the questions asked under the pages and the notes are always there;
+ * the web tools only when the reader switched them on.
  */
 export function toolsFor(web: { search: boolean; fetch: boolean; clock?: boolean }): Array<{ name: string; description: string; input_schema: object }> {
-  return [VIEW_PAGE, NOTES, ...(web.clock ? [TIME] : []), ...(web.search ? [SEARCH] : []), ...(web.fetch ? [FETCH] : [])]
+  return [VIEW_PAGE, ASKED, NOTES, ...(web.clock ? [TIME] : []), ...(web.search ? [SEARCH] : []), ...(web.fetch ? [FETCH] : [])]
 }
 
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']

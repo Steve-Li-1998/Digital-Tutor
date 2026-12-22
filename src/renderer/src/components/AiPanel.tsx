@@ -759,6 +759,8 @@ function actionNotes(actions: ToolAction[]): Array<{ icon: string; text: string;
   else if (pages.length) notes.push({ icon: 'book', text: t('查看了第 {pages} 页', { pages: pages.join(t('、')) }) })
   for (const action of actions) {
     if (action.kind === 'time') notes.push({ icon: 'clock', text: t('查询了当前时间') })
+    if (action.kind === 'asked-read') notes.push({ icon: 'book', text: t('查看了第 {page} 页的问答', { page: action.detail }) })
+    if (action.kind === 'asked-search') notes.push({ icon: 'search', text: t('在问答里查找了“{query}”', { query: action.detail }) })
     if (action.kind === 'notes-read') notes.push({ icon: 'pencil', text: t('读取了笔记') })
     if (action.kind === 'notes-write') notes.push({ icon: 'pencil', text: t('修改了笔记') })
     if (action.kind === 'notes-kept') notes.push({ icon: 'pencil', text: t('笔记没有修改') })

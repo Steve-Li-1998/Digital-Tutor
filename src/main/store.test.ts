@@ -70,7 +70,7 @@ describe('jsonl round trip', () => {
   })
 
   it('returns an empty store for a missing file', () => {
-    expect(loadStore(join(tmpdir(), 'does-not-exist.tutor.jsonl'))).toEqual({ header: null, lines: [], heads: new Map(), skipped: new Set() })
+    expect(loadStore(join(tmpdir(), 'does-not-exist.tutor.jsonl'))).toEqual({ header: null, lines: [], heads: new Map(), skipped: new Set(), vectors: new Map() })
   })
 
   it('archives instead of deleting', () => {
@@ -98,6 +98,46 @@ describe('rewriteStore', () => {
     expect(loaded.heads).toEqual(new Map([[1, s.a1.id]]))
     expect(readFileSync(path, 'utf8')).not.toContain(s.q1.id)
     expect(existsSync(`${path}.tmp`)).toBe(false)
+  })
+})
+
+describe('vectors', () => {
+  const named = (...keys: string[]): StoreHeader => ({ ...header, embedders: keys.map((key) => ({ key, profileId: 'p', profile: 'P', model: `m-${key}` })) })
+  const vector = (of: string, set: string, text: string) => ({ type: 'vector' as const, of, set, vector: text, scale: 0.01 })
+
+  it('are read by the sets the header names, and are no messages', () => {
+    const path = tmpFile()
+    const { all, q1, r1 } = sample()
+    appendRecords(path, [named('e1', 'e2'), ...all, vector(r1.id, 'e1', 'AAAA'), vector(r1.id, 'e2', 'BBBB'), vector(q1.id, 'e2', 'CCCC')])
+    const loaded = loadStore(path)
+    expect(loaded.lines).toHaveLength(all.length)
+    expect(loaded.header?.embedders).toEqual([{ key: 'e1', profileId: 'p', profile: 'P', model: 'm-e1' }, { key: 'e2', profileId: 'p', profile: 'P', model: 'm-e2' }])
+    expect([...(loaded.vectors.get('e1') ?? [])].map(([of, v]) => [of, v.vector, v.scale])).toEqual([[r1.id, 'AAAA', 0.01]])
+    expect([...(loaded.vectors.get('e2')?.keys() ?? [])]).toEqual([r1.id, q1.id])
+  })
+
+  it('count for nothing in a set the header does not name', () => {
+    const path = tmpFile()
+    const { all, r1 } = sample()
+    appendRecords(path, [named('e1'), ...all, vector(r1.id, 'e9', 'AAAA')])
+    expect(loadStore(path).vectors.size).toBe(0)
+    const plain = tmpFile()
+    appendRecords(plain, [header, ...all, vector(r1.id, 'e1', 'AAAA')])
+    expect(loadStore(plain).vectors.size).toBe(0)
+  })
+
+  it('go with the messages they were made from, and with their set, when the file is written anew', () => {
+    const path = tmpFile()
+    const { all, q1, r1 } = sample()
+    const vectors = [vector(q1.id, 'e1', 'Q100'), vector(r1.id, 'e1', 'R100'), vector(q1.id, 'e2', 'Q200')]
+    rewriteStore(path, named('e1', 'e2'), all.filter((l) => l !== r1), new Map(), new Set(), vectors)
+    const loaded = loadStore(path)
+    expect([...loaded.vectors].map(([set, of]) => [set, [...of.keys()]])).toEqual([['e1', [q1.id]], ['e2', [q1.id]]])
+    // A set the header no longer names is gone.
+    rewriteStore(path, named('e2'), all, new Map(), new Set(), vectors)
+    expect([...loadStore(path).vectors.keys()]).toEqual(['e2'])
+    rewriteStore(path, header, all, new Map(), new Set(), vectors)
+    expect(readFileSync(path, 'utf8')).not.toContain('"vector"')
   })
 })
 

@@ -4,7 +4,7 @@ import type { ApiType, CacheSettings, Delta, Effort, ModelInfo, ReplyUsage, Stor
 import { makeClient, streamReply, toRequest, type ToolDefinition } from './claude'
 import { makeOpenAI, streamChat, streamResponse } from './openai'
 import type { GoogleGenAI } from '@google/genai'
-import { listModels, makeGemini, streamInteraction } from './gemini'
+import { embedTexts, listModels, makeGemini, streamInteraction } from './gemini'
 import { Unsendable, readReply, type Call } from './replies'
 
 /** One request for a reply to the conversation in `chain`. */
@@ -65,7 +65,10 @@ export interface Turn {
 export interface Backend {
   api: ApiType
   send(args: SendArgs): Promise<Turn>
-  models(): Promise<ModelInfo[]>
+  /** The models the endpoint lists. `embedding`: those that turn text into vectors, where the API can tell them apart. */
+  models(kind?: 'text' | 'embedding'): Promise<ModelInfo[]>
+  /** Turns texts into vectors with an embedding model, one for each, in their order. Left out: the API has no such models. */
+  embed?(model: string, texts: string[], signal: AbortSignal): Promise<number[][]>
 }
 
 const turn = (api: ApiType, raw: unknown): Turn => {
@@ -104,6 +107,11 @@ export function openAiBackend(client: OpenAI, api: 'openai-chat-completions' | '
       }
       return models.sort((a, b) => a.id.localeCompare(b.id))
     },
+    async embed(model, texts, signal) {
+      // Asked for as plain numbers: not every server that speaks this API knows the packed form the SDK asks for by itself.
+      const response = await client.embeddings.create({ model, input: texts, encoding_format: 'float' }, { signal })
+      return [...response.data].sort((a, b) => a.index - b.index).map((item) => item.embedding)
+    },
   }
 }
 
@@ -114,7 +122,8 @@ export function geminiBackend(client: GoogleGenAI): Backend {
       const { raw } = await streamInteraction(client, args)
       return turn('gemini-interactions', raw)
     },
-    models: () => listModels(client),
+    models: (kind) => listModels(client, kind),
+    embed: (model, texts, signal) => embedTexts(client, model, texts, signal),
   }
 }
 

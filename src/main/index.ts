@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Entry } from '@napi-rs/keyring'
 import type {
   Effort,
-  ApiResult, DocState, LayoutProgress, LocalMinerUState, TranslationState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
+  ApiResult, DocState, VectorSets, LayoutProgress, LocalMinerUState, TranslationState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
 import { makeBackend, type Backend, unusable } from './backend'
 import { classifyError } from './claude'
@@ -15,7 +15,7 @@ import { fetchPage, searchWeb } from './web'
 import { Untranslated, saveAnalysis, translatePage, translationState } from './translation'
 import { MINERU_URL, analyse, analyseLocal } from './mineru'
 import { LocalMinerU, defaultMinerUHome } from './mineruLocal'
-import { SettingsStore, translatorOf, type SecretStore, type StoredProfile } from './settings'
+import { SettingsStore, canEmbed, embedderOf, translatorOf, type SecretStore, type StoredProfile } from './settings'
 import { LANGUAGE_NAMES, languageKey } from '../shared/i18n'
 import { locale, setLocale, t } from './i18n'
 import { UsageLog, recordOf } from './usage'
@@ -145,8 +145,18 @@ function runConfig(pane: Pane): RunConfig {
   const provider = web.search === 'off' || web.search === 'native' ? null : web.search
   const searchKey = provider && settings.searchKey(provider)
   const { name, model, effort, effortEnabled, cache } = profileOf(pane)
+  // What was asked under the pages is searched by meaning when an embedding model was chosen for it.
+  const chosen = embedderOf(settings.get())
   return {
     profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, language, cache, summary,
+    lookup: {
+      current: chosen ? { profileId: chosen.id, profile: chosen.name, model: chosen.model } : null,
+      open: (profileId, embedding) => {
+        const profile = settings.profile(profileId)
+        const embed = profile && canEmbed(profile) ? clientOf(profile).embed : undefined
+        return embed ? { embed: (texts, signal) => embed(embedding, texts, signal) } : null
+      },
+    },
     web: {
       search: provider && searchKey ? (query, count, signal) =>
             // The model says how many it wants; the setting caps it.
@@ -202,7 +212,18 @@ function settingsChanged(from: Pane | undefined): SettingsView {
   setLocale(settings.get().locale, app.getLocale())
   if (from) from.choice = choiceOf(settings.activeProfile())
   for (const pane of panes.values()) if (pane !== from) send(pane, 'settingsChanged', viewFor(pane))
+  // A profile that went or came back changes which documents can still use their vectors, and an embedding
+  // model chosen just now has the documents that are open brought up to date.
+  for (const pane of panes.values()) {
+    pane.session?.syncVectors()
+    tellVectors(pane)
+  }
   return viewFor(from)
+}
+
+/** Tells a window whether the vectors of its document can still be used: what its notice about that goes by. */
+function tellVectors(pane: Pane | undefined): void {
+  if (pane?.session) send(pane, 'vectorNotices', pane.session.vectorNotices())
 }
 
 // The model can ask to look at a page that was never sent. Only the renderer can draw the PDF.
@@ -477,6 +498,26 @@ function registerIpc(): void {
     }
   })
 
+  ipcMain.handle('renewVectors', (e): ApiResult<DocState> => {
+    const result = paneOf(e)?.session?.renewVectors() ?? noSession()
+    tellVectors(paneOf(e))
+    return result
+  })
+  ipcMain.handle('keepVectors', (e): ApiResult<DocState> => {
+    const result = paneOf(e)?.session?.keepVectors() ?? noSession()
+    tellVectors(paneOf(e))
+    return result
+  })
+  ipcMain.handle('vectorSets', (e): ApiResult<VectorSets> => {
+    const session = paneOf(e)?.session
+    return session ? { ok: true, value: session.vectorSets() } : noSession()
+  })
+  ipcMain.handle('removeVectors', (e, key: unknown): ApiResult<VectorSets> => {
+    const result = paneOf(e)?.session?.removeVectors(String(key)) ?? noSession()
+    tellVectors(paneOf(e))
+    return result
+  })
+
   ipcMain.handle('resetDocument', (e): ApiResult<DocState> => {
     const session = paneOf(e)?.session
     if (!session) return noSession()
@@ -608,14 +649,14 @@ function registerIpc(): void {
     return of?.search === 'tavily' || of?.search === 'brave' ? settings.searchKey(of.search) : null
   })
 
-  ipcMain.handle('listModels', async (_e, profileId: string): Promise<ApiResult<ModelInfo[]>> => {
+  ipcMain.handle('listModels', async (_e, profileId: string, kind?: unknown): Promise<ApiResult<ModelInfo[]>> => {
     const profile = settings.profile(profileId)
     if (!profile) return failure(t('找不到这组配置。'))
     if (profile.urlMode === 'full' && profile.url.trim()) {
       return failure(t('完整 URL 只指向对话接口，无法从它获取模型列表，请手动填写模型。'))
     }
     try {
-      return { ok: true, value: await makeBackend(profile, settings.keyOf(profileId)).models() }
+      return { ok: true, value: await makeBackend(profile, settings.keyOf(profileId)).models(kind === 'embedding' ? 'embedding' : 'text') }
     } catch (error) {
       return { ok: false, ...classifyError(error) }
     }

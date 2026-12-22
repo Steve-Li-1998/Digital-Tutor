@@ -2,7 +2,7 @@ import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import type { CacheSettings, Delta, Effort, ImageAttachment, ReplyPart, ReplyUsage, ReplyView, StoreLine, ToolAction } from '../shared/types'
 import type { NativeWeb } from './backend'
-import { NOTES_TOOL, REQUEST, TIME_TOOL, VIEW_PAGE_TOOL, isFetchTool, isSearchTool, isTimeTag } from './config'
+import { ASKED_TOOL, NOTES_TOOL, REQUEST, TIME_TOOL, VIEW_PAGE_TOOL, isFetchTool, isSearchTool, isTimeTag } from './config'
 import { t } from './i18n'
 import { ApiFailure, Stopped, Unsendable, apiOf, broken, citation, readReply, replyOf, type Call } from './replies'
 import { roleOf } from './store'
@@ -150,8 +150,10 @@ function failedCalls(line: StoreLine | undefined): string[] {
  */
 export function actionOf(call: Call, failed = false): ToolAction | null {
   const input = (call.input ?? {}) as { page?: unknown; query?: unknown; url?: unknown; action?: unknown }
+  const page = input.page != null && Number.isInteger(Number(input.page)) ? String(input.page) : ''
   const named = (kind: ToolAction['kind'], detail: string): ToolAction | null => (detail ? { kind, detail } : null)
-  if (call.name === VIEW_PAGE_TOOL) return Number.isInteger(Number(input.page)) ? named('page', String(input.page)) : null
+  if (call.name === VIEW_PAGE_TOOL) return named('page', page)
+  if (call.name === ASKED_TOOL) return typeof input.query === 'string' && input.query.trim() ? named('asked-search', input.query.trim()) : named('asked-read', page)
   if (isSearchTool(call.name)) return named('search', String(input.query ?? '').trim())
   if (isFetchTool(call.name)) return named('fetch', String(input.url ?? '').trim())
   if (call.name === TIME_TOOL) return named('time', ' ')

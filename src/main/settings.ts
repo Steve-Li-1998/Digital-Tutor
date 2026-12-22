@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
-  ApiProfile, ApiType, Effort, GenerationSettings, SearchProvider, SummarySettings, TranslationSettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings } from '../shared/types'
+  ApiProfile, ApiType, Effort, GenerationSettings, LookupSettings, SearchProvider, SummarySettings, TranslationSettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings } from '../shared/types'
 import { API_TYPES, EFFORTS, apiTypeOf } from '../shared/types'
 import { fitCache } from '../shared/cache'
 import { knownLocale, type LocaleSetting } from '../shared/i18n'
@@ -32,6 +32,7 @@ export interface StoredSettings {
   web: WebSettings
   mineru: MinerUSettings
   translation: TranslationSettings
+  lookup: LookupSettings
 }
 
 /** The most search results the setting can allow; both search services take up to this many. */
@@ -72,6 +73,7 @@ export function defaultSettings(): StoredSettings {
     web: { search: 'off', maxResults: 5, fetch: false },
     mineru: { service: 'cloud', url: DEFAULT_MINERU_URL, autoStart: false, home: '' },
     translation: { profileId: '', model: '' },
+    lookup: { profileId: '', model: '' },
   }
 }
 
@@ -82,6 +84,19 @@ export function defaultSettings(): StoredSettings {
 export function translatorOf(settings: StoredSettings): StoredProfile | null {
   const profile = settings.profiles.find((p) => p.id === settings.translation.profileId)
   return profile ? { ...profile, model: settings.translation.model || profile.model } : null
+}
+
+/** Whether a profile's endpoint can have embedding models: Anthropic's API has none, and a full URL leads to the conversations only. */
+export const canEmbed = (profile: { apiType: ApiType; urlMode: 'base' | 'full'; url: string }): boolean =>
+  profile.apiType !== 'anthropic-messages' && !(profile.urlMode === 'full' && profile.url.trim() !== '')
+
+/**
+ * The profile whose endpoint embeds the questions and answers, with the embedding model as its model. Null
+ * when none is chosen, or the profile no longer has such models: what was asked is then searched by its words.
+ */
+export function embedderOf(settings: StoredSettings): StoredProfile | null {
+  const profile = settings.profiles.find((p) => p.id === settings.lookup.profileId)
+  return profile && settings.lookup.model && canEmbed(profile) ? { ...profile, model: settings.lookup.model } : null
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -132,6 +147,8 @@ export function normalize(raw: unknown): StoredSettings {
   const translation = (typeof input.translation === 'object' && input.translation !== null ? input.translation : {}) as Record<string, unknown>
   // A profile that is gone takes the choice with it: its model is no model of another profile.
   const translator = seen.has(text(translation.profileId)) ? text(translation.profileId) : ''
+  const lookup = (typeof input.lookup === 'object' && input.lookup !== null ? input.lookup : {}) as Record<string, unknown>
+  const embedder = seen.has(text(lookup.profileId)) ? text(lookup.profileId) : ''
   return {
     profiles,
     activeProfileId: seen.has(active) ? active : profiles[0].id,
@@ -159,6 +176,7 @@ export function normalize(raw: unknown): StoredSettings {
     },
     mineru: { service: mineru.service === 'local' ? 'local' : 'cloud', url: text(mineru.url).trim() || base.mineru.url, autoStart: mineru.autoStart === true, home: text(mineru.home).trim() },
     translation: { profileId: translator, model: translator ? text(translation.model).trim() : '' },
+    lookup: { profileId: embedder, model: embedder ? text(lookup.model).trim() : '' },
   }
 }
 

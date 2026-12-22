@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { SettingsDraft } from '../shared/types'
 import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
 import { defaultMinerUHome } from './mineruLocal'
-import { SettingsStore, defaultSettings, normalize, translatorOf, validateDraft, type SecretStore } from './settings'
+import { SettingsStore, defaultSettings, embedderOf, normalize, translatorOf, validateDraft, type SecretStore } from './settings'
 
 class MemorySecrets implements SecretStore {
   readonly keys = new Map<string, string>()
@@ -40,6 +40,7 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     web: { search: 'off', maxResults: 5, fetch: false },
     mineru: { service: 'cloud', url: 'http://127.0.0.1:8000', autoStart: false, home: '' },
     translation: { profileId: '', model: '' },
+    lookup: { profileId: '', model: '' },
     ...overrides,
   }
 }
@@ -269,6 +270,31 @@ describe('SettingsStore', () => {
     // Settings saved before there was such a choice, and junk.
     expect(normalize({}).translation).toEqual({ profileId: '', model: '' })
     expect(normalize({ translation: { profileId: 7, model: 'x' } }).translation).toEqual({ profileId: '', model: '' })
+  })
+
+  it('searches what was asked with the embedding model chosen for it, where the profile can have one', () => {
+    const openai = { id: 'oa', name: 'OpenAI', apiType: 'openai-chat-completions' as const, urlMode: 'base' as const, url: '', model: 'gpt', effort: 'medium' as const, effortEnabled: true, cache: { enabled: true, ttl: '5m' as const } }
+    const profiles = [...draft().profiles, openai]
+    const store = new SettingsStore(tmpFile(), new MemorySecrets())
+    expect(store.save(draft({ profiles })).lookup).toEqual({ profileId: '', model: '' })
+    expect(embedderOf(store.get())).toBeNull()
+
+    expect(store.save(draft({ profiles, lookup: { profileId: 'oa', model: ' text-embedding-3-small ' } })).lookup).toEqual({ profileId: 'oa', model: 'text-embedding-3-small' })
+    expect(embedderOf(store.get())).toMatchObject({ id: 'oa', model: 'text-embedding-3-small' })
+
+    // No model: the model the profile writes with is no embedding model.
+    store.save(draft({ profiles, lookup: { profileId: 'oa', model: '' } }))
+    expect(embedderOf(store.get())).toBeNull()
+    // Anthropic's API has no embedding models, and a full URL only leads to the conversations.
+    store.save(draft({ profiles, lookup: { profileId: 'default', model: 'x' } }))
+    expect(embedderOf(store.get())).toBeNull()
+    store.save(draft({ profiles: [...draft().profiles, { ...openai, urlMode: 'full', url: 'https://example.com/v1/chat/completions' }], lookup: { profileId: 'oa', model: 'x' } }))
+    expect(embedderOf(store.get())).toBeNull()
+
+    // Its profile is deleted, settings from before there was such a choice, and junk.
+    expect(store.save(draft({ lookup: { profileId: 'oa', model: 'x' } })).lookup).toEqual({ profileId: '', model: '' })
+    expect(normalize({}).lookup).toEqual({ profileId: '', model: '' })
+    expect(normalize({ lookup: { profileId: 7, model: 'x' } }).lookup).toEqual({ profileId: '', model: '' })
   })
 
   it('removes the key of a deleted profile', () => {

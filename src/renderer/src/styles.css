@@ -615,6 +615,9 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 
 /* ---- generation mode in settings ---- */
 .option-note { display: block; margin: 2px 0 12px 24px; font-size: 12px; }
+.vector-sets { align-self: stretch; display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.vector-sets li { display: flex; align-items: baseline; gap: 12px; font-size: 13px; }
+.vector-sets li small { flex: 1; }
 .number-input { width: 64px; height: auto; margin: 0 6px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); text-align: center; }
 .number-input:disabled { color: var(--ink-3); background: var(--bg-app); }
 

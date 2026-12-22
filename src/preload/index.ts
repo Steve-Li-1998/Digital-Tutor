@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { LayoutProgress, NotesChange, SettingsView, StreamEvent, TutorApi } from '../shared/types'
+import type { LayoutProgress, NotesChange, SettingsView, StreamEvent, TutorApi, VectorNotices } from '../shared/types'
 
 const api: TutorApi = {
   chooseModel: () => ipcRenderer.invoke('chooseModel'),
@@ -27,6 +27,10 @@ const api: TutorApi = {
   openDocument: (pdfPath) => ipcRenderer.invoke('openDocument', pdfPath),
   resetDocument: () => ipcRenderer.invoke('resetDocument'),
   convertDocument: () => ipcRenderer.invoke('convertDocument'),
+  renewVectors: () => ipcRenderer.invoke('renewVectors'),
+  keepVectors: () => ipcRenderer.invoke('keepVectors'),
+  vectorSets: () => ipcRenderer.invoke('vectorSets'),
+  removeVectors: (key) => ipcRenderer.invoke('removeVectors', key),
   generatePage: (args) => ipcRenderer.invoke('generatePage', args),
   segmentState: () => ipcRenderer.invoke('segmentState'),
   summarizeSegment: () => ipcRenderer.invoke('summarizeSegment'),
@@ -42,7 +46,7 @@ const api: TutorApi = {
   getSettings: () => ipcRenderer.invoke('getSettings'),
   revealKey: (of) => ipcRenderer.invoke('revealKey', of),
   saveSettings: (draft) => ipcRenderer.invoke('saveSettings', draft),
-  listModels: (profileId) => ipcRenderer.invoke('listModels', profileId),
+  listModels: (profileId, kind) => ipcRenderer.invoke('listModels', profileId, kind),
   selectModel: (args) => ipcRenderer.invoke('selectModel', args),
   getUsage: () => ipcRenderer.invoke('getUsage'),
   resetUsage: (model) => ipcRenderer.invoke('resetUsage', model),
@@ -66,6 +70,11 @@ const api: TutorApi = {
     const handler = (_event: unknown, view: SettingsView): void => listener(view)
     ipcRenderer.on('settingsChanged', handler)
     return () => ipcRenderer.removeListener('settingsChanged', handler)
+  },
+  onVectorNotices: (listener) => {
+    const handler = (_event: unknown, notices: VectorNotices): void => listener(notices)
+    ipcRenderer.on('vectorNotices', handler)
+    return () => ipcRenderer.removeListener('vectorNotices', handler)
   },
   dropStaleThinking: () => ipcRenderer.invoke('dropStaleThinking'),
   onRenderPage: (render) => {
