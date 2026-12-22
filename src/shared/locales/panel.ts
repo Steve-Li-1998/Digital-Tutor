@@ -87,14 +87,9 @@ export const en: Dictionary = {
   其中缓存写入: 'of which written to cache',
   输出: 'Output',
   请求次数: 'Requests',
-  '费用（估算）': 'Cost (estimated)',
   费用: 'Cost',
-  未知: 'Unknown',
   '接口返回的实际费用，单位以接口为准（OpenRouter 用的是它的 credits）。':
     'The actual cost as reported by the endpoint, in the endpoint’s own unit (OpenRouter counts in its credits).',
-  '不认识这个模型的价格，无法估算。': 'The price of this model is not known, so the cost cannot be estimated.',
-  '接口没有返回费用，这是按 Anthropic 官方标价估算的，单位为 token 和美元；中转接口的实际扣费可能不同。':
-    'The endpoint did not report a cost. This is an estimate from Anthropic’s list prices, in tokens and US dollars; what a relay endpoint actually charges may differ.',
 
   // What the model did with its tools.
   '查看了第 {page} 页': 'Looked at page {page}',
@@ -303,15 +298,9 @@ export const de: Dictionary = {
   其中缓存写入: 'davon in den Cache geschrieben',
   输出: 'Ausgabe',
   请求次数: 'Anfragen',
-  '费用（估算）': 'Kosten (geschätzt)',
   费用: 'Kosten',
-  未知: 'Unbekannt',
   '接口返回的实际费用，单位以接口为准（OpenRouter 用的是它的 credits）。':
     'Die vom Endpunkt gemeldeten tatsächlichen Kosten, in der Einheit des Endpunkts (OpenRouter rechnet in seinen Credits).',
-  '不认识这个模型的价格，无法估算。':
-    'Der Preis dieses Modells ist nicht bekannt, eine Schätzung ist daher nicht möglich.',
-  '接口没有返回费用，这是按 Anthropic 官方标价估算的，单位为 token 和美元；中转接口的实际扣费可能不同。':
-    'Der Endpunkt hat keine Kosten gemeldet. Dies ist eine Schätzung nach den Listenpreisen von Anthropic, in Tokens und US-Dollar; was ein Relay-Endpunkt tatsächlich berechnet, kann davon abweichen.',
 
   // What the model did with its tools.
   '查看了第 {page} 页': 'Seite {page} angesehen',

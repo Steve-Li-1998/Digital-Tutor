@@ -1,5 +1,4 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { costOf, formatCost } from '../../../shared/pricing'
 import type { ImageAttachment, NotesChange, PageView, QaView, Question as SentQuestion, ReplyUsage, ReplyView, ToolAction } from '../../../shared/types'
 import { imageFiles, sameImages, toAttachment } from '../images'
 import { ImageStrip } from './ImageStrip'
@@ -718,13 +717,13 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-/** The small "i" under a reply: hovering (or focusing) it shows what the reply used and roughly what it cost. */
-function UsageInfo({ usage, model }: { usage: ReplyUsage; model?: string }) {
+/** The small "i" under a reply: hovering (or focusing) it shows what the reply used, and what it cost where the endpoint said. */
+function UsageInfo({ usage }: { usage: ReplyUsage }) {
   const write = usage.cacheWrite5m + usage.cacheWrite1h
   const input = usage.input + usage.cacheRead + write
-  // What the endpoint said it charged, when it said; otherwise worked out from list prices.
+  // What the endpoint said it charged. Most say nothing, and then no cost is shown: a guess from list prices
+  // would be wrong for every gateway and every other provider.
   const reported = usage.reportedCost
-  const cost = reported ?? costOf(model, usage)
   const n = (value: number): string => value.toLocaleString('en-US')
   return (
     <span className="usage-info">
@@ -737,17 +736,15 @@ function UsageInfo({ usage, model }: { usage: ReplyUsage; model?: string }) {
         <span className="usage-row sub"><span>{t('其中缓存写入')}</span><b>{n(write)}</b></span>
         <span className="usage-row"><span>{t('输出')}</span><b>{n(usage.output)}</b></span>
         {usage.requests > 1 && <span className="usage-row"><span>{t('请求次数')}</span><b>{usage.requests}</b></span>}
-        <span className="usage-row total">
-          <span>{reported === undefined ? t('费用（估算）') : t('费用')}</span>
-          <b>{reported !== undefined ? String(Number(reported.toFixed(6))) : cost === null ? t('未知') : formatCost(cost)}</b>
-        </span>
-        <span className="usage-note">
-          {reported !== undefined
-            ? t('接口返回的实际费用，单位以接口为准（OpenRouter 用的是它的 credits）。')
-            : cost === null
-              ? t('不认识这个模型的价格，无法估算。')
-              : t('接口没有返回费用，这是按 Anthropic 官方标价估算的，单位为 token 和美元；中转接口的实际扣费可能不同。')}
-        </span>
+        {reported !== undefined && (
+          <>
+            <span className="usage-row total">
+              <span>{t('费用')}</span>
+              <b>{String(Number(reported.toFixed(6)))}</b>
+            </span>
+            <span className="usage-note">{t('接口返回的实际费用，单位以接口为准（OpenRouter 用的是它的 credits）。')}</span>
+          </>
+        )}
       </span>
     </span>
   )
@@ -873,7 +870,7 @@ function Reply({ reply, streaming = false, unfinished = streaming, stopped, acti
           {(actions || reply.usage) && (
             <div className="msg-actions">
               {actions}
-              {reply.usage && <UsageInfo usage={reply.usage} model={reply.model} />}
+              {reply.usage && <UsageInfo usage={reply.usage} />}
               {removal}
             </div>
           )}

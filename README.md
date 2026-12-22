@@ -12,7 +12,7 @@ PDF courseware on the left, AI explanation on the right. Digital Tutor is a desk
 - **Notes**: every PDF has a Markdown notes file. Edit it yourself, or have the model organise it: each change the model makes is shown to you and written only once you approve it. Page links in the notes jump to the page.
 - **Translating the slides**: [MinerU](https://mineru.net) reads the layout of the pages, and the translated text is laid over the original where it stood. Switch back to the original at any time. Use MinerU's online service, or run it on your own computer.
 - **Web access** (optional): the model's own search, or Tavily or Brave, and the model can read web pages. Answers cite their sources.
-- **Several providers**: the Anthropic Messages, OpenAI Chat Completions, OpenAI Responses and Gemini Interactions APIs. Keep several profiles, each with its own endpoint, so compatible gateways work too. Prompt caching is supported; token usage is counted, and the cost of each answer is estimated from Anthropic's list prices.
+- **Several providers**: the Anthropic Messages, OpenAI Chat Completions, OpenAI Responses and Gemini Interactions APIs. Keep several profiles, each with its own endpoint, so compatible gateways work too. Prompt caching is supported; token usage is counted, and the cost of an answer is shown where the endpoint reports it.
 - **Interface languages**: English, Deutsch and 简体中文. The language of the explanations is set apart from the interface's.
 - **Your own prompts**: the system prompt, the prompt sent with each page and the translation prompt can all be changed in the settings.
 

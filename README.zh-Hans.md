@@ -12,7 +12,7 @@
 - **笔记**：每份课件配一个 Markdown 笔记文件。你可以自己编辑，也可以让模型来整理。模型对笔记的每一处修改都要先经过你批准才会写入。笔记里的页码链接点一下就能跳到对应的页。
 - **课件翻译**：借助 [MinerU](https://mineru.net) 识别页面版面，把页面上的文字翻译后叠在原来的位置上，随时可以切回原文。MinerU 可以用官方的在线服务，也可以装在自己电脑上运行。
 - **联网**（可选）：可以用模型自带的搜索，也可以接 Tavily 或 Brave 搜索，还能让模型读取网页。回答里会注明出处。
-- **多家模型**：支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini Interactions 这几种接口。可以保存多组配置，自定义接口地址，适合各类兼容网关。支持提示缓存，会统计 token 用量，并按 Anthropic 的标价估算每次回答的花费。
+- **多家模型**：支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini Interactions 这几种接口。可以保存多组配置，自定义接口地址，适合各类兼容网关。支持提示缓存，会统计 token 用量；接口返回了费用时，也会显示这次回答的花费。
 - **界面语言**：简体中文、English、Deutsch。讲解用的语言可以单独设置。
 - **提示词可改**：系统提示词、每页的提示词和翻译提示词都可以在设置里修改。
 
