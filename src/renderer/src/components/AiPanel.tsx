@@ -7,6 +7,7 @@ import { composeQuestion, copyFormulasAsSource, inlineQuote, parseQuestion, type
 import { Markdown } from './Markdown'
 import { NotesApproval } from './NotesApproval'
 import { t } from '../i18n'
+import { useModelName } from '../modelNames'
 import { SelectionToolbar } from './SelectionToolbar'
 
 export interface LiveReply extends ReplyView {
@@ -847,6 +848,7 @@ function Thinking({ working, live }: { working: Working; live: boolean }) {
  */
 function Reply({ reply, streaming = false, unfinished = streaming, stopped, actions, removal, waiting }: { reply: ReplyView; streaming?: boolean; unfinished?: boolean; stopped?: string | false; actions?: ReactNode; removal?: ReactNode; waiting?: string }) {
   const shown = stretches(reply)
+  const named = useModelName(reply.profile, reply.model)
   return (
     <article className="reply">
       {shown.map((stretch, i) => {
@@ -875,10 +877,11 @@ function Reply({ reply, streaming = false, unfinished = streaming, stopped, acti
             </div>
           )}
           {(reply.model || reply.at) && (
-            <span className="reply-model">
+            // The model by the name its API gives it, where that is known; the id it was asked for by is then the tooltip.
+            <span className="reply-model" title={named ? reply.model : undefined}>
               {[
                 reply.model &&
-                  t('由 {model} 生成', { model: [reply.profile, reply.model, reply.effort].filter(Boolean).join(' · ') }),
+                  t('由 {model} 生成', { model: [reply.profile, named ?? reply.model, reply.effort].filter(Boolean).join(' · ') }),
                 reply.at && formatTime(reply.at),
               ]
                 .filter(Boolean)

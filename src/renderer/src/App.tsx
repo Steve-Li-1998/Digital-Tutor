@@ -50,6 +50,7 @@ import { AI_RANGE, DEFAULT_LAYOUT, THUMBS_RANGE, fitLayout, type Layout } from '
 import { PageLinkContext } from './pageLink'
 import type { QuoteItem } from './quote'
 import { setLocale, t } from './i18n'
+import { knowProfiles } from './modelNames'
 import { loadPdf, pageToJpegBase64, type Pdf } from './pdf'
 
 export function App() {
@@ -81,6 +82,10 @@ export function App() {
   const [openError, setOpenError] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [settings, setSettings] = useState<SettingsView | null>(null)
+  // The names of the models replies were written by are looked up with the profiles there are.
+  useEffect(() => {
+    if (settings) knowProfiles(settings.profiles)
+  }, [settings])
   // Text selected in the PDF or in the AI column that the reader wants to ask about.
   const [quote, setQuote] = useState<{ n: number; item: QuoteItem; send: boolean } | null>(null)
   const quoteSelection = useCallback(
