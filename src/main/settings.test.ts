@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { SettingsDraft } from '../shared/types'
 import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
 import { defaultMinerUHome } from './mineruLocal'
-import { SettingsStore, defaultSettings, normalize, validateDraft, type SecretStore } from './settings'
+import { SettingsStore, defaultSettings, normalize, translatorOf, validateDraft, type SecretStore } from './settings'
 
 class MemorySecrets implements SecretStore {
   readonly keys = new Map<string, string>()
@@ -39,6 +39,7 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     summary: { enabled: true, every: 40, keep: 0 },
     web: { search: 'off', maxResults: 5, fetch: false },
     mineru: { service: 'cloud', url: 'http://127.0.0.1:8000', autoStart: false, home: '' },
+    translation: { profileId: '', model: '' },
     ...overrides,
   }
 }
@@ -247,6 +248,27 @@ describe('SettingsStore', () => {
     expect(store.mineruLocalKey()).toBe('k1')
     // An address is not asked for while the hosted service is the one in use.
     expect(store.save(draft({ mineru: { service: 'cloud', url: '', autoStart: false, home: '' } })).mineru).toEqual({ service: 'cloud', url: 'http://127.0.0.1:8000', autoStart: false, home: '' })
+  })
+
+  it('translates with the profile and model chosen for it, and with those of the explanations when none is', () => {
+    const store = new SettingsStore(tmpFile(), new MemorySecrets())
+    expect(store.save(draft()).translation).toEqual({ profileId: '', model: '' })
+    expect(translatorOf(store.get())).toBeNull()
+
+    // A model of its own, or the one the profile has.
+    expect(store.save(draft({ translation: { profileId: 'default', model: ' small ' } })).translation).toEqual({ profileId: 'default', model: 'small' })
+    expect(translatorOf(store.get())).toMatchObject({ id: 'default', model: 'small' })
+    store.save(draft({ translation: { profileId: 'default', model: '' } }))
+    expect(translatorOf(store.get())).toMatchObject({ id: 'default', model: 'm1' })
+
+    // Its profile is deleted: translating goes with the explanations again.
+    store.save(draft({ translation: { profileId: 'proxy', model: 'small' } }))
+    expect(store.save(draft({ profiles: [draft().profiles[0]], activeProfileId: 'default', translation: { profileId: 'proxy', model: 'small' } })).translation).toEqual({ profileId: '', model: '' })
+    expect(translatorOf(store.get())).toBeNull()
+
+    // Settings saved before there was such a choice, and junk.
+    expect(normalize({}).translation).toEqual({ profileId: '', model: '' })
+    expect(normalize({ translation: { profileId: 7, model: 'x' } }).translation).toEqual({ profileId: '', model: '' })
   })
 
   it('removes the key of a deleted profile', () => {

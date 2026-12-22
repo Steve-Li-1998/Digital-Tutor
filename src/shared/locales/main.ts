@@ -66,6 +66,8 @@ export const en: Dictionary = {
   '配置“{label}”的地址不是有效的 http(s) 网址。': 'The address of profile “{label}” is not a valid http(s) URL.',
   '请选择一组正在使用的配置。': 'Choose the profile to use.',
   '翻译提示词不能为空。': 'The translation prompt must not be empty.',
+  '翻译用的那组配置还没有选模型。请在设置的“课件翻译”里填写模型名。':
+    'The profile chosen for translating has no model yet. Enter a model name under “Translating the slides” in the settings.',
   '本机 MinerU 服务的地址要以 http:// 或 https:// 开头。': 'The address of your own MinerU service has to begin with http:// or https://.',
   '连不上本机的 MinerU 服务（{url}）。请确认它已经启动，地址也没有填错。': 'Your own MinerU service ({url}) cannot be reached. Make sure it is running and the address is right.',
   '这台电脑上没有 uv，应用也无法替你下载。请先安装 uv（https://docs.astral.sh/uv/），再来安装 MinerU。': 'This computer has no uv, and the app cannot download it for you. Install uv (https://docs.astral.sh/uv/) first, then install MinerU.',
@@ -159,6 +161,8 @@ export const de: Dictionary = {
   '配置“{label}”的地址不是有效的 http(s) 网址。': 'Die Adresse des Profils „{label}“ ist keine gültige http(s)-URL.',
   '请选择一组正在使用的配置。': 'Bitte wählen Sie das Profil, das verwendet werden soll.',
   '翻译提示词不能为空。': 'Der Übersetzungs-Prompt darf nicht leer sein.',
+  '翻译用的那组配置还没有选模型。请在设置的“课件翻译”里填写模型名。':
+    'Das für die Übersetzung gewählte Profil hat noch kein Modell. Bitte tragen Sie in den Einstellungen unter „Übersetzung der Folien“ einen Modellnamen ein.',
   '本机 MinerU 服务的地址要以 http:// 或 https:// 开头。': 'Die Adresse Ihres eigenen MinerU-Dienstes muss mit http:// oder https:// beginnen.',
   '连不上本机的 MinerU 服务（{url}）。请确认它已经启动，地址也没有填错。': 'Ihr eigener MinerU-Dienst ({url}) ist nicht erreichbar. Prüfen Sie, ob er läuft und die Adresse stimmt.',
   '这台电脑上没有 uv，应用也无法替你下载。请先安装 uv（https://docs.astral.sh/uv/），再来安装 MinerU。': 'Auf diesem Computer gibt es kein uv, und die App kann es nicht für Sie herunterladen. Installieren Sie zuerst uv (https://docs.astral.sh/uv/) und dann MinerU.',

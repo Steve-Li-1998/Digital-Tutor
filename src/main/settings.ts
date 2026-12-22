@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
-  ApiProfile, ApiType, Effort, GenerationSettings, SearchProvider, SummarySettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings } from '../shared/types'
+  ApiProfile, ApiType, Effort, GenerationSettings, SearchProvider, SummarySettings, TranslationSettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings } from '../shared/types'
 import { API_TYPES, EFFORTS, apiTypeOf } from '../shared/types'
 import { fitCache } from '../shared/cache'
 import { knownLocale, type LocaleSetting } from '../shared/i18n'
@@ -31,6 +31,7 @@ export interface StoredSettings {
   summary: SummarySettings
   web: WebSettings
   mineru: MinerUSettings
+  translation: TranslationSettings
 }
 
 /** The most search results the setting can allow; both search services take up to this many. */
@@ -70,7 +71,17 @@ export function defaultSettings(): StoredSettings {
     summary: { enabled: true, every: 30, keep: 3 },
     web: { search: 'off', maxResults: 5, fetch: false },
     mineru: { service: 'cloud', url: DEFAULT_MINERU_URL, autoStart: false, home: '' },
+    translation: { profileId: '', model: '' },
   }
+}
+
+/**
+ * The profile pages are translated with, with the model chosen for translating. Null when none was chosen:
+ * a page is then translated with whatever the explanations are written with.
+ */
+export function translatorOf(settings: StoredSettings): StoredProfile | null {
+  const profile = settings.profiles.find((p) => p.id === settings.translation.profileId)
+  return profile ? { ...profile, model: settings.translation.model || profile.model } : null
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -118,6 +129,9 @@ export function normalize(raw: unknown): StoredSettings {
   const web = (typeof input.web === 'object' && input.web !== null ? input.web : {}) as Record<string, unknown>
   const maxResults = Math.round(Number(web.maxResults))
   const mineru = (typeof input.mineru === 'object' && input.mineru !== null ? input.mineru : {}) as Record<string, unknown>
+  const translation = (typeof input.translation === 'object' && input.translation !== null ? input.translation : {}) as Record<string, unknown>
+  // A profile that is gone takes the choice with it: its model is no model of another profile.
+  const translator = seen.has(text(translation.profileId)) ? text(translation.profileId) : ''
   return {
     profiles,
     activeProfileId: seen.has(active) ? active : profiles[0].id,
@@ -144,6 +158,7 @@ export function normalize(raw: unknown): StoredSettings {
       fetch: web.fetch === true,
     },
     mineru: { service: mineru.service === 'local' ? 'local' : 'cloud', url: text(mineru.url).trim() || base.mineru.url, autoStart: mineru.autoStart === true, home: text(mineru.home).trim() },
+    translation: { profileId: translator, model: translator ? text(translation.model).trim() : '' },
   }
 }
 

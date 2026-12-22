@@ -15,7 +15,7 @@ import { fetchPage, searchWeb } from './web'
 import { Untranslated, saveAnalysis, translatePage, translationState } from './translation'
 import { MINERU_URL, analyse, analyseLocal } from './mineru'
 import { LocalMinerU, defaultMinerUHome } from './mineruLocal'
-import { SettingsStore, type SecretStore, type StoredProfile } from './settings'
+import { SettingsStore, translatorOf, type SecretStore, type StoredProfile } from './settings'
 import { LANGUAGE_NAMES, languageKey } from '../shared/i18n'
 import { locale, setLocale, t } from './i18n'
 import { UsageLog, recordOf } from './usage'
@@ -93,13 +93,15 @@ function viewFor(pane: Pane | undefined): SettingsView {
   return { ...view, activeProfileId: mine.id, profiles: view.profiles.map((p) => (p.id === mine.id ? applyChoice(p, pane.choice) : p)) }
 }
 
-/** The backend for a window's profile: the API it speaks, at its address, with its key. */
-function getClient(pane: Pane): Backend {
-  const profile = profileOf(pane)
+/** The backend for a profile: the API it speaks, at its address, with its key. */
+function clientOf(profile: StoredProfile): Backend {
   let client = clients.get(profile.id)
   if (!client) clients.set(profile.id, (client = makeBackend(profile, settings.keyOf(profile.id))))
   return client
 }
+
+/** The backend for a window's profile. */
+const getClient = (pane: Pane): Backend => clientOf(profileOf(pane))
 
 
 /**
@@ -358,15 +360,18 @@ function registerIpc(): void {
   ipcMain.handle('translatePage', async (e, args: { page: number; imageBase64: string }): Promise<ApiResult<Record<string, string>>> => {
     const pane = paneOf(e)
     if (!pane?.session) return noSession()
-    const missing = await noModel(pane)
+    // With the profile and model chosen for translating, or else with those of the explanations.
+    const own = translatorOf(settings.get())
+    if (own && !own.model) return failure(t('翻译用的那组配置还没有选模型。请在设置的“课件翻译”里填写模型名。'))
+    const missing = own ? null : await noModel(pane)
     if (missing) return missing
-    const { model, effort, effortEnabled, cache } = profileOf(pane)
+    const { model, effort, effortEnabled, cache } = own ?? profileOf(pane)
     const gone = new AbortController()
     const close = (): void => gone.abort()
     pane.window.once('closed', close)
     try {
       const translated = await translatePage(
-        getClient(pane),
+        own ? clientOf(own) : getClient(pane),
         {
           pdfPath: pane.session.pdfPath, page: args.page, imageBase64: args.imageBase64, model,
           // Translated into the language of the explanations, unless the reader's prompt names another: either

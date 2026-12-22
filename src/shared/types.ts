@@ -389,6 +389,14 @@ export interface WebSettings {
   fetch: boolean
 }
 
+/** What pages are translated with. Translating a page is a request of its own, so it can go to a cheaper model. */
+export interface TranslationSettings {
+  /** The profile to translate with. Empty: the profile and the model the explanations are written with. */
+  profileId: string
+  /** The model of that profile to translate with. Empty: the model the profile has. */
+  model: string
+}
+
 export interface Settings {
   profiles: ApiProfile[]
   activeProfileId: string
@@ -408,6 +416,7 @@ export interface Settings {
   summary: SummarySettings
   web: WebSettings
   mineru: MinerUSettings
+  translation: TranslationSettings
 }
 
 export interface SettingsView extends Settings {

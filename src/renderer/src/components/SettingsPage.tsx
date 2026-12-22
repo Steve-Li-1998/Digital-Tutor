@@ -3,7 +3,7 @@ import { CACHE_TTLS, fitCache } from '../../../shared/cache'
 import { EXPLAIN_LANGUAGES, LANGUAGE_NAMES, LOCALES, type LocaleSetting } from '../../../shared/i18n'
 import { t } from '../i18n'
 import { moved } from '../order'
-import type { ApiType, GenerationSettings, ProfileDraft, SearchProvider, SettingsView, SummarySettings, WebSettings, MinerUSettings, LocalMinerUState } from '../../../shared/types'
+import type { ApiType, GenerationSettings, ModelInfo, ProfileDraft, SearchProvider, SettingsView, SummarySettings, TranslationSettings, WebSettings, MinerUSettings, LocalMinerUState } from '../../../shared/types'
 import { Icon } from './Icon'
 import { KeyInput } from './KeyInput'
 import { UsageStats } from './UsageStats'
@@ -106,6 +106,20 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     }
   }, [mineru.service, mineruHome])
   const [mineruLocalKey, setMineruLocalKey] = useState<string | null | undefined>(undefined)
+  const [translation, setTranslation] = useState<TranslationSettings>({ profileId: '', model: '' })
+  // The models the profile chosen for translating lists, to pick from. None when it cannot be asked.
+  const [translatorModels, setTranslatorModels] = useState<ModelInfo[]>([])
+  useEffect(() => {
+    setTranslatorModels([])
+    if (!translation.profileId) return
+    let stale = false
+    void window.tutor.listModels(translation.profileId).then((result) => {
+      if (!stale && result.ok) setTranslatorModels(result.value)
+    })
+    return () => {
+      stale = true
+    }
+  }, [translation.profileId])
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -125,6 +139,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       setPagePrompt(loaded.pagePrompt)
       setTranslationPrompt(loaded.translationPrompt)
       setMineru(loaded.mineru)
+      setTranslation(loaded.translation)
       setMineruKey(undefined)
       setMineruLocalKey(undefined)
       setLocaleSetting(loaded.locale)
@@ -233,6 +248,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       mineruKey,
       mineru,
       mineruLocalKey,
+      translation,
       revision: view?.revision,
     })
     setSaving(false)
@@ -795,6 +811,45 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                       {t('清除已保存的密钥')}
                     </button>
                   </div>
+                )}
+              </>
+            )
+          })()}
+          {(() => {
+            // A profile deleted here takes the choice with it, as it does once saved.
+            const translator = profiles.find((p) => p.id === translation.profileId)
+            return (
+              <>
+                <label className="field inline">
+                  <span>{t('翻译用的配置')}</span>
+                  <select value={translator?.id ?? ''} onChange={(e) => setTranslation({ profileId: e.target.value, model: '' })}>
+                    <option value="">{t('跟随讲解')}</option>
+                    {profiles.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </label>
+                {translator ? (
+                  <label className="field">
+                    <span>{t('翻译用的模型')}</span>
+                    <input
+                      list="translation-models"
+                      value={translation.model}
+                      onChange={(e) => setTranslation({ ...translation, model: e.target.value })}
+                      placeholder={translator.model}
+                      spellCheck={false}
+                    />
+                    <datalist id="translation-models">
+                      {translatorModels.map((m) => (
+                        <option key={m.id} value={m.id}>{m.name}</option>
+                      ))}
+                    </datalist>
+                    <small className="muted">
+                      {t('翻译每一页是一个单独的请求，可以交给便宜的模型。留空则用这组配置自己的模型。修改只影响之后翻译的页。')}
+                    </small>
+                  </label>
+                ) : (
+                  <small className="muted option-note">{t('用讲解正在用的那组配置和模型来翻译。')}</small>
                 )}
               </>
             )
