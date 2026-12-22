@@ -51,8 +51,8 @@ export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => Store
         const { embedders: _sets, embedderDeclined: _declined, ...header } = record as StoreRecord
         return [header]
       }
-      if (!isLine(record) || roleOf(record) === 'assistant' || !Array.isArray((record.raw as { content?: unknown } | null)?.content)) return [record]
-      return [{ ...record, meta: { ...record.meta, parts: partsOf(record) } }]
+      const parts = isLine(record) ? legacyParts(record) : null
+      return [parts ? { ...record, meta: { ...(record['meta'] as object), parts } } : record]
     }),
 }
 
@@ -138,6 +138,14 @@ export function loadStore(path: string): LoadedStore {
       if (parsed.meta.lane === 'branch' && parsed.meta.page !== null) heads.set(parsed.meta.page, parsed.id)
     }
   }
+  // A file from before lines said what their pieces are is shown as it always was: here, where it is read, the
+  // pieces are told by their looks once. Only what is in memory is given the result; converting writes it down.
+  if (header && header.version < PARTS_SINCE) {
+    for (const line of lines) {
+      const parts = legacyParts(line as unknown as StoreRecord)
+      if (parts) line.meta.parts = parts
+    }
+  }
   return { header, lines, heads, skipped }
 }
 
@@ -196,20 +204,33 @@ export function archiveStore(path: string): string | null {
 // ---- tree queries (pure) ----
 
 /**
- * What each piece of a message's content is, in order: as the line says, and for a line that does not say, as
- * the pieces look. Lines say so from format 5 on; a file of an earlier format is read by the looks of its
- * pieces until it is converted, which writes down what they are. Empty when the content is not a list.
+ * What each piece of a message's content is, in order: as the line says. A piece the line says nothing of is
+ * the message's own, whatever it holds: nothing is told by its wording. Empty when the content is not a list.
  */
 export function partsOf(line: StoreLine): PartKind[] {
   const content = (line.raw as { content?: unknown } | null)?.content
   if (!Array.isArray(content)) return []
-  if (line.meta.parts?.length === content.length) return line.meta.parts
-  return (content as Array<{ type?: string; text?: string }>).map((block) => {
+  return content.map((_, i) => line.meta.parts?.[i] ?? 'own')
+}
+
+/**
+ * The pieces of a message in a file of a format before 5, where no line said what they are and they had to be
+ * told by their looks: the time by its tag, the summaries that open a segment by the words they began with
+ * then. Used for nothing but such files: to show one that is not converted, and to convert it. Null for a line
+ * that is no message of the app's with a list for its content.
+ */
+function legacyParts(record: StoreRecord): PartKind[] | null {
+  const raw = record['raw'] as { role?: unknown; content?: unknown } | null
+  if (!raw || raw.role === 'assistant' || !Array.isArray(raw.content)) return null
+  return (raw.content as Array<{ type?: string; text?: string }>).map((block) => {
     if (block.type !== 'text') return 'own'
     if (isTimeTag(block.text ?? '')) return 'time'
     return (block.text ?? '').startsWith(LEGACY_SUMMARY_INTRO) ? 'summaries' : 'own'
   })
 }
+
+/** The first format in which every message of the app's says what its pieces are. */
+const PARTS_SINCE = 5
 
 export function roleOf(line: StoreLine): string {
   return (line.raw as { role?: string } | null)?.role ?? ''

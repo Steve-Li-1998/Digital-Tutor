@@ -148,7 +148,8 @@ export interface StoreLine {
     /**
      * On a message the app wrote whose content is a list: what each piece of it is, in order. The pieces go to
      * the model as they are, and the API only knows text from images, so what the app needs to tell apart is
-     * said here. Absent in files of a format before 5, until they are converted: see `partsOf`.
+     * said here. A piece it says nothing of is the message's own. Files of a format before 5 lack it until
+     * they are converted; reading one works it out for the time being.
      */
     parts?: PartKind[]
   }

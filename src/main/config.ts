@@ -219,8 +219,8 @@ export const SUMMARY_PROMPT =
 
 /**
  * How the summaries at the start of a segment opened in files of the formats before 5, in which a message did
- * not say what its pieces are (`meta.parts`): they are recognised by these words there, when such a file is
- * shown and when it is converted. Never changed, whatever `SUMMARY_INTRO` becomes.
+ * not say what its pieces are (`meta.parts`). Only where such a file is read or converted are they recognised
+ * by these words; a file of format 5 is never looked at for them. Never changed, whatever `SUMMARY_INTRO` becomes.
  */
 export const LEGACY_SUMMARY_INTRO = '以下是这份课件前面各页的概述。'
 

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, appendFileSync, existsSync, wri
 import { tmpdir } from 'node:os'
 import { dirname, join, basename } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { StoreHeader } from '../shared/types'
+import type { StoreHeader, StoreLine } from '../shared/types'
 import {
   STORE_VERSION, UPGRADES, appendRecords, archiveStore, chainTo, loadStore, newLine, partsOf, rewriteStore, storePathFor, threadOf, trunkReplies, upgradeStore, type StoreRecord,
 } from './store'
@@ -129,14 +129,34 @@ describe('the pieces of a message', () => {
     expect(partsOf(question)).toEqual(['time', 'own'])
   })
 
-  it('are told by their looks on a line from before lines said so', () => {
+  it('are the message\'s own where the line says nothing, whatever they hold', () => {
     const old = [{ type: 'text', text: stamp }, { type: 'text', text: '以下是这份课件前面各页的概述。这些页的截图……\n\n第 1 页：……' }, { type: 'image', source: {} }, { type: 'text', text: '第 31 页，共 60 页。' }]
-    expect(partsOf(newLine(null, 'trunk', 31, { role: 'user', content: old }))).toEqual(['time', 'summaries', 'own', 'own'])
-    // An app that did not know of the list changed the content and left the list as it was: the list no longer fits.
-    const changed = newLine(null, 'trunk', 31, { role: 'user', content: old })
-    changed.meta.parts = ['time', 'own', 'own']
-    expect(partsOf(changed)).toEqual(['time', 'summaries', 'own', 'own'])
+    expect(partsOf(newLine(null, 'trunk', 31, { role: 'user', content: old }))).toEqual(['own', 'own', 'own', 'own'])
+    // A list that is too short says nothing of the rest.
+    const short = newLine(null, 'trunk', 31, { role: 'user', content: old })
+    short.meta.parts = ['time']
+    expect(partsOf(short)).toEqual(['time', 'own', 'own', 'own'])
     expect(partsOf(newLine(null, 'branch', 1, { role: 'user', content: 'plain' }))).toEqual([])
+  })
+
+  it('are told by their looks only in a file of a format before 5, where it is read, and nothing is written for it', () => {
+    const old = [{ type: 'text', text: stamp }, { type: 'text', text: '以下是这份课件前面各页的概述。这些页的截图……\n\n第 1 页：……' }, { type: 'image', source: {} }, { type: 'text', text: '第 31 页，共 60 页。' }]
+    const lines = (): StoreLine[] => {
+      const sys = newLine(null, 'system', null, null)
+      const first = newLine(sys.id, 'trunk', 31, { role: 'user', content: old })
+      const reply = newLine(first.id, 'trunk', 31, { role: 'assistant', content: [{ type: 'text', text: 'E31' }] })
+      const question = newLine(reply.id, 'branch', 31, { role: 'user', content: [{ type: 'text', text: stamp }, { type: 'text', text: 'Q' }] })
+      return [sys, first, reply, question]
+    }
+    const earlier = tmpFile()
+    appendRecords(earlier, [{ ...header, version: 4 }, ...lines()])
+    const text = readFileSync(earlier, 'utf8')
+    expect(loadStore(earlier).lines.map((l) => l.meta.parts)).toEqual([undefined, ['time', 'summaries', 'own', 'own'], undefined, ['time', 'own']])
+    expect(readFileSync(earlier, 'utf8')).toBe(text)
+    // In a file of this format the same words are just words.
+    const current = tmpFile()
+    appendRecords(current, [{ ...header, version: 5 }, ...lines()])
+    expect(loadStore(current).lines.map((l) => l.meta.parts)).toEqual([undefined, undefined, undefined, undefined])
   })
 })
 
