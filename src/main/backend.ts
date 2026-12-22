@@ -97,7 +97,11 @@ export function openAiBackend(client: OpenAI, api: 'openai-chat-completions' | '
     },
     async models() {
       const models: ModelInfo[] = []
-      for await (const model of client.models.list()) models.push({ id: model.id, name: model.id })
+      for await (const model of client.models.list()) {
+        // The API has no name for a model beside its id. Some gateways that speak it add one (OpenRouter does).
+        const name = (model as { name?: unknown }).name
+        models.push({ id: model.id, name: typeof name === 'string' && name.trim() ? name.trim() : model.id })
+      }
       return models.sort((a, b) => a.id.localeCompare(b.id))
     },
   }

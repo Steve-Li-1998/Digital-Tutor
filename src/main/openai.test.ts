@@ -5,7 +5,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type OpenAI from 'openai'
 import { describe, expect, it } from 'vitest'
 import type { StoreLine } from '../shared/types'
-import { anthropicBackend, type Backend, type SendArgs } from './backend'
+import { anthropicBackend, openAiBackend, type Backend, type SendArgs } from './backend'
 import { toRequest } from './claude'
 import { CITATIONS } from './config'
 import { responseCacheOptions, streamResponse, toChatMessages, toResponseInput } from './openai'
@@ -413,6 +413,36 @@ describe('what Anthropic does on its side', () => {
       { kind: 'action', action: { kind: 'search', detail: 'adam' } },
       { kind: 'text', delta: 'T' },
       { kind: 'text', delta: ' ([a.example](https://a.example/p))' },
+    ])
+  })
+})
+
+describe('the models an OpenAI endpoint lists', () => {
+  const listing = (models: unknown[]): OpenAI =>
+    ({
+      models: {
+        list: () => ({
+          async *[Symbol.asyncIterator]() {
+            yield* models
+          },
+        }),
+      },
+    }) as unknown as OpenAI
+
+  it('have the name a gateway gives them, and their id where it gives none', async () => {
+    const client = listing([
+      // OpenAI itself says no more than the id.
+      { id: 'gpt-x', object: 'model', created: 1, owned_by: 'openai' },
+      // OpenRouter adds a name.
+      { id: 'anthropic/claude-opus', name: 'Anthropic: Claude Opus' },
+      { id: 'blank', name: '  ' },
+      { id: 'odd', name: 7 },
+    ])
+    expect(await openAiBackend(client, 'openai-chat-completions').models()).toEqual([
+      { id: 'anthropic/claude-opus', name: 'Anthropic: Claude Opus' },
+      { id: 'blank', name: 'blank' },
+      { id: 'gpt-x', name: 'gpt-x' },
+      { id: 'odd', name: 'odd' },
     ])
   })
 })
