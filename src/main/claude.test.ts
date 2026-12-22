@@ -63,6 +63,20 @@ describe('makeClient', () => {
     expect(seen[0].apiKey).toBe('K3')
     expect(seen[0].authorization).toBe('Bearer K3')
   })
+
+  it('sends a request when no key was saved: a server on this computer asks for none', async () => {
+    const saved = { key: process.env['ANTHROPIC_API_KEY'], token: process.env['ANTHROPIC_AUTH_TOKEN'] }
+    delete process.env['ANTHROPIC_API_KEY']
+    delete process.env['ANTHROPIC_AUTH_TOKEN']
+    try {
+      seen.length = 0
+      await makeClient({ urlMode: 'base', url: origin }, null).messages.create(request)
+      expect(seen.map((s) => s.path)).toEqual(['/v1/messages'])
+    } finally {
+      if (saved.key !== undefined) process.env['ANTHROPIC_API_KEY'] = saved.key
+      if (saved.token !== undefined) process.env['ANTHROPIC_AUTH_TOKEN'] = saved.token
+    }
+  })
 })
 
 describe('classifyError', () => {

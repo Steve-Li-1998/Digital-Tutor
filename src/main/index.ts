@@ -6,8 +6,8 @@ import type {
   Effort,
   ApiResult, DocState, LayoutProgress, LocalMinerUState, TranslationState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
-import { envKey, makeBackend, type Backend, unusable } from './backend'
-import { classifyError, noKey } from './claude'
+import { makeBackend, type Backend, unusable } from './backend'
+import { classifyError } from './claude'
 import { opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS, fillTranslationPrompt } from './config'
 import { Session, type RunConfig } from './session'
@@ -101,11 +101,6 @@ function getClient(pane: Pane): Backend {
   return client
 }
 
-/** Whether a window can send a request at all: a saved key for its profile, or one in the environment. */
-function hasKey(pane: Pane): boolean {
-  const profile = profileOf(pane)
-  return Boolean(settings.keyOf(profile.id) || envKey(profile.apiType))
-}
 
 /**
  * Makes sure a window's profile has a model. One for which none was ever chosen takes the first model its
@@ -285,7 +280,6 @@ function registerIpc(): void {
   ipcMain.handle('chooseModel', async (e): Promise<ApiResult<SettingsView>> => {
     const pane = paneOf(e)
     if (!pane) return failure(t('没有找到这个窗口。'))
-    if (!hasKey(pane)) return noKey()
     return (await noModel(pane)) ?? { ok: true, value: viewFor(pane) }
   })
 
@@ -364,7 +358,6 @@ function registerIpc(): void {
   ipcMain.handle('translatePage', async (e, args: { page: number; imageBase64: string }): Promise<ApiResult<Record<string, string>>> => {
     const pane = paneOf(e)
     if (!pane?.session) return noSession()
-    if (!hasKey(pane)) return noKey()
     const missing = await noModel(pane)
     if (missing) return missing
     const { model, effort, effortEnabled, cache } = profileOf(pane)
@@ -494,7 +487,6 @@ function registerIpc(): void {
     async (e, args: { page: number; total: number; imageBase64: string }): Promise<ApiResult<PageView>> => {
       const pane = paneOf(e)
       if (!pane?.session) return noSession()
-      if (!hasKey(pane)) return noKey()
       try {
         return (await noModel(pane)) ?? (await pane.session.generatePage(getClient(pane), args, emitTo(pane)))
       } catch (error) {
@@ -511,7 +503,6 @@ function registerIpc(): void {
   ipcMain.handle('summarizeSegment', async (e): Promise<ApiResult<true>> => {
     const pane = paneOf(e)
     if (!pane?.session) return noSession()
-    if (!hasKey(pane)) return noKey()
     try {
       return (await noModel(pane)) ?? (await pane.session.summarizeSegment(getClient(pane), emitTo(pane)))
     } catch (error) {
@@ -547,7 +538,7 @@ function registerIpc(): void {
       if (!pane?.session) return noSession()
       const { session } = pane
       try {
-        const problem = hasKey(pane) ? await noModel(pane) : noKey()
+        const problem = await noModel(pane)
         return await run(session, problem ? unusable(profileOf(pane).apiType, problem) : getClient(pane), args, emitTo(pane))
       } catch (error) {
         return { ok: false, ...classifyError(error) }

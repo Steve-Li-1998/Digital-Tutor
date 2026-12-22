@@ -24,6 +24,9 @@ import { roleOf } from './store'
 export function makeClient(profile: { urlMode: 'base' | 'full'; url: string }, apiKey: string | null): Anthropic {
   const options: ClientOptions = {}
   if (apiKey) options.apiKey = apiKey
+  // The SDK sends nothing without a key. Whether one is needed is for the endpoint to say: a server on the
+  // reader's own computer asks for none, and one that does answers that the key is wrong.
+  else if (!process.env['ANTHROPIC_API_KEY'] && !process.env['ANTHROPIC_AUTH_TOKEN']) options.apiKey = 'missing'
   const url = profile.url.trim()
   if (url && profile.urlMode === 'base') options.baseURL = url.replace(/\/+$/, '')
   if (url && profile.urlMode === 'full') options.fetch = (_input, init) => fetch(url, init)
@@ -412,12 +415,3 @@ function classifyOpenAi(error: InstanceType<typeof OpenAI.APIError>): { code: Fa
   return { code: 'error', message: withDetail(t('接口错误 {status}', { status: error.status ?? '' }), detail) }
 }
 
-/**
- * The failure to report when a request cannot even be sent because no key is available. A function, so the
- * message is in the language of the moment it is reported.
- */
-export const noKey = (): { ok: false; code: 'auth'; message: string } => ({
-  ok: false,
-  code: 'auth',
-  message: t('这组 API 配置没有保存密钥，系统环境变量里也没有找到。'),
-})

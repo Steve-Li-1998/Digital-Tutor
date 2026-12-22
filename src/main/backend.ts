@@ -127,9 +127,3 @@ export function unusable(api: ApiType, problem: { code: 'auth' | 'error'; messag
   return { api, send: refuse, models: refuse }
 }
 
-/** The environment variables a profile's key can come from when none is saved. */
-export function envKey(apiType: ApiType): string | undefined {
-  if (apiType === 'openai-chat-completions' || apiType === 'openai-responses') return process.env['OPENAI_API_KEY']
-  if (apiType === 'gemini-interactions') return process.env['GEMINI_API_KEY'] || process.env['GOOGLE_API_KEY']
-  return process.env['ANTHROPIC_API_KEY'] || process.env['ANTHROPIC_AUTH_TOKEN']
-}

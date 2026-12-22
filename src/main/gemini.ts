@@ -19,7 +19,7 @@ import { t } from './i18n'
 export function makeGemini(profile: { urlMode: 'base' | 'full'; url: string }, apiKey: string | null, fetcher: typeof fetch = fetch): GoogleGenAI {
   const url = profile.url.trim()
   return new GoogleGenAI({
-    // The SDK refuses to start without a key; a request without one is stopped before it gets here.
+    // The SDK refuses to start without a key. Whether one is needed is for the endpoint to say.
     apiKey: apiKey || process.env['GEMINI_API_KEY'] || process.env['GOOGLE_API_KEY'] || 'missing',
     httpOptions: {
       // The version is part of the address a reader gives.

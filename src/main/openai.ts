@@ -18,7 +18,8 @@ import { t } from './i18n'
  * - full URL: every request is sent to exactly that address.
  */
 export function makeOpenAI(profile: { urlMode: 'base' | 'full'; url: string }, apiKey: string | null): OpenAI {
-  // The SDK refuses to start without a key; a request without one is stopped before it gets here.
+  // The SDK refuses to start without a key. Whether one is needed is for the endpoint to say: a server on the
+  // reader's own computer asks for none.
   const options: ClientOptions = { apiKey: apiKey || process.env['OPENAI_API_KEY'] || 'missing' }
   const url = profile.url.trim()
   if (url && profile.urlMode === 'base') options.baseURL = url.replace(/\/+$/, '')

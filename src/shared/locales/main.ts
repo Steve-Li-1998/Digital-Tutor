@@ -13,7 +13,6 @@ export const en: Dictionary = {
   '请求过于频繁或额度不足（429）': 'Too many requests, or the quota is used up (429)',
   '网络连接失败，请检查网络和接口地址后重试。': 'Could not connect. Check the network and the API address, then try again.',
   '接口错误 {status}': 'API error {status}',
-  '这组 API 配置没有保存密钥，系统环境变量里也没有找到。': 'No key is saved for this API profile, and none was found in the environment variables.',
   '接口报告这次生成失败，没有说明原因。': 'The API reported that this generation failed, without giving a reason.',
   '接口返回了错误。': 'The API returned an error.',
   '接口的回复没有正常结束。': 'The API’s reply did not end properly.',
@@ -105,8 +104,6 @@ export const de: Dictionary = {
   '网络连接失败，请检查网络和接口地址后重试。':
     'Die Verbindung ist fehlgeschlagen. Bitte prüfen Sie das Netzwerk und die API-Adresse und versuchen Sie es erneut.',
   '接口错误 {status}': 'API-Fehler {status}',
-  '这组 API 配置没有保存密钥，系统环境变量里也没有找到。':
-    'Für dieses API-Profil ist kein API-Schlüssel gespeichert, und in den Umgebungsvariablen wurde auch keiner gefunden.',
   '接口报告这次生成失败，没有说明原因。': 'Die API hat gemeldet, dass diese Erstellung fehlgeschlagen ist, ohne einen Grund zu nennen.',
   '接口返回了错误。': 'Die API hat einen Fehler gemeldet.',
   '接口的回复没有正常结束。': 'Die Antwort der API wurde nicht ordnungsgemäß abgeschlossen.',
