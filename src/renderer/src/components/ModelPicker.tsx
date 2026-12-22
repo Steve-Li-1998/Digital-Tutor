@@ -199,7 +199,9 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
                           void select(active.id, m.id)
                         }}
                       >
-                        {m.id}
+                        <span>{m.id}</span>
+                        {/* Not every API gives a model a name of its own. */}
+                        {m.name !== m.id && <small>{m.name}</small>}
                       </button>
                     </li>
                   ))}

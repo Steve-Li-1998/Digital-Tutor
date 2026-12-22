@@ -6,6 +6,7 @@ import { moved } from '../order'
 import type { ApiType, GenerationSettings, ModelInfo, ProfileDraft, SearchProvider, SettingsView, SummarySettings, TranslationSettings, WebSettings, MinerUSettings, LocalMinerUState } from '../../../shared/types'
 import { Icon } from './Icon'
 import { KeyInput } from './KeyInput'
+import { ModelField } from './ModelField'
 import { UsageStats } from './UsageStats'
 
 /** A profile being edited. `key` follows ProfileDraft: undefined keeps, null clears, a string sets. */
@@ -830,24 +831,22 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                   </select>
                 </label>
                 {translator ? (
-                  <label className="field">
-                    <span>{t('翻译用的模型')}</span>
-                    <input
-                      list="translation-models"
+                  // Not a label: a press on the list would count as one on the field.
+                  <div className="field">
+                    <div className="field-head">
+                      <label htmlFor="translation-model">{t('翻译用的模型')}</label>
+                    </div>
+                    <ModelField
+                      id="translation-model"
                       value={translation.model}
-                      onChange={(e) => setTranslation({ ...translation, model: e.target.value })}
+                      onChange={(model) => setTranslation({ ...translation, model })}
+                      models={translatorModels}
                       placeholder={translator.model}
-                      spellCheck={false}
                     />
-                    <datalist id="translation-models">
-                      {translatorModels.map((m) => (
-                        <option key={m.id} value={m.id}>{m.name}</option>
-                      ))}
-                    </datalist>
                     <small className="muted">
                       {t('翻译每一页是一个单独的请求，可以交给便宜的模型。留空则用这组配置自己的模型。修改只影响之后翻译的页。')}
                     </small>
-                  </label>
+                  </div>
                 ) : (
                   <small className="muted option-note">{t('用讲解正在用的那组配置和模型来翻译。')}</small>
                 )}
