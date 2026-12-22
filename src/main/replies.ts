@@ -273,18 +273,45 @@ function readChat(raw: unknown): Reply {
   return reply
 }
 
+/** A formula or a piece of code in a text: nothing may be written into it. `block` stands on lines of its own. */
+const UNBROKEN = /(```[\s\S]*?(?:```|$)|\$\$[\s\S]*?(?:\$\$|$)|\\\[[\s\S]*?(?:\\\]|$))|`[^`\n]*`|\\\([\s\S]*?(?:\\\)|$)|\$(?!\s)[^$\n]*?[^\s$]\$/g
+
+/**
+ * Where a link may be written for a place in the text. A place inside a formula or a piece of code would
+ * break it: within a line the link goes after it, and for one on lines of its own to the end of what is
+ * written before it, where it reads better than in a paragraph of its own behind it.
+ */
+function linkPlace(text: string, at: number): { at: number; apart: boolean } {
+  for (const found of text.matchAll(UNBROKEN)) {
+    const from = found.index
+    const to = from + found[0].length
+    if (from >= at) break
+    if (at >= to) continue
+    if (found[1] === undefined) return { at: to, apart: false }
+    const before = text.slice(0, from).trimEnd().length
+    // Nothing before it: after it, in a paragraph of its own, since on its last line it would be a part of it.
+    return before > 0 ? { at: before, apart: false } : { at: to, apart: true }
+  }
+  return { at, apart: false }
+}
+
 /**
  * The text of a reply with its sources as links. The API marks the passage a source backs, and usually has
- * already written the link there; where it has not, the link is put at the end of the passage.
+ * already written the link there; where it has not, the link is put at the end of the passage. Sources that
+ * come to stand at the same place are named once.
  */
 function cited(text: string, annotations: Array<{ type?: unknown; url?: unknown; start_index?: unknown; end_index?: unknown }> | undefined): string {
   const marks = (annotations ?? [])
     .flatMap((a) => (a.type === 'url_citation' && typeof a.url === 'string' && typeof a.end_index === 'number' ? [{ url: a.url, start: typeof a.start_index === 'number' ? a.start_index : a.end_index, end: a.end_index }] : []))
-    .sort((a, b) => b.end - a.end)
+    .filter((mark) => mark.end <= text.length && !text.slice(mark.start, mark.end).includes(mark.url))
+    .map((mark) => ({ url: mark.url, ...linkPlace(text, mark.end) }))
+    .filter((mark, index, all) => all.findIndex((other) => other.url === mark.url && other.at === mark.at) === index)
+    .sort((a, b) => b.at - a.at)
   let out = text
   for (const mark of marks) {
-    if (mark.end > out.length || text.slice(mark.start, mark.end).includes(mark.url)) continue
-    out = out.slice(0, mark.end) + citation(mark.url) + out.slice(mark.end)
+    const after = out.slice(mark.at)
+    const link = mark.apart ? '\n\n' + citation(mark.url).trimStart() + (after === '' || after.startsWith('\n\n') ? '' : '\n\n') : citation(mark.url)
+    out = out.slice(0, mark.at) + link + (mark.apart ? after.replace(/^[ \t]*\n?(?!\n)/, '') : after)
   }
   return out
 }

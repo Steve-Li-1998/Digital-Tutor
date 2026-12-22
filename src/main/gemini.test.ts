@@ -58,6 +58,26 @@ describe('readReply', () => {
     expect(reply.text).toBe('雅可比矩阵是偏导数。 ([example.com](https://example.com/j))它很有用。')
     expect(reply.sources).toEqual([{ title: 'J', url: 'https://example.com/j' }])
   })
+  it('writes no source into a formula or a piece of code, and names one source once at a place', () => {
+    const read = (text: string, ends: number[]): string =>
+      readReply('gemini-interactions', own([
+        { type: 'model_output', content: [{ type: 'text', text, annotations: ends.map((end_index) => ({ type: 'url_citation', url: 'https://example.com/j', title: 'J', start_index: 0, end_index })) }] },
+      ])).text
+    const link = ' ([example.com](https://example.com/j))'
+    // On lines of its own: the links that fall into it go to the end of the sentence before it, as one.
+    const matrix = 'The matrix:\n\n$$\\mathbf{J} = \\begin{bmatrix}\n\\frac{\\partial f_1}{\\partial x_1}\n\\end{bmatrix}$$\n\nIts rows.'
+    expect(read(matrix, [matrix.indexOf('\\partial f_1') + 3, matrix.indexOf('\\partial x_1') + 5])).toBe(matrix.replace('The matrix:', () => 'The matrix:' + link))
+    // Within a line: after it.
+    expect(read('With $\\frac{a}{b}$ and `co de` here.', [9])).toBe('With $\\frac{a}{b}$' + link + ' and `co de` here.')
+    expect(read('With $\\frac{a}{b}$ and `co de` here.', [26])).toBe('With $\\frac{a}{b}$ and `co de`' + link + ' here.')
+    // Nothing before it: after it, as a paragraph between it and what follows.
+    expect(read('$$x^2$$\nSo.', [4])).toBe('$$x^2$$\n\n([example.com](https://example.com/j))\n\nSo.')
+    expect(read('$$x^2$$', [4])).toBe('$$x^2$$\n\n([example.com](https://example.com/j))')
+    expect(read('$$x^2$$\n\nSo.', [4])).toBe('$$x^2$$\n\n([example.com](https://example.com/j))\n\nSo.')
+    // At the end of a formula, and in plain text, a link stands where it was put.
+    expect(read('With $x$ here.', [8])).toBe('With $x$' + link + ' here.')
+    expect(read('Costs $5 here.', [10])).toBe('Costs $5 h' + link + 'ere.')
+  })
 })
 
 describe('toInteractionInput', () => {
