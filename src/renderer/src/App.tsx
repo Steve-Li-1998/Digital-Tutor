@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type {
   Delta, Effort,
   ApiResult, DocState, ImageAttachment, LayoutProgress, PageView, QaView, Question, SettingsView, TranslationState,
@@ -43,6 +43,7 @@ import { ModelPicker } from './components/ModelPicker'
 import { SettingsPage } from './components/SettingsPage'
 import { Thumbnails } from './components/Thumbnails'
 import { Viewer } from './components/Viewer'
+import type { Toast } from './components/Toasts'
 import { NotesPanel } from './components/NotesPanel'
 import { changed, redone, startHistory, undone, type NotesHistory } from './notesHistory'
 import { Splitter } from './components/Splitter'
@@ -71,6 +72,10 @@ export function App() {
   const [askError, setAskError] = useState<string | null>(null)
   // The API refused thinking written under another system prompt or other tools, in generation or in a question; the reader decides in the notice.
   const [staleThinking, setStaleThinking] = useState<'generation' | 'question' | null>(null)
+  // The answer the API refused for its thinking: written again once the reader agreed to go on without it.
+  const staleAnswer = useRef<{ page: number; answerId: string } | null>(null)
+  // The notices the reader put away. One comes back when what it tells happens again.
+  const [closed, setClosed] = useState<readonly string[]>([])
   const [needKey, setNeedKey] = useState(false)
   const [run, setRun] = useState(0)
   // The reader interrupted automatic generation. The main process remembers this per PDF.
@@ -450,13 +455,19 @@ export function App() {
 
   /**
    * The reader's yes in the notice after the API refused thinking written under another system prompt or other tools: it is recorded,
-   * and generation goes on. A refused question is for the reader to send again.
+   * and what was refused is asked for again: generation goes on, and the answer is written anew.
    */
   const dropStaleThinking = async (): Promise<void> => {
     const from = staleThinking
     if (!(await window.tutor.dropStaleThinking()).ok) return
     setStaleThinking(null)
-    if (from === 'generation') retry()
+    if (from === 'generation') return retry()
+    const refused = staleAnswer.current
+    staleAnswer.current = null
+    if (!refused) return
+    const asked = branches[refused.page] ?? []
+    const index = asked.findIndex((m) => m.id === refused.answerId)
+    if (index >= 0) void runThread(asked.slice(0, index), [], (target) => window.tutor.regenerateAnswer({ page: target, answerId: refused.answerId }), refused.page)
   }
 
   const pause = (): void => {
@@ -519,7 +530,11 @@ export function App() {
     if (!result.ok) {
       if (result.code === 'auth') setNeedKey(true)
       // Stopped by the reader: not an error to report.
-      if (result.code === 'stale-thinking') setStaleThinking('question')
+      if (result.code === 'stale-thinking') {
+        const last = kept?.at(-1)
+        staleAnswer.current = last?.failed && last.role === 'assistant' ? { page: target, answerId: last.id } : null
+        setStaleThinking('question')
+      }
       // An answer that failed says itself what went wrong.
       else if (!kept?.at(-1)?.failed && result.code !== 'aborted') setAskError(result.message)
     }
@@ -853,6 +868,23 @@ export function App() {
     })
   }, [language, settings?.explainLanguage, openPdf])
 
+  // Everything that went wrong is told in a floating notice over the PDF, whatever is showing in the columns.
+  const STALE = t('接口拒绝了这次请求：这一段已有的思考内容是在不同的系统提示词或工具设置下生成的。继续的话，模型将读不到这一段之前的思考；讲解和回答的正文不受影响，这个选择会记在课件的记录里。')
+  const errors: Toast[] = [
+    ...(staleThinking ? [{ id: `stale:${staleThinking}`, kind: 'error' as const, text: STALE, actions: [{ label: t('不带之前的思考继续'), run: () => void dropStaleThinking() }] }] : []),
+    ...(needKey
+      ? [{ id: 'key', kind: 'error' as const, text: genError ?? askError ?? t('当前这组 API 配置没有可用的密钥，或密钥无效。'), actions: [{ label: t('打开设置'), run: () => setShowSettings(true) }] }]
+      : []),
+    ...(genError && !needKey && staleThinking !== 'generation' ? [{ id: `generation:${genError}`, kind: 'error' as const, text: t('讲解生成已暂停：{error}', { error: genError }) }] : []),
+    ...(askError && !needKey && staleThinking !== 'question' ? [{ id: `answer:${askError}`, kind: 'error' as const, text: t('回答没有完成：{error}', { error: askError }) }] : []),
+  ]
+  const errorIds = errors.map((error) => error.id).join('\n')
+  // One that is no longer told is forgotten, so that it is shown when it is told again.
+  useEffect(() => {
+    setClosed((current) => (current.every((id) => errorIds.split('\n').includes(id)) ? current : current.filter((id) => errorIds.split('\n').includes(id))))
+  }, [errorIds])
+  const toasts = errors.filter((error) => !closed.includes(error.id)).map((error) => ({ ...error, close: { run: () => setClosed((current) => [...current, error.id]) } }))
+
   // What waits for the reader to act. The column of explanations says it; with that column put away it is
   // said over the PDF, and with the window behind others by a notification of the system.
   const waitingFor: string | null =
@@ -992,38 +1024,6 @@ export function App() {
           </div>
         </div>
       )}
-      {needKey && (
-        <div className="notice error">
-          <Icon name="alert" size={16} />
-          <div>
-            <p>{genError ?? askError ?? t('当前这组 API 配置没有可用的密钥，或密钥无效。')}</p>
-            <button className="link" onClick={() => setShowSettings(true)}>
-              {t('打开设置')}
-            </button>
-          </div>
-        </div>
-      )}
-      {staleThinking && (
-        <div className="notice error">
-          <Icon name="alert" size={16} />
-          <div>
-            <p>{t('接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的系统提示词或工具设置下生成的（可能改过提示词或联网工具的设置，也可能是程序更新了工具）。')}</p>
-            <p>{t('继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。')}</p>
-            {staleThinking === 'question' && <p>{t('确认后，请重新生成刚才的回答。')}</p>}
-            <button className="secondary" onClick={() => void dropStaleThinking()}>
-              {t('不带之前的思考继续')}
-            </button>
-          </div>
-        </div>
-      )}
-      {genError && !needKey && staleThinking !== 'generation' && (
-        <div className="notice error">
-          <Icon name="alert" size={16} />
-          <div>
-            <p>{t('讲解生成已暂停：{error}', { error: genError })}</p>
-          </div>
-        </div>
-      )}
     </>
   )
 
@@ -1056,7 +1056,8 @@ export function App() {
           </button>
         </div>
       </header>
-      <main className="body">
+      {/* The width of the column of explanations is told to the styles: the floating notices take it while it shows. */}
+      <main className="body" style={{ '--ai-width': `${columns.aiWidth}px` } as CSSProperties}>
         {layout.thumbs && (
           <>
         <Thumbnails
@@ -1085,7 +1086,8 @@ export function App() {
           aiShown={layout.ai}
           onToggleAi={() => changeLayout({ ai: !layout.ai })}
           aiWaiting={layout.ai ? null : waitingFor}
-          aiBanner={dismissed !== waitingFor}
+          aiBanner={Boolean(liveQuestion?.approval) && dismissed !== waitingFor}
+          toasts={toasts}
           onDismissBanner={() => setDismissed(waitingFor)}
           translation={{
             blocks: translation.layout ? (translation.layout[page - 1]?.blocks ?? []) : null,
@@ -1165,7 +1167,6 @@ export function App() {
           onRetry={retry}
           qa={branches[page] ?? []}
           liveQuestion={liveQuestion}
-          askError={askError}
           canAsk={canAsk}
           canWrite={!readonly}
           ready={(on) => !readonly && !opening && !liveQuestion && explained.has(on)}

@@ -23,6 +23,13 @@ function showFatal(message: string): void {
 window.addEventListener('error', (event) => showFatal(String(event.error?.stack ?? event.message)))
 window.addEventListener('unhandledrejection', (event) => showFatal(String(event.reason?.stack ?? event.reason)))
 
+// How wide a scrollbar is on this computer, for what is laid out beside one.
+const probe = document.createElement('div')
+probe.style.cssText = 'position:absolute;top:-999px;width:100px;height:100px;overflow:scroll'
+document.body.append(probe)
+document.documentElement.style.setProperty('--scrollbar', `${probe.offsetWidth - probe.clientWidth}px`)
+probe.remove()
+
 if (!window.tutor) {
   showFatal(t('预加载脚本没有加载（window.tutor 不存在），界面无法与主进程通信。'))
 } else {

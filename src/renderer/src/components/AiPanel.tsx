@@ -76,7 +76,6 @@ interface Props {
   onRetry: () => void
   qa: QaView[]
   liveQuestion: LiveQuestion | null
-  askError: string | null
   /** Whether a question about this page can be sent, now or once what it waits for is done. */
   canAsk: boolean
   /** Whether a question can be written at all. */
@@ -104,7 +103,7 @@ interface Props {
   hidden: boolean
   /** The reader's notes, shown in place of the explanation while the notes tab is open. */
   notes: ReactNode
-  /** Banner shown above the content (errors, read-only notice). */
+  /** Shown above the content: what state the PDF's record is in. What goes wrong is told in a floating notice. */
   notice: ReactNode
   /** The configuration / model switch shown under the question box. */
   picker: ReactNode
@@ -228,7 +227,6 @@ export function AiPanel(props: Props) {
           page={page}
           qa={qa}
           live={liveHere}
-          error={props.askError}
           canEdit={props.canEdit}
           onRegenerate={props.onRegenerate}
           onEditQuestion={props.onEditQuestion}
@@ -369,7 +367,7 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, gen
       </div>
     )
   }
-  // Stopped on an error: the reason is in the notice above, and the way on is here and in the header.
+  // Stopped on an error: the reason is in the floating notice, and the way on is here and in the header.
   if (generationStopped) {
     return (
       <div className="placeholder">
@@ -450,7 +448,6 @@ interface QaProps {
   page: number
   qa: QaView[]
   live: LiveQuestion | null
-  error: string | null
   canEdit: boolean
   onRegenerate: (answerId: string) => void
   onEditQuestion: (questionId: string, text: string, images: ImageAttachment[]) => void
@@ -460,8 +457,8 @@ interface QaProps {
   onSwitchVersion: (messageId: string, direction: -1 | 1) => void
 }
 
-function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDeleteQuestion, onDeleteAnswer, onSwitchVersion }: QaProps) {
-  if (qa.length === 0 && !live) return error ? <p className="error-text">{error}</p> : null
+function Qa({ page, qa, live, canEdit, onRegenerate, onEditQuestion, onDeleteQuestion, onDeleteAnswer, onSwitchVersion }: QaProps) {
+  if (qa.length === 0 && !live) return null
   return (
     <section className="qa" aria-label={t('这一页的问答')}>
       <h3 className="qa-title">{t('这一页的问答')}</h3>
@@ -503,7 +500,6 @@ function Qa({ page, qa, live, error, canEdit, onRegenerate, onEditQuestion, onDe
             {(part === live || part.parts) && <Reply reply={part} streaming={part === live && !part.approval} unfinished />}
           </React.Fragment>
         ))}
-      {error && <p className="error-text">{error}</p>}
     </section>
   )
 }

@@ -6,6 +6,7 @@ import { usePageCanvas } from '../usePageCanvas'
 import { t } from '../i18n'
 import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
+import { Toasts, type Toast } from './Toasts'
 import { ReadTextLayer, TranslationLayer } from './TranslationLayer'
 import { blockAt, linesOnlyRead, pageColours, pageTableLines, type BlockColours, type ReadLine } from '../translation'
 import type { Box, LayoutBlock } from '../../../shared/layout'
@@ -28,6 +29,8 @@ interface Props {
   aiWaiting: string | null
   aiBanner: boolean
   onDismissBanner: () => void
+  /** What the rest of the app has to tell: shown above the viewer's own notices. */
+  toasts: Toast[]
   /** The translation of the page in view. */
   translation: PageTranslation
   onTranslate: () => void
@@ -118,7 +121,7 @@ function usePageText(pdf: Pdf, page: number, width: number, on: boolean, covered
   return ref
 }
 
-export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, translation, onTranslate, all, onTranslateAll, onCancelTranslateAll, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings }: Props) {
+export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, toasts, translation, onTranslate, all, onTranslateAll, onCancelTranslateAll, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings }: Props) {
   // The original on the left and the translation on the right, in place of one page that shows either.
   const [side, setSide] = useState(false)
   // Whether translated pages show their translation or the original. Kept while turning pages.
@@ -332,6 +335,23 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           ? t('左边是原文，右边是译文（按住 Ctrl 点击某一段，可以只切换那一段）')
           : showTranslated ? t('显示原文（按住 Ctrl 点击某一段，可以只切换那一段）') : t('显示译文（按住 Ctrl 点击某一段，可以只切换那一段）')
 
+  // Everything that is told over the page, in one list: what the app has to say, and what the viewer itself has.
+  const floating: Toast[] = [
+    ...toasts,
+    ...(aiWaiting && aiBanner
+      ? [{ id: `waiting:${aiWaiting}`, kind: 'waiting' as const, text: aiWaiting, open: { title: t('显示讲解栏'), run: onToggleAi }, close: { run: onDismissBanner } }]
+      : []),
+    ...(mineru.progress ? [{ id: 'analysis', kind: 'busy' as const, text: mineru.progress, close: { label: t('取消解析'), run: onCancelAnalysis } }] : []),
+    ...(all.progress
+      ? [{
+          id: 'translate-all', kind: 'busy' as const,
+          text: t('正在翻译全部：{done} / {total} 页', { done: all.progress.done, total: all.progress.total }),
+          close: { label: t('停止翻译全部'), run: onCancelTranslateAll },
+        }]
+      : []),
+    ...(translation.error ? [{ id: `translation:${translation.error}`, kind: 'error' as const, text: translation.error, close: { run: onDismissTranslationError } }] : []),
+  ]
+
   const commitDraft = (): void => {
     const n = Number.parseInt(draft, 10)
     if (Number.isFinite(n)) onPage(Math.min(numPages, Math.max(1, n)))
@@ -430,52 +450,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           </button>
         </div>
       </div>
-      <div className="viewer-banners">
-        {aiWaiting && aiBanner && (
-          <div className="viewer-banner" role="alert">
-            <button className="viewer-banner-text" onClick={onToggleAi} title={t('显示讲解栏')}>
-              <Icon name="alert" size={16} />
-              <span>{aiWaiting}</span>
-            </button>
-            <button className="icon-btn" onClick={onDismissBanner} aria-label={t('关闭提示')} title={t('关闭提示')}>
-              <Icon name="x" size={15} />
-            </button>
-          </div>
-        )}
-        {mineru.progress && (
-          <div className="viewer-banner info" role="status">
-            <div className="viewer-banner-text">
-              <Icon name="loader" size={16} spin />
-              <span>{mineru.progress}</span>
-            </div>
-            <button className="icon-btn" onClick={onCancelAnalysis} aria-label={t('取消解析')} title={t('取消解析')}>
-              <Icon name="x" size={15} />
-            </button>
-          </div>
-        )}
-        {all.progress && (
-          <div className="viewer-banner info" role="status">
-            <div className="viewer-banner-text">
-              <Icon name="loader" size={16} spin />
-              <span>{t('正在翻译全部：{done} / {total} 页', { done: all.progress.done, total: all.progress.total })}</span>
-            </div>
-            <button className="icon-btn" onClick={onCancelTranslateAll} aria-label={t('停止翻译全部')} title={t('停止翻译全部')}>
-              <Icon name="x" size={15} />
-            </button>
-          </div>
-        )}
-        {translation.error && (
-          <div className="viewer-banner" role="alert">
-            <div className="viewer-banner-text">
-              <Icon name="alert" size={16} />
-              <span>{translation.error}</span>
-            </div>
-            <button className="icon-btn" onClick={onDismissTranslationError} aria-label={t('关闭提示')} title={t('关闭提示')}>
-              <Icon name="x" size={15} />
-            </button>
-          </div>
-        )}
-      </div>
+      <Toasts items={floating} />
       <div className="canvas-area" ref={areaRef} onCopy={copyFormulasAsSource}>
         <div className="page-pair">
           <div className="page-sheet" {...pointing}>

@@ -47,11 +47,8 @@ export const en: Dictionary = {
     'The notes were changed elsewhere, and what is in the file now has been loaded. Your latest change was not saved; Undo brings it back.',
 
   // Questions before something is done
-  '接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的系统提示词或工具设置下生成的（可能改过提示词或联网工具的设置，也可能是程序更新了工具）。':
-    'The API refused this request: the thinking already in this part of the conversation was written with a different system prompt or different tools (the prompt or the web tool settings may have been changed, or the app’s tools updated).',
-  '继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。':
-    'If you continue, the model can no longer read the earlier thinking of this part. The text of the explanations and answers is not affected, and the thinking can still be viewed in the interface. The choice is recorded in the PDF’s context file, and every later request of this part is handled the same way.',
-  '确认后，请重新生成刚才的回答。': 'Then have the answer written again.',
+  '接口拒绝了这次请求：这一段已有的思考内容是在不同的系统提示词或工具设置下生成的。继续的话，模型将读不到这一段之前的思考；讲解和回答的正文不受影响，这个选择会记在课件的记录里。':
+    'The API refused this request: the thinking already in this part of the conversation was written with a different system prompt or different tools. If you continue, the model can no longer read the earlier thinking of this part; the text of the explanations and answers is not affected, and the choice is recorded with the PDF.',
   不带之前的思考继续: 'Continue without the earlier thinking',
   '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
     'Explanations will be generated anew for the whole PDF. The existing explanations and answers are kept as a renamed backup file. Continue?',
@@ -155,11 +152,8 @@ export const de: Dictionary = {
     'Die Notizen wurden an anderer Stelle geändert; der aktuelle Inhalt der Datei wurde geladen. Ihre letzte Änderung wurde nicht gespeichert; mit „Rückgängig“ holen Sie sie zurück.',
 
   // Questions before something is done
-  '接口拒绝了这次请求：这一段对话里已有的思考内容，是在不同的系统提示词或工具设置下生成的（可能改过提示词或联网工具的设置，也可能是程序更新了工具）。':
-    'Die API hat diese Anfrage abgelehnt: Die Überlegungen, die in diesem Abschnitt der Unterhaltung bereits stehen, sind mit einem anderen System-Prompt oder anderen Werkzeugen entstanden (möglicherweise wurden der Prompt oder die Einstellungen der Web-Werkzeuge geändert oder die Werkzeuge des Programms aktualisiert).',
-  '继续的话，模型将读不到这一段之前的思考内容。讲解和问答的正文不受影响，界面上的思考过程也仍可查看。这个选择会记在课件的上下文文件里，之后这一段的请求都这样处理。':
-    'Wenn Sie fortfahren, kann das Modell die bisherigen Überlegungen dieses Abschnitts nicht mehr lesen. Der Text der Erklärungen und Antworten bleibt unberührt, und die Überlegungen lassen sich in der Oberfläche weiterhin ansehen. Die Entscheidung wird in der Kontextdatei des PDFs vermerkt; alle späteren Anfragen dieses Abschnitts werden ebenso behandelt.',
-  '确认后，请重新生成刚才的回答。': 'Lassen Sie die Antwort danach neu erstellen.',
+  '接口拒绝了这次请求：这一段已有的思考内容是在不同的系统提示词或工具设置下生成的。继续的话，模型将读不到这一段之前的思考；讲解和回答的正文不受影响，这个选择会记在课件的记录里。':
+    'Die API hat diese Anfrage abgelehnt: Die Überlegungen in diesem Teil des Gesprächs wurden mit einem anderen Systemprompt oder anderen Werkzeugen geschrieben. Wenn Sie fortfahren, kann das Modell die früheren Überlegungen dieses Teils nicht mehr lesen; der Text der Erklärungen und Antworten bleibt unberührt, und die Wahl wird bei der PDF-Datei vermerkt.',
   不带之前的思考继续: 'Ohne die bisherigen Überlegungen fortfahren',
   '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
     'Die Erklärungen werden für das gesamte PDF neu erstellt. Die bisherigen Erklärungen und Antworten bleiben als umbenannte Sicherungsdatei erhalten. Möchten Sie fortfahren?',
