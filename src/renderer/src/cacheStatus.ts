@@ -1,5 +1,5 @@
 import { TTL_MS } from '../../shared/cache'
-import type { CacheActivity, CacheTtl, PageView, QaView, ReplyView } from '../../shared/types'
+import type { CacheActivity, CacheTtl, PageView, QaView, ReplyView, SegmentState } from '../../shared/types'
 import { t } from './i18n'
 
 /** The API profile and model a request would go to now. A cache is kept per model, so only their replies count. */
@@ -13,17 +13,22 @@ export interface CacheUser {
  * page would find cached. Only the messages of this page's own line count, the explanation and the questions
  * answered under it, each by the time its request was sent. Later pages are left out, though their requests may
  * have kept this page's entry alive: the clock would rather say too little than promise a cache that is gone.
- * On a page without an explanation, the next request is the one that writes it: the last explanation before
- * it counts.
+ * On a page without an explanation, the request that writes it is the one meant: the last explanation before
+ * it counts, as long as the page will be written into the same segment. A page that falls into a later segment
+ * finds nothing cached: a segment is a conversation of its own.
  */
 export function cacheActivityAt(
   page: number,
   trunk: PageView[],
   branches: Record<number, QaView[]>,
   using: CacheUser | null,
+  segment: SegmentState | null = null,
+  skipped: ReadonlySet<number> = new Set(),
 ): CacheActivity | null {
   const explained = trunk.find((p) => p.page === page)
-  const here: ReplyView[] = explained ? [explained, ...(branches[page] ?? [])] : trunk.filter((p) => p.page < page).slice(-1)
+  const before = trunk.filter((p) => p.page < page)
+  if (!explained && before.length === trunk.length && segment && !inSegment(page, before.at(-1)?.page ?? 0, segment, skipped)) return null
+  const here: ReplyView[] = explained ? [explained, ...(branches[page] ?? [])] : before.slice(-1)
   let last: CacheActivity | null = null
   for (const reply of here) {
     const c = reply.cache
@@ -31,6 +36,24 @@ export function cacheActivityAt(
     if (!last || c.at > last.at) last = c
   }
   return last
+}
+
+/**
+ * Whether `page`, which lies beyond the last explanation (that of page `last`), will be written into the segment
+ * that is being filled, if every page up to it that is not skipped is explained first. By the rule the segments
+ * are cut by: a segment that has its summary takes no more pages, and neither does one that spans `every` pages.
+ */
+function inSegment(page: number, last: number, segment: SegmentState, skipped: ReadonlySet<number>): boolean {
+  if (segment.summarized) return false
+  if (!segment.enabled || !segment.first) return true
+  let previous = last
+  for (let p = page - 1; p > last; p--) {
+    if (!skipped.has(p)) {
+      previous = p
+      break
+    }
+  }
+  return previous - segment.first + 1 < segment.every
 }
 
 /** A reply from before the profile was recorded is told by its model alone. */

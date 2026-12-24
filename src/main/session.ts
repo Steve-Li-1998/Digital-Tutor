@@ -822,7 +822,10 @@ export class Session {
   segmentState(): SegmentState {
     const { summary } = this.config()
     const current = segmentsOf(this.lines).at(-1)
-    return { enabled: summary.enabled, every: summary.every, pages: current ? pagesIn(current) : 0, summarized: Boolean(current?.summary) }
+    return {
+      enabled: summary.enabled, every: summary.every, pages: current ? pagesIn(current) : 0,
+      first: current?.replies[0]?.meta.page ?? 0, summarized: Boolean(current?.summary),
+    }
   }
 
   /**

@@ -761,7 +761,7 @@ describe('Session', () => {
       const client = fakeClient(['E1', 'E2', 'S12', 'E3'], seen)
       await session.generatePage(client, page(1), noEmit)
       // Not full yet: nothing to do, and nothing is sent.
-      expect(session.segmentState()).toEqual({ enabled: true, every: 2, pages: 1, summarized: false })
+      expect(session.segmentState()).toEqual({ enabled: true, every: 2, pages: 1, first: 1, summarized: false })
       expect(await session.summarizeSegment(client, noEmit)).toEqual({ ok: true, value: true })
       expect(seen).toHaveLength(1)
       await session.generatePage(client, page(2), noEmit)
@@ -895,7 +895,7 @@ describe('Session', () => {
       await run(['E3'], [3])
       expect(seen.at(-1)?.messages).toHaveLength(1)
       expect(texts(seen.at(-1)?.messages[0].content)[0]).toContain('S12')
-      expect(session.segmentState()).toEqual({ enabled: true, every: 4, pages: 1, summarized: false })
+      expect(session.segmentState()).toEqual({ enabled: true, every: 4, pages: 1, first: 3, summarized: false })
       // The second segment follows the new length: four pages, then its own summary.
       await run(['E4', 'E5', 'E6'], [4, 5, 6])
       await run(['S36', 'E7'], [7])

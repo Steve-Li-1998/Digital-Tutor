@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type {
   Delta, Effort,
-  ApiResult, DocState, ImageAttachment, LayoutProgress, PageView, QaView, Question, SettingsView, TranslationState,
+  ApiResult, DocState, ImageAttachment, LayoutProgress, PageView, QaView, Question, SegmentState, SettingsView, TranslationState,
 } from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply, type WaitingQuestions } from './components/AiPanel'
 
@@ -215,9 +215,21 @@ export function App() {
   const activeProfile = settings?.profiles.find((p) => p.id === settings.activeProfileId)
   const activeCache = activeProfile?.cache
   // What a request from the page being read would find cached: it differs from page to page and from model to model.
+  // The segment being filled, by which a page without an explanation is told to be in it or in a later one.
+  // Asked again whenever a page was written or the segment settings changed.
+  const [segment, setSegment] = useState<SegmentState | null>(null)
+  useEffect(() => {
+    let current = true
+    void window.tutor.segmentState().then((state) => {
+      if (current) setSegment(state)
+    })
+    return () => {
+      current = false
+    }
+  }, [trunk, settings?.summary.enabled, settings?.summary.every])
   const lastCache = useMemo(
-    () => cacheActivityAt(page, trunk, branches, activeProfile ? { profile: activeProfile.name, model: activeProfile.model } : null),
-    [page, trunk, branches, activeProfile?.name, activeProfile?.model],
+    () => cacheActivityAt(page, trunk, branches, activeProfile ? { profile: activeProfile.name, model: activeProfile.model } : null, segment, skipped),
+    [page, trunk, branches, activeProfile?.name, activeProfile?.model, segment, skipped],
   )
 
   // What the generation loop reads, which must not wait for the next drawing.

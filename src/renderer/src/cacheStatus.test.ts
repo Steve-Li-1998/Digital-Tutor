@@ -25,6 +25,26 @@ describe('cacheActivityAt', () => {
     expect(cacheActivityAt(1, [], {}, using)).toBeNull()
   })
 
+  it('finds nothing cached on a page that falls into a later segment', () => {
+    const open = { enabled: true, every: 6, pages: 4, first: 1, summarized: false }
+    // Pages 5 and 6 are still written into the segment of pages 1 to 4, page 7 opens the next one.
+    expect(cacheActivityAt(5, trunk, {}, using, open)?.at).toBe('2026-12-13T10:31:00.000Z')
+    expect(cacheActivityAt(6, trunk, {}, using, open)?.at).toBe('2026-12-13T10:31:00.000Z')
+    expect(cacheActivityAt(7, trunk, {}, using, open)).toBeNull()
+    expect(cacheActivityAt(9, trunk, {}, using, open)).toBeNull()
+    // A skipped page does not fill the segment: with page 6 skipped, page 7 still comes after page 5, within it.
+    expect(cacheActivityAt(7, trunk, {}, using, open, new Set([6]))?.at).toBe('2026-12-13T10:31:00.000Z')
+    expect(cacheActivityAt(8, trunk, {}, using, open, new Set([6]))).toBeNull()
+    // A longer segment takes more pages, and without segments every page is in the one there is.
+    expect(cacheActivityAt(9, trunk, {}, using, { ...open, every: 30 })?.at).toBe('2026-12-13T10:31:00.000Z')
+    expect(cacheActivityAt(9, trunk, {}, using, { ...open, enabled: false })?.at).toBe('2026-12-13T10:31:00.000Z')
+    // A segment that has its summary takes no more pages, full or not.
+    expect(cacheActivityAt(5, trunk, {}, using, { ...open, summarized: true })).toBeNull()
+    // A page with an explanation, and a removed one between others, stay where they are.
+    expect(cacheActivityAt(4, trunk, {}, using, { ...open, summarized: true })?.at).toBe('2026-12-13T10:31:00.000Z')
+    expect(cacheActivityAt(3, [trunk[0], trunk[1], trunk[3]], {}, using, { ...open, summarized: true })?.at).toBe('2026-12-13T10:01:00.000Z')
+  })
+
   it('counts only replies of the model in use', () => {
     const mixed = [reply(1, '2026-12-13T10:00:00.000Z'), reply(2, '2026-12-13T10:05:00.000Z', { profile: 'Anthropic', model: 'm2' })]
     expect(cacheActivityAt(1, mixed, {}, using)?.at).toBe('2026-12-13T10:00:00.000Z')

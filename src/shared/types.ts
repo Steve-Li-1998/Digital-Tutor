@@ -350,6 +350,8 @@ export interface SegmentState {
   every: number
   /** Pages explained in this segment so far. `every` or more: it is full, and the next page starts a new one. */
   pages: number
+  /** The first page explained in this segment, from which `pages` is counted. 0 while it has none. */
+  first: number
   /** Whether its summary has been written. Then it is closed, full or not: the next page starts a new one. */
   summarized: boolean
 }

@@ -567,7 +567,7 @@ function registerIpc(): void {
 
   ipcMain.handle('segmentState', (e): SegmentState => {
     const { enabled, every } = settings.get().summary
-    return paneOf(e)?.session?.segmentState() ?? { enabled, every, pages: 0, summarized: false }
+    return paneOf(e)?.session?.segmentState() ?? { enabled, every, pages: 0, first: 0, summarized: false }
   })
 
   ipcMain.handle('summarizeSegment', async (e): Promise<ApiResult<true>> => {
