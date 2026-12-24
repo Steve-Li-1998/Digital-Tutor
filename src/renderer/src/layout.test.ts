@@ -12,8 +12,13 @@ describe('fitLayout', () => {
     expect(fitLayout({ thumbs: true, thumbsWidth: 150, ai: false, aiWidth: 600 }, 1600)).toEqual({ thumbsWidth: 150, aiWidth: 0 })
   })
   it('narrows the explanation column to keep room for the PDF, but not below its minimum', () => {
-    expect(fitLayout({ thumbs: true, thumbsWidth: 132, ai: true, aiWidth: 900 }, 1200)).toEqual({ thumbsWidth: 132, aiWidth: 748 })
+    expect(fitLayout({ thumbs: true, thumbsWidth: 132, ai: true, aiWidth: 900 }, 1200)).toEqual({ thumbsWidth: 132, aiWidth: 548 })
     expect(fitLayout({ thumbs: true, thumbsWidth: 132, ai: true, aiWidth: 900 }, 600)).toEqual({ thumbsWidth: 132, aiWidth: 340 })
+  })
+  it('lets the explanation column take all the room the PDF does not need in a very wide window', () => {
+    expect(fitLayout({ thumbs: true, thumbsWidth: 132, ai: true, aiWidth: 3000 }, 5120)).toEqual({ thumbsWidth: 132, aiWidth: 3000 })
+    expect(fitLayout({ thumbs: true, thumbsWidth: 132, ai: true, aiWidth: 9000 }, 5120)).toEqual({ thumbsWidth: 132, aiWidth: 4468 })
+    expect(fitLayout({ thumbs: true, thumbsWidth: 132, ai: true, aiWidth: 100 }, 5120)).toEqual({ thumbsWidth: 132, aiWidth: 340 })
   })
 })
 

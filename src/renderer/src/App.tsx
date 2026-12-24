@@ -47,7 +47,7 @@ import type { Toast } from './components/Toasts'
 import { NotesPanel } from './components/NotesPanel'
 import { changed, redone, startHistory, undone, type NotesHistory } from './notesHistory'
 import { Splitter } from './components/Splitter'
-import { AI_RANGE, DEFAULT_LAYOUT, THUMBS_RANGE, fitLayout, type Layout } from './layout'
+import { DEFAULT_LAYOUT, THUMBS_RANGE, fitLayout, type Layout } from './layout'
 import { PageLinkContext } from './pageLink'
 import type { QuoteItem } from './quote'
 import { setLocale, t } from './i18n'
@@ -1121,7 +1121,7 @@ export function App() {
         {layout.ai && (
           <Splitter
             label={t('讲解栏的宽度')}
-            onDrag={(x) => changeLayout({ aiWidth: clampTo(window.innerWidth - x, AI_RANGE) })}
+            onDrag={(x) => changeLayout({ aiWidth: fitLayout({ ...layout, aiWidth: window.innerWidth - x }, window.innerWidth).aiWidth })}
             onReset={() => changeLayout({ aiWidth: DEFAULT_LAYOUT.aiWidth })}
           />
         )}

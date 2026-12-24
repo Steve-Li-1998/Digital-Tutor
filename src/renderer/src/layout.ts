@@ -14,9 +14,10 @@ export interface Layout {
 
 export const DEFAULT_LAYOUT: Layout = { thumbs: true, thumbsWidth: 132, ai: true, aiWidth: 480 }
 export const THUMBS_RANGE = [96, 320] as const
-export const AI_RANGE = [340, 1100] as const
-/** The PDF always keeps at least this much width. */
-export const MIN_VIEWER_WIDTH = 320
+/** The narrowest the column with explanations gets. It has no widest: it may take all the room the PDF does not need. */
+export const AI_MIN_WIDTH = 340
+/** The PDF always keeps at least this much width: what the row of buttons above it needs with all of them shown. */
+export const MIN_VIEWER_WIDTH = 520
 
 /**
  * How wide a page is drawn at 100%: as large as it goes with all of it in view, so it fills the room
@@ -36,6 +37,6 @@ export function fitLayout(layout: Layout, total: number): { thumbsWidth: number;
   const thumbsWidth = layout.thumbs ? clamp(layout.thumbsWidth, THUMBS_RANGE) : 0
   if (!layout.ai) return { thumbsWidth, aiWidth: 0 }
   const room = total - MIN_VIEWER_WIDTH - thumbsWidth
-  const aiWidth = Math.max(AI_RANGE[0], Math.min(clamp(layout.aiWidth, AI_RANGE), room))
+  const aiWidth = Math.max(AI_MIN_WIDTH, Math.min(Math.round(layout.aiWidth), room))
   return { thumbsWidth, aiWidth }
 }
