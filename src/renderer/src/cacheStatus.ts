@@ -15,7 +15,9 @@ export interface CacheUser {
  * have kept this page's entry alive: the clock would rather say too little than promise a cache that is gone.
  * On a page without an explanation, the request that writes it is the one meant: the last explanation before
  * it counts, as long as the page will be written into the same segment. A page that falls into a later segment
- * finds nothing cached: a segment is a conversation of its own.
+ * finds nothing cached: a segment is a conversation of its own. So is a page explained after later ones, and
+ * what is sent for a page whose segment is gone: its explanation was written in a conversation that is not
+ * sent any more, and only what was asked under it since can have left something in the cache.
  */
 export function cacheActivityAt(
   page: number,
@@ -27,8 +29,10 @@ export function cacheActivityAt(
 ): CacheActivity | null {
   const explained = trunk.find((p) => p.page === page)
   const before = trunk.filter((p) => p.page < page)
-  if (!explained && before.length === trunk.length && segment && !inSegment(page, before.at(-1)?.page ?? 0, segment, skipped)) return null
-  const here: ReplyView[] = explained ? [explained, ...(branches[page] ?? [])] : before.slice(-1)
+  const cutUp = segment !== null && segment.enabled
+  if (!explained && cutUp && (before.length !== trunk.length || !inSegment(page, before.at(-1)?.page ?? 0, segment, skipped))) return null
+  const gone = cutUp && !segment.kept.includes(page)
+  const here: ReplyView[] = explained ? [...(gone ? [] : [explained]), ...(branches[page] ?? [])] : before.slice(-1)
   let last: CacheActivity | null = null
   for (const reply of here) {
     const c = reply.cache
@@ -40,20 +44,14 @@ export function cacheActivityAt(
 
 /**
  * Whether `page`, which lies beyond the last explanation (that of page `last`), will be written into the segment
- * that is being filled, if every page up to it that is not skipped is explained first. By the rule the segments
- * are cut by: a segment that has its summary takes no more pages, and neither does one that spans `every` pages.
+ * the next page goes into, if every page up to it that is not skipped is explained first. By the rule the
+ * segments are cut by: one that holds `every` pages takes no more, and where there is none the next page begins one.
  */
 function inSegment(page: number, last: number, segment: SegmentState, skipped: ReadonlySet<number>): boolean {
-  if (segment.summarized) return false
-  if (!segment.enabled || !segment.first) return true
-  let previous = last
-  for (let p = page - 1; p > last; p--) {
-    if (!skipped.has(p)) {
-      previous = p
-      break
-    }
-  }
-  return previous - segment.first + 1 < segment.every
+  if (!segment.pages) return false
+  let between = 0
+  for (let p = last + 1; p < page; p++) if (!skipped.has(p)) between++
+  return segment.pages + between < segment.every
 }
 
 /** A reply from before the profile was recorded is told by its model alone. */

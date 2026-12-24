@@ -42,7 +42,8 @@ export const en: Dictionary = {
   '讲解已经到了这一页或它后面，不能再改是否跳过。': 'Generation has reached this page or gone past it; whether it is skipped can no longer be changed.',
   '正在生成中。': 'Generation is in progress.',
   '第 {from} 页': 'page {from}',
-  '第 {from}–{to} 页': 'pages {from}–{to}',
+  '前面 {count} 页': '{count} earlier pages',
+  '模型没有写出第 {page} 页的概述。': 'The model wrote no summary of page {page}.',
   '应生成第 {expected} 页，收到的是第 {page} 页。': 'Page {expected} was due, but page {page} was received.',
   '找不到这个回答。': 'This answer could not be found.',
   '找不到这个问题。': 'This question could not be found.',
@@ -55,8 +56,8 @@ export const en: Dictionary = {
   '模型连续使用工具的次数过多，已停止。': 'The model used its tools too many times in a row and was stopped.',
   '模型连续查看页面的次数过多，已停止，没有保存任何内容。':
     'The model used its tools too many times in a row and was stopped. Nothing was saved.',
-  '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的系统提示词或工具设置下生成的。':
-    'The API refused this request: the thinking already in this part of the conversation was written with a different system prompt or different tools.',
+  '接口拒绝了这次请求：对话里已有的思考内容是在不同的系统提示词、工具设置或前文下生成的。':
+    'The API refused this request: the thinking already in the conversation was written with a different system prompt, with different tools, or after different messages.',
   '没有需要处理的请求。': 'There is no request to deal with.',
 
   // Saving the settings
@@ -139,7 +140,8 @@ export const de: Dictionary = {
   '讲解已经到了这一页或它后面，不能再改是否跳过。': 'Die Erstellung hat diese Seite erreicht oder ist schon weiter; ob sie übersprungen wird, lässt sich nicht mehr ändern.',
   '正在生成中。': 'Die Erstellung läuft bereits.',
   '第 {from} 页': 'Seite {from}',
-  '第 {from}–{to} 页': 'Seiten {from}–{to}',
+  '前面 {count} 页': '{count} frühere Seiten',
+  '模型没有写出第 {page} 页的概述。': 'Das Modell hat keine Zusammenfassung für Seite {page} geschrieben.',
   '应生成第 {expected} 页，收到的是第 {page} 页。': 'Erwartet wurde Seite {expected}, eingegangen ist Seite {page}.',
   '找不到这个回答。': 'Diese Antwort wurde nicht gefunden.',
   '找不到这个问题。': 'Diese Frage wurde nicht gefunden.',
@@ -152,8 +154,8 @@ export const de: Dictionary = {
   '模型连续使用工具的次数过多，已停止。': 'Das Modell hat zu oft hintereinander Werkzeuge aufgerufen und wurde angehalten.',
   '模型连续查看页面的次数过多，已停止，没有保存任何内容。':
     'Das Modell hat zu oft hintereinander Werkzeuge aufgerufen und wurde angehalten. Es wurde nichts gespeichert.',
-  '接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的系统提示词或工具设置下生成的。':
-    'Die API hat diese Anfrage abgelehnt: Die Überlegungen, die in diesem Abschnitt der Unterhaltung bereits stehen, sind mit einem anderen System-Prompt oder anderen Werkzeugen entstanden.',
+  '接口拒绝了这次请求：对话里已有的思考内容是在不同的系统提示词、工具设置或前文下生成的。':
+    'Die API hat diese Anfrage abgelehnt: Die Überlegungen, die bereits im Gespräch stehen, sind mit einem anderen Systemprompt, mit anderen Werkzeugen oder nach anderen Nachrichten entstanden.',
   '没有需要处理的请求。': 'Es gibt keine Anfrage, die zu behandeln wäre.',
 
   // Saving the settings

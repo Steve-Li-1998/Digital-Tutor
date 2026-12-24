@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
   ApiProfile, ApiType, Effort, GenerationSettings, LookupSettings, SearchProvider, SummarySettings, TranslationSettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings } from '../shared/types'
-import { API_TYPES, EFFORTS, apiTypeOf } from '../shared/types'
+import { API_TYPES, DEFAULT_CONCURRENCY, EFFORTS, apiTypeOf, fitConcurrency } from '../shared/types'
 import { fitCache } from '../shared/cache'
 import { knownLocale, type LocaleSetting } from '../shared/i18n'
 import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT } from './config'
@@ -61,7 +61,7 @@ export const MAX_SEGMENT_PAGES = 100
 export function defaultSettings(): StoredSettings {
   const id = randomUUID()
   return {
-    profiles: [{ id, name: 'Anthropic', apiType: 'anthropic-messages', cache: fitCache('anthropic-messages'), urlMode: 'base', url: '', model: '', effort: DEFAULT_EFFORT, effortEnabled: true }],
+    profiles: [{ id, name: 'Anthropic', apiType: 'anthropic-messages', cache: fitCache('anthropic-messages'), urlMode: 'base', url: '', model: '', effort: DEFAULT_EFFORT, effortEnabled: true, concurrency: DEFAULT_CONCURRENCY }],
     activeProfileId: id,
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     locale: 'system',
@@ -140,6 +140,7 @@ export function normalize(raw: unknown): StoredSettings {
       model: text(p.model).trim(),
       effort: EFFORTS.includes(p.effort as Effort) ? (p.effort as Effort) : DEFAULT_EFFORT,
       effortEnabled: typeof p.effortEnabled === 'boolean' ? p.effortEnabled : true,
+      concurrency: fitConcurrency(p.concurrency),
     })
   }
   if (profiles.length === 0) profiles.push(...base.profiles)

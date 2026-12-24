@@ -12,7 +12,7 @@ import { SelectionToolbar } from './SelectionToolbar'
 
 export interface LiveReply extends ReplyView {
   page: number
-  /** Set while the segment before this page is being summarised: the pages it covers, e.g. "第 1–30 页". */
+  /** Set while pages before this one are being summarised: which, e.g. "第 12 页". */
   summarizing?: string
 }
 
@@ -63,11 +63,6 @@ interface Props {
   paused: boolean
   /** Pause was pressed while a page was being written: that page is finished first. */
   pausing: boolean
-  /** Generation will pause at the end of the segment being written, once its summary is there. */
-  stopAtSegment: boolean
-  /** Long PDFs are cut into segments, so pausing at the end of one can be offered. */
-  segments: boolean
-  onPauseAfterSegment: () => void
   /** The pages being summarised before the next page can be written, or null. */
   summarizing: string | null
   onPause: () => void
@@ -207,8 +202,6 @@ export function AiPanel(props: Props) {
                   ? t('生成概述中 · ')
                   : props.pausing
                     ? t('本页后暂停 · ')
-                    : props.stopAtSegment
-                      ? t('本段后暂停 · ')
                     : props.paused
                       ? generated === 0 ? t('未开始 · ') : t('已暂停 · ')
                       : props.generationStopped
@@ -224,12 +217,12 @@ export function AiPanel(props: Props) {
             <span className="bar">
               <span style={{ width: `${(props.explainedCount / Math.max(1, numPages - props.skipped.size)) * 100}%` }} />
             </span>
-            {props.paused || props.stopAtSegment ? (
+            {props.paused ? (
               <button
                 className="gen-toggle"
                 onClick={props.onResume}
                 aria-label={generated === 0 ? t('开始生成讲解') : t('继续生成讲解')}
-                title={props.paused ? (generated === 0 ? t('开始生成讲解') : t('继续生成讲解')) : t('不在本段结束时暂停，继续生成')}
+                title={generated === 0 ? t('开始生成讲解') : t('继续生成讲解')}
               >
                 <Icon name="play" size={13} />
                 {generated === 0 ? t('开始') : t('继续')}
@@ -240,7 +233,10 @@ export function AiPanel(props: Props) {
                 {t('继续')}
               </button>
             ) : (
-              <PauseButton generated={generated} numPages={numPages} segments={props.segments} skipped={props.skipped} onPause={props.onPause} onPauseAfterSegment={props.onPauseAfterSegment} />
+              <button className="gen-toggle" onClick={props.onPause} aria-label={t('暂停生成讲解')} title={t('讲完当前这一页后暂停')}>
+                <Icon name="pause" size={13} />
+                {t('暂停')}
+              </button>
             )}
           </div>
         )}
@@ -283,74 +279,6 @@ export function AiPanel(props: Props) {
         quote={props.quote}
       />
     </aside>
-  )
-}
-
-/**
- * Pauses generation after the page being written. Where long PDFs are cut into segments, an arrow beside it
- * offers the cheaper place to stop: the end of the segment, with its summary written.
- */
-function PauseButton({ generated, numPages, segments, skipped, onPause, onPauseAfterSegment }: {
-  generated: number
-  numPages: number
-  segments: boolean
-  skipped: ReadonlySet<number>
-  onPause: () => void
-  onPauseAfterSegment: () => void
-}) {
-  // The page the segment being written ends at, once the menu is open; 0 while that is being asked.
-  const [end, setEnd] = useState<number | null>(null)
-  const box = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (end === null) return
-    const close = (event: MouseEvent): void => {
-      if (!box.current?.contains(event.target as Node)) setEnd(null)
-    }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [end])
-  const toggle = (): void => {
-    if (end !== null) return setEnd(null)
-    setEnd(0)
-    void window.tutor.segmentState().then((s) => {
-      // A full segment ends where generation is now; otherwise at the page that fills it.
-      const left = s.summarized ? s.every : Math.max(0, s.every - s.pages)
-      // A skipped page fills nothing: the segment goes on to the next page that is explained.
-      let last = generated + left
-      while (left > 0 && last <= numPages && skipped.has(last)) last++
-      setEnd((open) => (open === null ? null : last))
-    })
-  }
-  return (
-    <span className="gen-pause" ref={box}>
-      <button className="gen-toggle" onClick={onPause} aria-label={t('暂停生成讲解')} title={t('讲完当前这一页后暂停')}>
-        <Icon name="pause" size={13} />
-        {t('暂停')}
-      </button>
-      {segments && (
-        <button className="gen-toggle gen-more" onClick={toggle} aria-label={t('更多暂停方式')} aria-expanded={end !== null} title={t('更多暂停方式')}>
-          <Icon name="chevron-down" size={13} />
-        </button>
-      )}
-      {end !== null && end > 0 && (
-        <div className="gen-menu" role="menu">
-          {end > numPages ? (
-            <p className="muted">{t('剩下的页不满一段，讲完就结束，不需要概述。')}</p>
-          ) : (
-            <button
-              role="menuitem"
-              onClick={() => {
-                setEnd(null)
-                onPauseAfterSegment()
-              }}
-            >
-              <strong>{end > generated ? t('讲到第 {page} 页并生成概述后暂停', { page: end }) : t('生成本段概述后暂停')}</strong>
-              <span className="muted">{t('本段结束时暂停。之后再继续不需要重新发送这一段，隔多久都不多花钱。')}</span>
-            </button>
-          )}
-        </div>
-      )}
-    </span>
   )
 }
 

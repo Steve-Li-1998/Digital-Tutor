@@ -2,9 +2,67 @@ import type { LocaleSetting } from './i18n'
 // Types shared by the main process, the preload bridge and the renderer.
 
 /**
- * First line of a context file (`context.jsonl`). It describes the file as a whole: the
- * message format and the PDF it belongs to. Which API profile and model wrote
- * a reply is recorded on that reply, since both can change along the way.
+ * What a context database (`context.db`) says of itself as a whole: its format, the PDF it belongs to, and what
+ * holds for all of its messages at once. Which API profile and model wrote a reply is recorded on that reply,
+ * since both can change along the way.
+ */
+export interface StoreInfo {
+  /**
+   * The format, see `STORE_VERSION`. 6: a database. The trunk is one chain of pages, each explanation has a
+   * summary of its own, the segments say which pages each of them holds, and what opens a segment is worked
+   * out for every request and kept nowhere.
+   */
+  version: number
+  pdf: { sha256: string; pages: number }
+  createdAt: string
+  /**
+   * Where the PDF is not cut into segments, and all of it is one conversation: the reader agreed that it goes
+   * on without thinking the API no longer accepts, or a page was taken out from between the others or put
+   * there. Every request then asks for such thinking to be dropped. Each segment has a yes of its own.
+   */
+  dropStaleOutside: boolean
+  /** The pages the reader wants left out of generation. */
+  skipped: number[]
+}
+
+/**
+ * A stretch of the trunk that is sent as one conversation: what a request of one of its pages carries, in the
+ * order it was sent, after the summaries of the pages before its first. It says which pages it holds, one by
+ * one, and only ever gains pages at its end: so what was sent of it stays what the cache holds. It lasts as
+ * long as something of it can still be in the cache, and goes when a page before its first changes, since it
+ * opens with what those pages held.
+ *
+ * A page can stand in several: in the one it was explained in, in others it joined later as screenshot and
+ * text, and in one begun for it alone when something is asked about it after what its segment left in the
+ * cache has run out. A request about a page belongs to the newest segment that held the page as it was written
+ * when the request was sent: which is told by `created`.
+ */
+export interface StoreSegment {
+  id: string
+  /** When it was begun: the time of the first request of it. */
+  created: string
+  /** The API profile and the model it is sent to: a cache is kept for each, so each has segments of its own. */
+  profile: string
+  model: string
+  /** It takes no further page: it has as many as a segment may, or was begun for one page explained after later ones. */
+  closed: boolean
+  /**
+   * The reader agreed that it goes on without thinking the API no longer accepts, or a page was taken out from
+   * between its others. Every request of it asks for such thinking to be dropped.
+   */
+  dropStaleThinking: boolean
+  /**
+   * Its pages in the order they were sent, each by the id of the message the page was asked with. `full`: the
+   * page goes as it was written: it was explained in this segment, or the segment was begun for it alone.
+   * Otherwise it was explained elsewhere meanwhile (by another model, or after later pages) and goes as its
+   * screenshot and the text of its explanation.
+   */
+  pages: Array<{ line: string; full: boolean }>
+}
+
+/**
+ * First line of a context file of the formats before the database (`context.jsonl`). It describes the file as a whole: the
+ * message format and the PDF it belongs to.
  */
 export interface StoreHeader {
   type: 'header'
@@ -18,7 +76,10 @@ export interface StoreHeader {
   version: number
   /** Written by earlier versions, when every reply came from Anthropic. Each reply now says its own API (`meta.api_type`). */
   provider?: 'anthropic'
-  /** Request parameters that shape the output; reused when the file is continued. */
+  /**
+   * The request parameters the app had when the file was begun. Nothing reads them: what a request is sent with
+   * is what the app and the profile say now. A database does not hold them.
+   */
   request: Record<string, unknown>
   pdf: { sha256: string; pages: number }
   createdAt: string
@@ -89,7 +150,7 @@ export interface VectorSets {
   chosen: { profile: string; model: string } | null
 }
 
-/** The pages the reader wants left out of generation. The last of these records counts. */
+/** In a file of lines: the pages the reader wants left out of generation. The last of these records counts. */
 export interface StoreSkips {
   type: 'skips'
   pages: number[]
@@ -97,24 +158,28 @@ export interface StoreSkips {
 }
 
 /**
- * `system`: the start of a segment. It holds nothing (`raw` is null): the system prompt is not kept. `trunk`: page screenshots
- * and their explanations. `branch`: questions and answers of one page.
- * `summary`: the request for a segment's per-page summary and its reply.
- * `carried`: a page of the segment before, repeated at the start of a segment: its screenshot and the text of
- *  its explanation. Part of what is sent, not a page of its own.
+ * `trunk`: page screenshots and their explanations. `branch`: questions and answers of one page. Only these two
+ * are kept. The others are messages made for a request and gone with it: `system`: the system prompt.
+ * `carried`: what opens a segment, the summaries of the earlier pages and the last of those pages in full.
+ * `summary`: the request for a page's summary and its reply, of which only the text is kept, with the
+ * explanation it sums up. Files of the formats before the database hold lines of all five.
  */
 export type Lane = 'system' | 'trunk' | 'branch' | 'summary' | 'carried'
 
 /**
- * Every other line: one provider-native message, stored as-is in `raw`.
- * `id`/`parent` form the tree. The trunk is cut into segments: each starts at
- * its own system line and is one chain, and each page's questions hang off
- * that page's explanation.
+ * One provider-native message, stored as-is in `raw`. `id`/`parent` form the tree: the trunk is one chain, each
+ * page following the explanation of the page before it, and each page's questions hang off that page's
+ * explanation.
  */
 export interface StoreLine {
   id: string
   parent: string | null
   at: string
+  /**
+   * On the message a page's explanation ends with: what the page holds, in a sentence or two, as the model
+   * wrote it right after explaining it. It stands in for the page wherever the page itself is not sent.
+   */
+  summary?: string
   meta: {
     lane: Lane
     page: number | null
@@ -127,6 +192,12 @@ export interface StoreLine {
     /** On a reply: the API profile and the model that were asked to write it. */
     by?: { profile: string; model: string; effort?: Effort }
     /**
+     * On a reply: when the request it answers was sent. What the request left in the cache lives from then,
+     * not from `at`, which is when the reply was there. Replies written before this was noted lack it: the
+     * time of the message before them stands in for it, which is the same but for another answer to a question.
+     */
+    sent?: string
+    /**
      * Part of a reply that is not its end: the model asking to look at a page,
      * or the page handed back to it. The reply ends at the next line without this.
      */
@@ -138,12 +209,9 @@ export interface StoreLine {
     stopped?: boolean
     /** On the same note, when it was an error: what went wrong, as the reader was told. */
     failed?: string
-    /**
-     * On a system line: the reader agreed that this segment goes on without thinking the API no longer
-     * accepts. Every later request of the segment asks for such thinking to be dropped.
-     */
+    /** In a file of lines, on a system line: see `StoreInfo.dropStaleThinking`. */
     dropStaleThinking?: boolean
-    /** On a system line: which segment it starts, counting from 1. Absent means the first. */
+    /** In a file of lines, on a system line: which segment it starts, counting from 1. Absent means the first. */
     segment?: number
     /**
      * On a message the app wrote whose content is a list: what each piece of it is, in order. The pieces go to
@@ -158,8 +226,7 @@ export interface StoreLine {
 
 /**
  * What one piece of a message's content is. `time`: the stamp of when it was sent, which the reader is not
- * shown. `summaries`: the summaries of the segments before, which open a segment and move to whichever message
- * comes to be its first. `own`: the message itself, a page with its prompt or a question with its images.
+ * shown. `summaries`: the summaries of the earlier pages, which open a segment. `own`: the message itself, a page with its prompt or a question with its images.
  */
 export type PartKind = 'time' | 'summaries' | 'own'
 
@@ -342,18 +409,16 @@ export type ApiResult<T> =
       thread?: QaView[]
     }
 
-/** The segment the next page belongs to, or the one that has just been filled. */
+/** What the interface needs to know of the segments to tell what a request would find in the cache. */
 export interface SegmentState {
   /** Whether long PDFs are cut into segments at all. */
   enabled: boolean
-  /** Pages a segment holds. */
+  /** Pages a segment holds at most. */
   every: number
-  /** Pages explained in this segment so far. `every` or more: it is full, and the next page starts a new one. */
+  /** Pages the segment the next page would be written into holds so far. 0 when there is none: the next page begins one. */
   pages: number
-  /** The first page explained in this segment, from which `pages` is counted. 0 while it has none. */
-  first: number
-  /** Whether its summary has been written. Then it is closed, full or not: the next page starts a new one. */
-  summarized: boolean
+  /** The explained pages whose segment is still there: what was sent for them can still be in the cache. */
+  kept: number[]
 }
 
 /** What arrives of a reply while it is written: more of its thinking or text, or a tool it uses. */
@@ -362,8 +427,8 @@ export type Delta = { kind: 'thinking' | 'text'; delta: string } | { kind: 'acti
 export type StreamEvent = { lane: 'trunk' | 'branch'; page: number } & (
   | Delta
   /**
-   * Before a page can be written, the segment before it is being summarised. `delta` names its pages
-   * (e.g. "第 1–30 页"), and is empty once that is done.
+   * Summaries of explained pages are being written, before the next page can be. `delta` names the pages
+   * (e.g. "第 12 页"), and is empty once that is done.
    */
   | { kind: 'summary'; delta: string }
 )
@@ -407,7 +472,24 @@ export interface ApiProfile {
   effortEnabled: boolean
   /** Prompt caching with this profile. Each API has its own lifetimes, so it belongs to the profile. */
   cache: CacheSettings
+  /**
+   * How many requests go to this profile's endpoint at the same time, where there are many that do not wait for
+   * one another: the summaries of pages that were explained without one. Pages are explained one after the other
+   * whatever this says. How many an endpoint takes differs from provider to provider, so it belongs to the profile.
+   */
+  concurrency: number
   hasKey: boolean
+}
+
+/** How many requests a profile sends at the same time unless the reader says otherwise, and the bounds of what they can say. */
+export const DEFAULT_CONCURRENCY = 4
+export const MIN_CONCURRENCY = 1
+export const MAX_CONCURRENCY = 200
+
+/** A number of requests at the same time as a profile can have it: whole, within the bounds, the usual one for anything else. */
+export function fitConcurrency(value: unknown): number {
+  const n = Math.round(Number(value))
+  return typeof value === 'number' && Number.isFinite(n) ? Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, n)) : DEFAULT_CONCURRENCY
 }
 
 /** Prompt caching: re-reading the already-sent part of a conversation at a lower price. */
@@ -432,13 +514,17 @@ export interface GenerationSettings {
 
 /** Cutting a long PDF into segments so a request never carries every page. */
 export interface SummarySettings {
-  /** Off: the whole PDF stays one conversation. */
+  /** Off: the whole PDF stays one conversation, and no page is summarised. */
   enabled: boolean
-  /** Pages per segment. After that many, the pages are summarised and a new segment starts from the summaries. */
+  /**
+   * Pages a segment holds at most. Every page is summarised as soon as it is explained; a segment that spans
+   * this many pages is followed by a new one, which starts from the summaries. One also starts wherever the
+   * cache of the segment before has run out, or another model takes over.
+   */
   every: number
   /**
-   * How many of a segment's last pages are repeated in full (screenshot and explanation) at the start of the
-   * next one, after the summaries. 0: none. Never more than `every`.
+   * How many of the last pages before a segment are repeated in full (screenshot and explanation) at its
+   * start, after the summaries. 0: none. Never more than `every`.
    */
   keep: number
 }
@@ -639,10 +725,10 @@ export interface TutorApi {
   /** How far the segment being written has got. */
   segmentState(): Promise<SegmentState>
   /**
-   * Writes the summary of the segment that has just been filled, if it has none yet. Otherwise that is done
-   * when the next page is asked for; done now, the segment is still in the cache and need never be sent again.
+   * Has every explained page summarised that lacks its summary: called after each page, while what was sent
+   * for it is still in the cache. Otherwise that is done when the next page is asked for.
    */
-  summarizeSegment(): Promise<ApiResult<true>>
+  summarizePages(): Promise<ApiResult<true>>
   /** Each of these returns the page's question thread as it is afterwards. */
   ask(args: { page: number; questions: Question[] }): Promise<ApiResult<QaView[]>>
   /** Writes another answer to the same question; the earlier answer stays available as a version. */

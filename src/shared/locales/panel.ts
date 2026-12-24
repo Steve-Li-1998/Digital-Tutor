@@ -13,7 +13,6 @@ export const en: Dictionary = {
   '正在讲第 {page} 页': 'Explaining page {page}',
   '生成概述中 · ': 'Summarising · ',
   '本页后暂停 · ': 'Pausing after page · ',
-  '本段后暂停 · ': 'Pausing after segment · ',
   '未开始 · ': 'Not started · ',
   '已暂停 · ': 'Paused · ',
   '已中断 · ': 'Interrupted · ',
@@ -21,19 +20,11 @@ export const en: Dictionary = {
   '已完成 {n} / {total}': '{n} / {total} done',
   开始生成讲解: 'Start generating explanations',
   继续生成讲解: 'Resume generating explanations',
-  '不在本段结束时暂停，继续生成': 'Keep generating instead of pausing at the end of this segment',
   开始: 'Start',
   继续: 'Resume',
   暂停生成讲解: 'Pause generating explanations',
   讲完当前这一页后暂停: 'Pause once the current page is finished',
   暂停: 'Pause',
-  更多暂停方式: 'More ways to pause',
-  '剩下的页不满一段，讲完就结束，不需要概述。':
-    'The remaining pages do not fill a segment: generation ends with them, and no summary is needed.',
-  '讲到第 {page} 页并生成概述后暂停': 'Pause after page {page} and the summary',
-  生成本段概述后暂停: 'Pause after the summary of this segment',
-  '本段结束时暂停。之后再继续不需要重新发送这一段，隔多久都不多花钱。':
-    'Pauses at the end of this segment. Resuming later does not send the segment again, so it costs nothing extra however long you wait.',
 
   // The explanation of a page, or what stands in its place.
   '正在为{pages}生成概述，这一页的讲解排在它之后…':
@@ -224,7 +215,6 @@ export const de: Dictionary = {
   '正在讲第 {page} 页': 'Seite {page} wird erklärt',
   '生成概述中 · ': 'Zusammenfassung · ',
   '本页后暂停 · ': 'Pause nach Seite · ',
-  '本段后暂停 · ': 'Pause nach Abschnitt · ',
   '未开始 · ': 'Nicht begonnen · ',
   '已暂停 · ': 'Pausiert · ',
   '已中断 · ': 'Unterbrochen · ',
@@ -232,19 +222,11 @@ export const de: Dictionary = {
   '已完成 {n} / {total}': '{n} / {total} fertig',
   开始生成讲解: 'Erstellung der Erklärungen starten',
   继续生成讲解: 'Erstellung der Erklärungen fortsetzen',
-  '不在本段结束时暂停，继续生成': 'Am Ende dieses Abschnitts nicht pausieren, sondern weiter erstellen',
   开始: 'Starten',
   继续: 'Fortsetzen',
   暂停生成讲解: 'Erstellung der Erklärungen pausieren',
   讲完当前这一页后暂停: 'Pausieren, sobald die aktuelle Seite fertig erklärt ist',
   暂停: 'Pause',
-  更多暂停方式: 'Weitere Möglichkeiten zu pausieren',
-  '剩下的页不满一段，讲完就结束，不需要概述。':
-    'Die restlichen Seiten füllen keinen Abschnitt mehr: Mit ihnen endet die Erstellung, eine Zusammenfassung ist nicht nötig.',
-  '讲到第 {page} 页并生成概述后暂停': 'Nach Seite {page} und der Zusammenfassung pausieren',
-  生成本段概述后暂停: 'Nach der Zusammenfassung dieses Abschnitts pausieren',
-  '本段结束时暂停。之后再继续不需要重新发送这一段，隔多久都不多花钱。':
-    'Pausiert am Ende dieses Abschnitts. Beim späteren Fortsetzen muss der Abschnitt nicht erneut gesendet werden; es entstehen keine Mehrkosten, egal wie lange Sie warten.',
 
   // The explanation of a page, or what stands in its place.
   '正在为{pages}生成概述，这一页的讲解排在它之后…':

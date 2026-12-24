@@ -26,8 +26,8 @@ const tmpFile = (): string => join(mkdtempSync(join(tmpdir(), 'tutor-settings-')
 function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
   return {
     profiles: [
-      { id: 'default', name: 'Anthropic', apiType: 'anthropic-messages', urlMode: 'base', url: '', model: 'm1', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
-      { id: 'proxy', name: '代理', apiType: 'anthropic-messages', urlMode: 'full', url: 'https://proxy.example/v1/messages', model: 'm2', effort: 'high', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
+      { id: 'default', name: 'Anthropic', apiType: 'anthropic-messages', urlMode: 'base', url: '', model: 'm1', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' }, concurrency: 4 },
+      { id: 'proxy', name: '代理', apiType: 'anthropic-messages', urlMode: 'full', url: 'https://proxy.example/v1/messages', model: 'm2', effort: 'high', effortEnabled: true, cache: { enabled: true, ttl: '5m' }, concurrency: 4 },
     ],
     activeProfileId: 'proxy',
     systemPrompt: 'S',
@@ -95,7 +95,7 @@ describe('normalize', () => {
       pagePrompt: 'P',
     })
     expect(result.profiles).toEqual([
-      { id: 'a', name: 'A', apiType: 'anthropic-messages', urlMode: 'base', url: 'https://a.example', model: '', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' } },
+      { id: 'a', name: 'A', apiType: 'anthropic-messages', urlMode: 'base', url: 'https://a.example', model: '', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' }, concurrency: 4 },
     ])
     expect(result.activeProfileId).toBe('a')
     expect(result.systemPrompt).toBe('S')
@@ -124,6 +124,12 @@ describe('normalize', () => {
     expect(normalize({ generation: { mode: 'ahead', ahead: 999 } }).generation.ahead).toBe(50)
     expect(normalize({ generation: { mode: 'ahead', ahead: -4 } }).generation.ahead).toBe(0)
   })
+  it('keeps a number of requests at the same time within its bounds, and gives a profile saved without one the usual', () => {
+    const of = (concurrency?: unknown): number => normalize({ profiles: [{ id: 'a', name: 'A', concurrency }] }).profiles[0].concurrency
+    expect([of(), of(1), of(16), of(200), of(0), of(-3), of(500), of(2.6), of('8'), of(Number.NaN)]).toEqual([4, 1, 16, 200, 1, 1, 200, 3, 4, 4])
+    expect(normalize({}).profiles[0].concurrency).toBe(4)
+  })
+
   it('keeps valid cache settings and repairs invalid ones', () => {
     const of = (raw: unknown): unknown => normalize(raw).profiles.map((p) => p.cache)
     const profile = (apiType: string, cache?: unknown): unknown => ({ id: apiType, name: apiType, apiType, cache })
@@ -273,7 +279,7 @@ describe('SettingsStore', () => {
   })
 
   it('searches what was asked with the embedding model chosen for it, where the profile can have one', () => {
-    const openai = { id: 'oa', name: 'OpenAI', apiType: 'openai-chat-completions' as const, urlMode: 'base' as const, url: '', model: 'gpt', effort: 'medium' as const, effortEnabled: true, cache: { enabled: true, ttl: '5m' as const } }
+    const openai = { id: 'oa', name: 'OpenAI', apiType: 'openai-chat-completions' as const, urlMode: 'base' as const, url: '', model: 'gpt', effort: 'medium' as const, effortEnabled: true, cache: { enabled: true, ttl: '5m' as const }, concurrency: 4 }
     const profiles = [...draft().profiles, openai]
     const store = new SettingsStore(tmpFile(), new MemorySecrets())
     expect(store.save(draft({ profiles })).lookup).toEqual({ profileId: '', model: '', maxResults: 10, siftProfileId: '', siftModel: '' })

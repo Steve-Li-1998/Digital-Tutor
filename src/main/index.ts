@@ -164,12 +164,12 @@ function runConfig(pane: Pane): RunConfig {
   // The search tool is only offered when there is a key to search with.
   const provider = web.search === 'off' || web.search === 'native' ? null : web.search
   const searchKey = provider && settings.searchKey(provider)
-  const { name, model, effort, effortEnabled, cache } = profileOf(pane)
+  const { name, model, effort, effortEnabled, cache, concurrency } = profileOf(pane)
   // What was asked under the pages is searched by meaning when an embedding model was chosen for it.
   const chosen = embedderOf(settings.get())
   const sifter = sifterOf(settings.get())
   return {
-    profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, language, cache, summary,
+    profile: name, model, effort: effortEnabled ? effort : null, systemPrompt, pagePrompt, language, cache, concurrency, summary,
     lookup: {
       maxResults: settings.get().lookup.maxResults,
       // Telling what fits from what does not takes little thought, whatever the explanations are given.
@@ -567,14 +567,14 @@ function registerIpc(): void {
 
   ipcMain.handle('segmentState', (e): SegmentState => {
     const { enabled, every } = settings.get().summary
-    return paneOf(e)?.session?.segmentState() ?? { enabled, every, pages: 0, first: 0, summarized: false }
+    return paneOf(e)?.session?.segmentState() ?? { enabled, every, pages: 0, kept: [] }
   })
 
-  ipcMain.handle('summarizeSegment', async (e): Promise<ApiResult<true>> => {
+  ipcMain.handle('summarizePages', async (e): Promise<ApiResult<true>> => {
     const pane = paneOf(e)
     if (!pane?.session) return noSession()
     try {
-      return (await noModel(pane)) ?? (await pane.session.summarizeSegment(getClient(pane), emitTo(pane)))
+      return (await noModel(pane)) ?? (await pane.session.summarizePages(getClient(pane), emitTo(pane)))
     } catch (error) {
       return { ok: false, ...classifyError(error) }
     }

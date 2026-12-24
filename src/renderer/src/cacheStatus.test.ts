@@ -26,8 +26,8 @@ describe('cacheActivityAt', () => {
   })
 
   it('finds nothing cached on a page that falls into a later segment', () => {
-    const open = { enabled: true, every: 6, pages: 4, first: 1, summarized: false }
-    // Pages 5 and 6 are still written into the segment of pages 1 to 4, page 7 opens the next one.
+    const open = { enabled: true, every: 6, pages: 4, kept: [1, 2, 3, 4] }
+    // Pages 5 and 6 are still written into the segment of pages 1 to 4, page 7 begins the next one.
     expect(cacheActivityAt(5, trunk, {}, using, open)?.at).toBe('2026-12-13T10:31:00.000Z')
     expect(cacheActivityAt(6, trunk, {}, using, open)?.at).toBe('2026-12-13T10:31:00.000Z')
     expect(cacheActivityAt(7, trunk, {}, using, open)).toBeNull()
@@ -35,14 +35,27 @@ describe('cacheActivityAt', () => {
     // A skipped page does not fill the segment: with page 6 skipped, page 7 still comes after page 5, within it.
     expect(cacheActivityAt(7, trunk, {}, using, open, new Set([6]))?.at).toBe('2026-12-13T10:31:00.000Z')
     expect(cacheActivityAt(8, trunk, {}, using, open, new Set([6]))).toBeNull()
-    // A longer segment takes more pages, and without segments every page is in the one there is.
+    // A longer segment takes more pages, and without segments every page is in the one conversation there is.
     expect(cacheActivityAt(9, trunk, {}, using, { ...open, every: 30 })?.at).toBe('2026-12-13T10:31:00.000Z')
     expect(cacheActivityAt(9, trunk, {}, using, { ...open, enabled: false })?.at).toBe('2026-12-13T10:31:00.000Z')
-    // A segment that has its summary takes no more pages, full or not.
-    expect(cacheActivityAt(5, trunk, {}, using, { ...open, summarized: true })).toBeNull()
-    // A page with an explanation, and a removed one between others, stay where they are.
-    expect(cacheActivityAt(4, trunk, {}, using, { ...open, summarized: true })?.at).toBe('2026-12-13T10:31:00.000Z')
-    expect(cacheActivityAt(3, [trunk[0], trunk[1], trunk[3]], {}, using, { ...open, summarized: true })?.at).toBe('2026-12-13T10:01:00.000Z')
+    // Where no segment takes pages, the next page begins one, whichever it is.
+    expect(cacheActivityAt(5, trunk, {}, using, { ...open, pages: 0 })).toBeNull()
+    // A page with an explanation stays where it is.
+    expect(cacheActivityAt(4, trunk, {}, using, open)?.at).toBe('2026-12-13T10:31:00.000Z')
+  })
+
+  it('finds on a page whose segment is gone only what was asked under it, and nothing on one explained after later ones', () => {
+    // The segment of pages 1 and 2 is gone: they were explained in a conversation that is not sent any more.
+    const later = { enabled: true, every: 6, pages: 2, kept: [3, 4] }
+    expect(cacheActivityAt(2, trunk, {}, using, later)).toBeNull()
+    expect(cacheActivityAt(3, trunk, {}, using, later)?.at).toBe('2026-12-13T10:30:00.000Z')
+    const answer = { id: 'a', role: 'assistant' as const, thinking: '', text: 'a', ...by, cache: at('2026-12-13T11:00:00.000Z', 5, 2) }
+    expect(cacheActivityAt(2, trunk, { 2: [answer] }, using, later)).toEqual(at('2026-12-13T11:00:00.000Z', 5, 2))
+    // A removed page among the others is explained in a segment of its own: nothing of that is cached.
+    expect(cacheActivityAt(2, [trunk[0], trunk[2], trunk[3]], {}, using, later)).toBeNull()
+    // Without segments everything is one conversation.
+    expect(cacheActivityAt(2, trunk, {}, using, { ...later, enabled: false })?.at).toBe('2026-12-13T10:01:00.000Z')
+    expect(cacheActivityAt(3, [trunk[0], trunk[1], trunk[3]], {}, using, { ...later, enabled: false })?.at).toBe('2026-12-13T10:01:00.000Z')
   })
 
   it('counts only replies of the model in use', () => {

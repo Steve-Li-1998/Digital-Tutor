@@ -19,8 +19,8 @@ export const en: Dictionary = {
   // Notices
   '这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。':
     'These explanations were written by a newer version of Digital Tutor. To avoid damage they are read-only for now; update the app to go on.',
-  '这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后，旧版本的 Digital Tutor 只能查看它。':
-    'These explanations are in the format of an earlier version and are read-only for now. Once converted to the new format they can be continued; the file as it was is kept in the folder "old" beside the records of the slides. After that, earlier versions of Digital Tutor can only view it.',
+  '这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后会让模型为已讲解的每一页各写一句概述（每页一次请求），旧版本的 Digital Tutor 不能再打开它。':
+    'These explanations are in the format of an earlier version and are read-only for now. Once converted to the new format they can be continued; the file as it was is kept in the folder "old" beside the records of the slides. After converting, the model is asked to write a short summary of every explained page (one request per page), and earlier versions of Digital Tutor can no longer open them.',
   '这份讲解的格式太旧，无法转换，只能查看。': 'The format of these explanations is too old to be converted: they can only be viewed.',
   转换: 'Convert',
   '这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，这组配置现在不能用了。在它恢复之前，问答只能按关键词查找。':
@@ -47,8 +47,8 @@ export const en: Dictionary = {
     'The notes were changed elsewhere, and what is in the file now has been loaded. Your latest change was not saved; Undo brings it back.',
 
   // Questions before something is done
-  '接口拒绝了这次请求：这一段已有的思考内容是在不同的系统提示词或工具设置下生成的。继续的话，模型将读不到这一段之前的思考；讲解和回答的正文不受影响，这个选择会记在课件的记录里。':
-    'The API refused this request: the thinking already in this part of the conversation was written with a different system prompt or different tools. If you continue, the model can no longer read the earlier thinking of this part; the text of the explanations and answers is not affected, and the choice is recorded with the PDF.',
+  '接口拒绝了这次请求：对话里已有的思考内容是在不同的系统提示词、工具设置或前文下生成的。继续的话，模型将读不到这些思考；讲解和回答的正文不受影响，这个选择会记在课件的记录里。':
+    'The API refused this request: the thinking already in the conversation was written with a different system prompt, with different tools, or after different messages. If you continue, the model can no longer read that thinking; the text of the explanations and answers is not affected, and this choice is noted in the record of the slides.',
   不带之前的思考继续: 'Continue without the earlier thinking',
   '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
     'Explanations will be generated anew for the whole PDF. The existing explanations and answers are kept as a renamed backup file. Continue?',
@@ -124,8 +124,8 @@ export const de: Dictionary = {
   // Notices
   '这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。':
     'Diese Erklärungen stammen aus einer neueren Version von Digital Tutor. Damit nichts beschädigt wird, sind sie vorerst schreibgeschützt; nach einem Update der App geht es weiter.',
-  '这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后，旧版本的 Digital Tutor 只能查看它。':
-    'Diese Erklärungen haben das Format einer früheren Version und sind vorerst schreibgeschützt. Nach der Umwandlung in das neue Format können sie fortgesetzt werden; die Datei im bisherigen Zustand bleibt im Ordner „old“ bei den Aufzeichnungen zu den Folien erhalten. Frühere Versionen von Digital Tutor können sie danach nur noch anzeigen.',
+  '这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后会让模型为已讲解的每一页各写一句概述（每页一次请求），旧版本的 Digital Tutor 不能再打开它。':
+    'Diese Erklärungen haben das Format einer früheren Version und sind vorerst schreibgeschützt. Nach der Umwandlung in das neue Format können sie fortgesetzt werden; die Datei im bisherigen Zustand bleibt im Ordner „old“ bei den Aufzeichnungen zu den Folien erhalten. Nach der Umwandlung schreibt das Modell zu jeder erklärten Seite eine kurze Zusammenfassung (eine Anfrage pro Seite); frühere Versionen von Digital Tutor können sie dann nicht mehr öffnen.',
   '这份讲解的格式太旧，无法转换，只能查看。': 'Das Format dieser Erklärungen ist zu alt, um umgewandelt zu werden: Sie können nur angezeigt werden.',
   转换: 'Umwandeln',
   '这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，这组配置现在不能用了。在它恢复之前，问答只能按关键词查找。':
@@ -152,8 +152,8 @@ export const de: Dictionary = {
     'Die Notizen wurden an anderer Stelle geändert; der aktuelle Inhalt der Datei wurde geladen. Ihre letzte Änderung wurde nicht gespeichert; mit „Rückgängig“ holen Sie sie zurück.',
 
   // Questions before something is done
-  '接口拒绝了这次请求：这一段已有的思考内容是在不同的系统提示词或工具设置下生成的。继续的话，模型将读不到这一段之前的思考；讲解和回答的正文不受影响，这个选择会记在课件的记录里。':
-    'Die API hat diese Anfrage abgelehnt: Die Überlegungen in diesem Teil des Gesprächs wurden mit einem anderen Systemprompt oder anderen Werkzeugen geschrieben. Wenn Sie fortfahren, kann das Modell die früheren Überlegungen dieses Teils nicht mehr lesen; der Text der Erklärungen und Antworten bleibt unberührt, und die Wahl wird bei der PDF-Datei vermerkt.',
+  '接口拒绝了这次请求：对话里已有的思考内容是在不同的系统提示词、工具设置或前文下生成的。继续的话，模型将读不到这些思考；讲解和回答的正文不受影响，这个选择会记在课件的记录里。':
+    'Die API hat diese Anfrage abgelehnt: Die Überlegungen, die bereits im Gespräch stehen, wurden mit einem anderen Systemprompt, mit anderen Werkzeugen oder nach anderen Nachrichten geschrieben. Wenn Sie fortfahren, kann das Modell diese Überlegungen nicht mehr lesen; der Text der Erklärungen und Antworten bleibt unberührt, und diese Entscheidung wird in den Aufzeichnungen zu den Folien vermerkt.',
   不带之前的思考继续: 'Ohne die bisherigen Überlegungen fortfahren',
   '将为整份课件重新生成讲解。原有的讲解和问答会改名保留为备份文件。继续吗？':
     'Die Erklärungen werden für das gesamte PDF neu erstellt. Die bisherigen Erklärungen und Antworten bleiben als umbenannte Sicherungsdatei erhalten. Möchten Sie fortfahren?',

@@ -214,9 +214,21 @@ export const DEFAULT_SEARCH_RESULTS = 5
 /** How many times in a row the model may call tools before one reply is given up. */
 export const MAX_TOOL_ROUNDS = 8
 
-/** Asks for the summary that stands in for a segment's pages from then on. */
+/**
+ * Asks for the summary of a page right after its explanation. From then on the summary stands in for the page
+ * wherever the page itself is not sent.
+ */
 export const SUMMARY_PROMPT =
-  'Write a short summary of each of the pages {from}–{to} above: one for each page, starting with “Page N:”, in one or two sentences that say what the page is about and which key concepts, formulas or figures appear on it. Summarise only what these pages of the slides themselves hold, and give only these summaries, nothing else. In the conversation from here on, these summaries take the place of the screenshots and explanations of these pages.'
+  'Now write a short summary of page {page} above: one or two sentences that say what the page is about and which key concepts, formulas or figures appear on it. Summarise only what this page of the slides itself holds. Give only the summary, nothing else: no heading and no page number. Write it in the language of your explanation. Later in the conversation, this summary takes the place of the screenshot and the explanation of this page.'
+
+/** The system prompt of a request that sums up one page apart from the conversation it was explained in. */
+export const LONE_SUMMARY_SYSTEM =
+  'You write short summaries of the pages of lecture slides. A tutor who goes through the slides with a student uses them to recall what each earlier page held.'
+
+/** Asks for the summary of a page of which only the screenshot and the explanation are sent. */
+export function loneSummaryPrompt(page: number, explanation: string): string {
+  return `This is page ${page} of a set of lecture slides. Below is the explanation a tutor gave a student for it.\n\n<explanation>\n${explanation}\n</explanation>\n\nWrite a short summary of this page: one or two sentences that say what the page is about and which key concepts, formulas or figures appear on it. Summarise only what this page of the slides itself holds. Give only the summary, nothing else: no heading and no page number. Write it in the language of the explanation.`
+}
 
 /**
  * How the summaries at the start of a segment opened in files of the formats before 5, in which a message did
@@ -225,18 +237,18 @@ export const SUMMARY_PROMPT =
  */
 export const LEGACY_SUMMARY_INTRO = '以下是这份课件前面各页的概述。'
 
-/** Opens the first message of a later segment, ahead of the summaries of the earlier pages. */
+/** Opens a segment, ahead of the summaries of the earlier pages. */
 export const SUMMARY_INTRO =
   'Below are summaries of the earlier pages of these slides. The screenshots of those pages and the explanations given for them are no longer in the conversation; where you need details, look at the page with the view_page tool.'
 
-/** Follows the summaries when the last pages of the segment before are repeated in full. */
+/** Follows the summaries when the last pages before the segment are repeated in full. */
 export function carriedNote(from: number, to: number): string {
   const pages = from === to ? `page ${from}` : `pages ${from}–${to}`
   return `What comes right before the page to be explained now, ${pages}, follows below in full, with the screenshot and the explanation given at the time, and need not be fetched with the tool.`
 }
 
-export function fillSummaryPrompt(from: number, to: number): string {
-  return SUMMARY_PROMPT.replaceAll('{from}', String(from)).replaceAll('{to}', String(to))
+export function fillSummaryPrompt(page: number): string {
+  return SUMMARY_PROMPT.replaceAll('{page}', String(page))
 }
 
 /**

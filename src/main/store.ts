@@ -1,37 +1,279 @@
-import { appendFileSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
-import { apiTypeOf, type Lane, type PartKind, type StoreHead, type StoreSkips, type StoreHeader, type StoreLine } from '../shared/types'
+import { DatabaseSync } from 'node:sqlite'
+import { apiTypeOf, type Lane, type PartKind, type StoreHead, type StoreSkips, type StoreHeader, type StoreInfo, type StoreLine, type StoreSegment } from '../shared/types'
 import { fileFor, ready } from './files'
 import { LEGACY_SUMMARY_INTRO, isTimeTag } from './config'
 
-/** The context file of a PDF: `context.jsonl` in the folder kept for it. */
+/** The context file of a PDF: `context.db` in the folder kept for it. */
 export function storePathFor(pdfPath: string): string {
+  return fileFor(pdfPath, 'context.db')
+}
+
+/**
+ * Where the context of a PDF was kept up to format 5, one JSON document per line. Since then a file of that
+ * name only says that the context is elsewhere (see `writeStub`).
+ */
+export function legacyPathFor(pdfPath: string): string {
   return fileFor(pdfPath, 'context.jsonl')
 }
 
 export interface LoadedStore {
-  header: StoreHeader | null
+  info: StoreInfo | null
   lines: StoreLine[]
   /** For each page with questions: the id its thread currently ends at. */
   heads: Map<number, string>
-  /** The pages generation leaves out. */
-  skipped: Set<number>
+  /** The segments there are, oldest first. */
+  segments: StoreSegment[]
 }
+
+/** A context with nothing in it. */
+export const emptyStore = (): LoadedStore => ({ info: null, lines: [], heads: new Map(), segments: [] })
 
 /**
  * The format this app writes. Raised only when an app that knows the format before would misread a file or
- * lose something of it: such an app opens the file read-only. With every raise goes an entry in `UPGRADES`.
+ * lose something of it: such an app opens the file read-only. With every raise goes an entry in `UPGRADES`,
+ * or, from 5 to 6, `fromLegacy`.
  */
-export const STORE_VERSION = 5
+export const STORE_VERSION = 6
+
+/** The first format that is a database. Everything before it is a file of lines. */
+export const DB_SINCE = 6
+
+// ---- the database ----
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS info (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  version INTEGER NOT NULL,
+  pdf_sha256 TEXT NOT NULL,
+  pdf_pages INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  drop_stale_outside INTEGER NOT NULL DEFAULT 0,
+  skipped TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS lines (
+  id TEXT PRIMARY KEY,
+  pos INTEGER NOT NULL,
+  parent TEXT,
+  at TEXT NOT NULL,
+  meta TEXT NOT NULL,
+  raw TEXT NOT NULL,
+  summary TEXT
+);
+CREATE INDEX IF NOT EXISTS lines_pos ON lines (pos);
+CREATE TABLE IF NOT EXISTS heads (
+  page INTEGER PRIMARY KEY,
+  leaf TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS segments (
+  id TEXT PRIMARY KEY,
+  pos INTEGER NOT NULL,
+  created TEXT NOT NULL,
+  profile TEXT NOT NULL,
+  model TEXT NOT NULL,
+  closed INTEGER NOT NULL DEFAULT 0,
+  drop_stale_thinking INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS segment_pages (
+  segment TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  line TEXT NOT NULL,
+  full INTEGER NOT NULL,
+  PRIMARY KEY (segment, seq)
+);
+`
+
+/** What the database holds of a line, to tell what of it has changed since. The message itself is told by being the same object. */
+interface Known {
+  pos: number
+  parent: string | null
+  meta: string
+  summary: string | null
+  raw: unknown
+}
+
+/**
+ * The context of one PDF in its database: what describes it as a whole (one row), its messages in their order,
+ * and where each page's thread ends. Read once; from then on what is in memory is written over it, and only
+ * what differs is touched, so that a page's screenshot is written once and never again. The file is open only
+ * while it is read or written: in between it can be moved or copied like any other.
+ */
+export class Store {
+  private known = new Map<string, Known>()
+
+  constructor(readonly path: string) {}
+
+  /** Opens the database for one piece of work, making it when there is none. */
+  private use<T>(work: (db: DatabaseSync) => T): T {
+    const db = new DatabaseSync(ready(this.path))
+    try {
+      // What is deleted is deleted for good: without this its bytes would stay in the file until they are written over.
+      db.exec('PRAGMA secure_delete = ON')
+      db.exec(SCHEMA)
+      return work(db)
+    } finally {
+      db.close()
+    }
+  }
+
+  load(): LoadedStore {
+    return this.use((db) => this.read(db))
+  }
+
+  private read(db: DatabaseSync): LoadedStore {
+    const row = db.prepare('SELECT * FROM info WHERE id = 1').get() as Record<string, unknown> | undefined
+    const info: StoreInfo | null = row
+      ? {
+          version: Number(row['version']),
+          pdf: { sha256: String(row['pdf_sha256']), pages: Number(row['pdf_pages']) },
+          createdAt: String(row['created_at']),
+          dropStaleOutside: Number(row['drop_stale_outside']) === 1,
+          skipped: JSON.parse(String(row['skipped'])) as number[],
+        }
+      : null
+    const lines: StoreLine[] = []
+    this.known = new Map()
+    for (const r of db.prepare('SELECT id, pos, parent, at, meta, raw, summary FROM lines ORDER BY pos').all() as Array<Record<string, unknown>>) {
+      const meta = String(r['meta'])
+      const line: StoreLine = {
+        id: String(r['id']),
+        parent: r['parent'] === null ? null : String(r['parent']),
+        at: String(r['at']),
+        meta: JSON.parse(meta) as StoreLine['meta'],
+        raw: JSON.parse(String(r['raw'])) as unknown,
+      }
+      const summary = r['summary'] === null ? null : String(r['summary'])
+      if (summary !== null) line.summary = summary
+      this.known.set(line.id, { pos: Number(r['pos']), parent: line.parent, meta, summary, raw: line.raw })
+      lines.push(line)
+    }
+    const heads = new Map<number, string>()
+    for (const r of db.prepare('SELECT page, leaf FROM heads ORDER BY page').all() as Array<Record<string, unknown>>) heads.set(Number(r['page']), String(r['leaf']))
+    const segments: StoreSegment[] = []
+    const byId = new Map<string, StoreSegment>()
+    for (const r of db.prepare('SELECT id, created, profile, model, closed, drop_stale_thinking FROM segments ORDER BY pos').all() as Array<Record<string, unknown>>) {
+      const segment: StoreSegment = { id: String(r['id']), created: String(r['created']), profile: String(r['profile']), model: String(r['model']), closed: Number(r['closed']) === 1, dropStaleThinking: Number(r['drop_stale_thinking']) === 1, pages: [] }
+      byId.set(segment.id, segment)
+      segments.push(segment)
+    }
+    for (const r of db.prepare('SELECT segment, line, full FROM segment_pages ORDER BY segment, seq').all() as Array<Record<string, unknown>>) {
+      byId.get(String(r['segment']))?.pages.push({ line: String(r['line']), full: Number(r['full']) === 1 })
+    }
+    return { info, lines, heads, segments }
+  }
+
+  /**
+   * Makes the database hold exactly this, in one step: either all of it is written or nothing is. A line is
+   * told by its id; one whose message is another object than the one last read or written has its message
+   * written anew.
+   */
+  save(info: StoreInfo, lines: readonly StoreLine[], heads: ReadonlyMap<number, string>, segments: readonly StoreSegment[] = []): void {
+    this.known = this.use((db) => this.write(db, info, lines, heads, segments))
+  }
+
+  private write(db: DatabaseSync, info: StoreInfo, lines: readonly StoreLine[], heads: ReadonlyMap<number, string>, segments: readonly StoreSegment[]): Map<string, Known> {
+    const next = new Map<string, Known>()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      db
+        .prepare(
+          `INSERT INTO info (id, version, pdf_sha256, pdf_pages, created_at, drop_stale_outside, skipped) VALUES (1, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET version = excluded.version, pdf_sha256 = excluded.pdf_sha256, pdf_pages = excluded.pdf_pages,
+             created_at = excluded.created_at, drop_stale_outside = excluded.drop_stale_outside, skipped = excluded.skipped`,
+        )
+        .run(info.version, info.pdf.sha256, info.pdf.pages, info.createdAt, info.dropStaleOutside ? 1 : 0, JSON.stringify([...info.skipped].sort((a, b) => a - b)))
+      const insert = db.prepare('INSERT INTO lines (id, pos, parent, at, meta, raw, summary) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      const update = db.prepare('UPDATE lines SET pos = ?, parent = ?, meta = ?, summary = ? WHERE id = ?')
+      const rewrite = db.prepare('UPDATE lines SET raw = ? WHERE id = ?')
+      const remove = db.prepare('DELETE FROM lines WHERE id = ?')
+      lines.forEach((line, pos) => {
+        const meta = JSON.stringify(line.meta)
+        const summary = line.summary ?? null
+        const known = this.known.get(line.id)
+        if (!known) insert.run(line.id, pos, line.parent, line.at, meta, JSON.stringify(line.raw ?? null), summary)
+        else {
+          if (known.pos !== pos || known.parent !== line.parent || known.meta !== meta || known.summary !== summary) update.run(pos, line.parent, meta, summary, line.id)
+          if (known.raw !== line.raw) rewrite.run(JSON.stringify(line.raw ?? null), line.id)
+        }
+        next.set(line.id, { pos, parent: line.parent, meta, summary, raw: line.raw })
+      })
+      for (const id of this.known.keys()) if (!next.has(id)) remove.run(id)
+      db.exec('DELETE FROM heads')
+      const head = db.prepare('INSERT INTO heads (page, leaf) VALUES (?, ?)')
+      for (const [page, leaf] of heads) head.run(page, leaf)
+      // The segments are few and small: written anew every time.
+      db.exec('DELETE FROM segment_pages')
+      db.exec('DELETE FROM segments')
+      const segment = db.prepare('INSERT INTO segments (id, pos, created, profile, model, closed, drop_stale_thinking) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      const page = db.prepare('INSERT INTO segment_pages (segment, seq, line, full) VALUES (?, ?, ?, ?)')
+      segments.forEach((s, pos) => {
+        segment.run(s.id, pos, s.created, s.profile, s.model, s.closed ? 1 : 0, s.dropStaleThinking ? 1 : 0)
+        s.pages.forEach((entry, seq) => page.run(s.id, seq, entry.line, entry.full ? 1 : 0))
+      })
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+    return next
+  }
+}
+
+/** Reads the context of a PDF. Empty when there is none. */
+export function loadStore(path: string): LoadedStore {
+  if (!existsSync(path)) return emptyStore()
+  return new Store(path).load()
+}
+
+/**
+ * Leaves, where the context was kept up to format 5, a file that holds nothing but a header of the format in
+ * use. An app from before the database finds it, takes the context for one of a later version and leaves it
+ * alone: without it, it would find no context and begin one of its own beside the database.
+ */
+export function writeStub(pdfPath: string, info: StoreInfo): void {
+  // With everything a header had then, so that such an app reads it as one.
+  const stub = { type: 'header', version: info.version, request: {}, pdf: info.pdf, createdAt: info.createdAt, movedTo: basename(storePathFor(pdfPath)) }
+  writeFileSync(ready(legacyPathFor(pdfPath)), JSON.stringify(stub) + '\n', 'utf8')
+}
+
+/** Where the files a newer one took the place of are kept, within the folder of the PDF. */
+export const OLD_FOLDER = 'old'
+
+/** The time as it stands in the name of a backup. */
+const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-')
+
+/** Moves a context file out of the way, to the folder `old` beside it, instead of deleting it. Returns the backup path. */
+export function archiveStore(path: string): string | null {
+  if (!existsSync(path)) return null
+  const [, name, ending] = /^(.*?)(\.[^.]+)$/.exec(basename(path)) ?? [null, basename(path), '']
+  const backup = ready(join(dirname(path), OLD_FOLDER, `${name}.${stamp()}${ending}`))
+  renameSync(path, backup)
+  return backup
+}
+
+export function newLine(parent: string | null, lane: Lane, page: number | null, raw: unknown): StoreLine {
+  return { id: randomUUID(), parent, at: new Date().toISOString(), meta: { lane, page }, raw }
+}
+
+// ---- files of the formats before the database ----
+
+/** A file of lines as it was read. */
+export interface LegacyStore {
+  header: StoreHeader | null
+  lines: StoreLine[]
+  heads: Map<number, string>
+  skipped: Set<number>
+}
 
 /** A line of a file as it was parsed, whatever format it has. */
 export type StoreRecord = Record<string, unknown>
 
 /**
- * How a file gets from one format to the next: the entry under 3 turns the lines of a file of format 3 into
- * those of format 4. The number in the header is changed by `upgradeStore`. Formats 1 and 2 are not converted:
- * their files can only be read.
+ * How a file of lines gets from one format to the next: the entry under 3 turns the lines of a file of format 3
+ * into those of format 4. The number in the header is changed by `upgradeRecords`. Formats 1 and 2 are not
+ * converted: their files can only be read. From 5 on the context is a database: see `fromLegacy`.
  */
 export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => StoreRecord[]>> = {
   // Every reply says which API wrote it, by the name the API has now. One that said nothing was Anthropic's.
@@ -57,76 +299,128 @@ export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => Store
 }
 
 /** Whether a file of format `from` can be brought to the one this app writes. */
-export function canUpgrade(from: number, target: number = STORE_VERSION, upgrades = UPGRADES): boolean {
-  if (from < 3 || from >= target) return false
-  for (let version = from; version < target; version++) if (!upgrades[version]) return false
+export function canUpgrade(from: number, upgrades = UPGRADES): boolean {
+  if (from < 3 || from >= DB_SINCE) return false
+  for (let version = from; version < DB_SINCE - 1; version++) if (!upgrades[version]) return false
   return true
 }
 
-/**
- * Brings a file of an earlier format to the one this app writes, step by step. The file as it was goes to the
- * folder `old` beside it, as `context.v3.jsonl`. Returns whether it was converted; throws when that does not work, and the file is then
- * as it was.
- */
-export function upgradeStore(path: string, target: number = STORE_VERSION, upgrades = UPGRADES): boolean {
-  if (!existsSync(path)) return false
-  const text = readFileSync(path, 'utf8')
-  let records: StoreRecord[] = []
-  for (const line of text.split('\n')) {
+/** The records of a file of lines. A line that does not parse is skipped: see `loadLegacy`. */
+function recordsOf(path: string): StoreRecord[] {
+  const records: StoreRecord[] = []
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
     try {
       if (line.trim()) records.push(JSON.parse(line) as StoreRecord)
     } catch {
-      // A write that was cut off: see `loadStore`.
+      // A write that was cut off.
     }
   }
-  const from = (records as unknown[]).find(isHeader)?.version
-  if (from === undefined || from < 3 || from >= target) return false
-  for (let version = from; version < target; version++) {
+  return records
+}
+
+/** Brings the records of a file of lines to the last format such files had, step by step. */
+function upgradeRecords(records: StoreRecord[], from: number, upgrades = UPGRADES): StoreRecord[] {
+  for (let version = from; version < DB_SINCE - 1; version++) {
     const upgrade = upgrades[version]
     if (!upgrade) throw new Error(`No upgrade from format ${version}.`)
     records = upgrade(records).map((record) => (isHeader(record) ? { ...record, version: version + 1 } : record))
   }
+  return records
+}
+
+/**
+ * Brings the context of a PDF from a file of lines to the database this app writes. The file as it was goes to
+ * the folder `old` beside it, as `context.v3.jsonl`. Returns whether it was converted; throws when that does
+ * not work, and the file is then as it was and there is no database.
+ */
+export function upgradeStore(pdfPath: string, upgrades = UPGRADES): boolean {
+  const from = legacyPathFor(pdfPath)
+  const to = storePathFor(pdfPath)
+  if (!existsSync(from) || existsSync(to)) return false
+  const read = recordsOf(from)
+  const version = (read as unknown[]).find(isHeader)?.version
+  if (version === undefined || !canUpgrade(version, upgrades)) return false
+  const records = upgradeRecords(read, version, upgrades)
   if (!records.some(isHeader)) throw new Error('The upgrade lost the header.')
-  const temp = `${path}.tmp`
-  writeFileSync(temp, records.map((record) => JSON.stringify(record) + '\n').join(''), 'utf8')
+  const converted = fromLegacy(parseLegacy(records))
+  if (!converted.info) throw new Error('The upgrade lost the header.')
+  // Made under another name first: a database that is there is a whole one.
+  const temp = `${to}.tmp`
+  rmSync(temp, { force: true })
+  try {
+    new Store(temp).save(converted.info, converted.lines, converted.heads, converted.segments)
+  } catch (error) {
+    rmSync(temp, { force: true })
+    throw error
+  }
   // Copied, not moved: at no moment is there no file in its place.
-  const folder = join(dirname(path), OLD_FOLDER)
+  const folder = join(dirname(from), OLD_FOLDER)
   mkdirSync(folder, { recursive: true })
-  const name = basename(path).replace(/\.jsonl$/, '')
-  const kept = join(folder, `${name}.v${from}.jsonl`)
-  copyFileSync(path, existsSync(kept) ? join(folder, `${name}.v${from}.${stamp()}.jsonl`) : kept, constants.COPYFILE_EXCL)
-  renameSync(temp, path)
+  const kept = join(folder, `context.v${version}.jsonl`)
+  copyFileSync(from, existsSync(kept) ? join(folder, `context.v${version}.${stamp()}.jsonl`) : kept, constants.COPYFILE_EXCL)
+  renameSync(temp, to)
+  writeStub(pdfPath, converted.info)
   return true
 }
 
-/** Where the files a newer one took the place of are kept, within the folder of the PDF. */
-export const OLD_FOLDER = 'old'
-
-/** The time as it stands in the name of a backup. */
-const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-')
+/**
+ * What a file of lines of format 5 holds, as the database has it. There the trunk is one chain from the first
+ * page to the last, and what opens a segment is worked out for each request: so the lines that marked a
+ * segment's start, the pages repeated there and the summaries of whole segments go, the summaries a segment's
+ * first page was sent with are taken off it, and every page follows the one before it. No page has a summary
+ * of its own yet, and there is no segment: both come with the next page that is explained.
+ */
+export function fromLegacy(legacy: LegacyStore): LoadedStore {
+  if (!legacy.header) return emptyStore()
+  const kept = new Set<string>()
+  const lines: StoreLine[] = []
+  let last: StoreLine | null = null
+  for (const line of legacy.lines) {
+    if (line.meta.lane !== 'trunk' && line.meta.lane !== 'branch') continue
+    // What hung off something that is gone has nothing to follow.
+    if (line.meta.lane === 'branch' && !(line.parent && kept.has(line.parent))) continue
+    const { segment: _segment, dropStaleThinking: _drop, ...meta } = line.meta
+    const next: StoreLine = { ...line, meta }
+    if (line.meta.lane === 'trunk' && !(line.parent && kept.has(line.parent))) next.parent = last?.id ?? null
+    const content = (next.raw as { content?: unknown } | null)?.content
+    if (Array.isArray(content) && meta.parts?.includes('summaries')) {
+      const parts = partsOf(next)
+      next.raw = { ...(next.raw as object), content: content.filter((_, i) => parts[i] !== 'summaries') }
+      next.meta.parts = parts.filter((kind) => kind !== 'summaries')
+    }
+    kept.add(next.id)
+    lines.push(next)
+    if (next.meta.lane === 'trunk' && roleOf(next) === 'assistant' && !next.meta.step) last = next
+  }
+  const heads = new Map([...legacy.heads].filter(([, leaf]) => kept.has(leaf)))
+  const { version: _version, type: _type, provider: _provider, request: _request, ...header } = legacy.header
+  return {
+    info: { ...header, version: STORE_VERSION, dropStaleOutside: false, skipped: [...legacy.skipped].sort((a, b) => a - b) },
+    lines,
+    heads,
+    segments: [],
+  }
+}
 
 /**
- * Reads a context file. A line that does not parse is skipped: the only way
- * to get one is a write cut off mid-line, and that message was never used.
+ * Reads a context file of lines. A line that does not parse is skipped: the only way to get one is a write cut
+ * off mid-line, and that message was never used.
  */
-export function loadStore(path: string): LoadedStore {
+export function loadLegacy(path: string): LegacyStore {
+  if (!existsSync(path)) return { header: null, lines: [], heads: new Map(), skipped: new Set() }
+  return parseLegacy(recordsOf(path))
+}
+
+function parseLegacy(records: StoreRecord[]): LegacyStore {
   const heads = new Map<number, string>()
   let skipped = new Set<number>()
-  if (!existsSync(path)) return { header: null, lines: [], heads, skipped }
   let header: StoreHeader | null = null
   const lines: StoreLine[] = []
-  for (const text of readFileSync(path, 'utf8').split('\n')) {
-    if (!text.trim()) continue
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      continue
-    }
+  for (const parsed of records as unknown[]) {
     if (isHeader(parsed)) {
       header = parsed
       // For a day vectors stood in this file, and its header named their models. They have a file of their own
-      // now: what is left of them here is not read, and goes the next time this file is written anew.
+      // now: what is left of them here is not read.
       delete (header as { embedders?: unknown }).embedders
       delete (header as { embedderDeclined?: unknown }).embedderDeclined
     }
@@ -168,51 +462,6 @@ function isLine(value: unknown): value is StoreLine {
   return typeof v === 'object' && v !== null && typeof v.id === 'string' && 'raw' in v && typeof v.meta === 'object'
 }
 
-/** Appends records, one JSON document per line. Existing lines are never rewritten. */
-export function appendRecords(path: string, records: Array<StoreHeader | StoreLine | StoreHead | StoreSkips>): void {
-  appendFileSync(ready(path), records.map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
-}
-
-/**
- * Replaces the whole file: used only when messages are deleted for good.
- * Written to a temporary file first, so a crash cannot leave half a file.
- */
-export function rewriteStore(path: string, header: StoreHeader, lines: StoreLine[], heads: Map<number, string>, skipped: ReadonlySet<number> = new Set()): void {
-  const now = new Date().toISOString()
-  const headRecords: StoreHead[] = [...heads].map(([page, leaf]) => ({ type: 'head', page, leaf, at: now }))
-  const temp = `${ready(path)}.tmp`
-  writeFileSync(temp, [header, ...lines, ...headRecords, ...(skipped.size ? [skipsRecord(skipped)] : [])].map((r) => JSON.stringify(r) + '\n').join(''), 'utf8')
-  renameSync(temp, path)
-}
-
-export function skipsRecord(skipped: ReadonlySet<number>): StoreSkips {
-  return { type: 'skips', pages: [...skipped].sort((a, b) => a - b), at: new Date().toISOString() }
-}
-
-export function newLine(parent: string | null, lane: Lane, page: number | null, raw: unknown): StoreLine {
-  return { id: randomUUID(), parent, at: new Date().toISOString(), meta: { lane, page }, raw }
-}
-
-/** Moves a context file out of the way, to the folder `old` beside it, instead of deleting it. Returns the backup path. */
-export function archiveStore(path: string): string | null {
-  if (!existsSync(path)) return null
-  const backup = ready(join(dirname(path), OLD_FOLDER, `${basename(path).replace(/\.jsonl$/, '')}.${stamp()}.jsonl`))
-  renameSync(path, backup)
-  return backup
-}
-
-// ---- tree queries (pure) ----
-
-/**
- * What each piece of a message's content is, in order: as the line says. A piece the line says nothing of is
- * the message's own, whatever it holds: nothing is told by its wording. Empty when the content is not a list.
- */
-export function partsOf(line: StoreLine): PartKind[] {
-  const content = (line.raw as { content?: unknown } | null)?.content
-  if (!Array.isArray(content)) return []
-  return content.map((_, i) => line.meta.parts?.[i] ?? 'own')
-}
-
 /**
  * The pieces of a message in a file of a format before 5, where no line said what they are and they had to be
  * told by their looks: the time by its tag, the summaries that open a segment by the words they began with
@@ -232,6 +481,18 @@ function legacyParts(record: StoreRecord): PartKind[] | null {
 /** The first format in which every message of the app's says what its pieces are. */
 const PARTS_SINCE = 5
 
+// ---- tree queries (pure) ----
+
+/**
+ * What each piece of a message's content is, in order: as the line says. A piece the line says nothing of is
+ * the message's own, whatever it holds: nothing is told by its wording. Empty when the content is not a list.
+ */
+export function partsOf(line: StoreLine): PartKind[] {
+  const content = (line.raw as { content?: unknown } | null)?.content
+  if (!Array.isArray(content)) return []
+  return content.map((_, i) => line.meta.parts?.[i] ?? 'own')
+}
+
 export function roleOf(line: StoreLine): string {
   return (line.raw as { role?: string } | null)?.role ?? ''
 }
@@ -239,52 +500,6 @@ export function roleOf(line: StoreLine): string {
 /** Trunk explanations, one per explained page, in page order: the message each explanation ends with. Removed pages are missing. */
 export function trunkReplies(lines: StoreLine[]): StoreLine[] {
   return lines.filter((l) => l.meta.lane === 'trunk' && roleOf(l) === 'assistant' && !l.meta.step)
-}
-
-/**
- * One stretch of the trunk that is sent as a conversation of its own: a system
- * line, the pages explained after it, and the summary that closes it.
- */
-export interface Segment {
-  system: StoreLine
-  /** The explanations of this segment's pages, in page order. */
-  replies: StoreLine[]
-  /** The summary of exactly these pages, if one was written. */
-  summary: StoreLine | null
-}
-
-/** How many pages a segment spans, a removed one between others included. */
-export function pagesIn(segment: Segment): number {
-  const first = segment.replies[0]?.meta.page
-  const last = segment.replies.at(-1)?.meta.page
-  return first && last ? last - first + 1 : 0
-}
-
-/** The trunk's segments, oldest first. A file written before segments existed is one segment. */
-export function segmentsOf(lines: StoreLine[]): Segment[] {
-  // A line's parent always comes before it in the file.
-  const rootOf = new Map<string, string>()
-  const byRoot = new Map<string, Segment>()
-  const segments: Segment[] = []
-  for (const line of lines) {
-    const root = line.parent ? rootOf.get(line.parent) : line.id
-    if (!root) continue
-    rootOf.set(line.id, root)
-    if (line.meta.lane === 'system') {
-      const segment: Segment = { system: line, replies: [], summary: null }
-      byRoot.set(line.id, segment)
-      segments.push(segment)
-      continue
-    }
-    const segment = byRoot.get(root)
-    if (!segment || roleOf(line) !== 'assistant' || line.meta.step) continue
-    if (line.meta.lane === 'trunk') {
-      segment.replies.push(line)
-      // A summary written before this page no longer covers the segment.
-      segment.summary = null
-    } else if (line.meta.lane === 'summary') segment.summary = line
-  }
-  return segments
 }
 
 /** The messages of a reply that come before its last one: the model looking at pages. Empty for a plain reply. */
@@ -309,8 +524,8 @@ export function threadOf(lines: StoreLine[], leaf: string | undefined): StoreLin
 }
 
 /**
- * The exact message sequence a line was (or will be) generated after:
- * walk `parent` pointers from `leafId` back to the root.
+ * The messages a line follows on, from the first page of the trunk down to it: walk `parent` pointers from
+ * `leafId` back to the root. What of them is sent is another matter: see `Session.sent`.
  */
 export function chainTo(lines: StoreLine[], leafId: string): StoreLine[] {
   const byId = new Map(lines.map((l) => [l.id, l]))

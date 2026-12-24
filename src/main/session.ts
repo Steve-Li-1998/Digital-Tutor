@@ -1,19 +1,22 @@
-import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { basename } from 'node:path'
 import type Anthropic from '@anthropic-ai/sdk'
 import type {
   Effort, ReplyUsage,
-  ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, Question, Source, StoreHeader, StoreLine, StreamEvent,
+  ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, Question, Source, StoreInfo, StoreLine, StoreSegment, StreamEvent,
   NotesChange, PartKind, SegmentState, StoreEmbedder, SummarySettings, VectorNotices, VectorSets,
 } from '../shared/types'
+import { fitConcurrency } from '../shared/types'
+import { TTL_MS } from '../shared/cache'
 import { hasNativeFetch, hasNativeSearch, type Backend } from './backend'
 import { actionOf, classifyError, errorForModel, isAssistant, isStaleThinking, keepable, questionContent, toDisplay, type FailureCode } from './claude'
 import { t } from './i18n'
-import { Stopped, apiOf, replyOf } from './replies'
+import { Stopped, replyOf } from './replies'
 import {
   ASKED_TOOL, NOTES_CLOSED, NOTES_REFUSED, NOTES_TOO_LONG, NOTES_TOOL, TOO_MANY_TOOLS, TIME_TOOL, describeTime, timeTag,
-  FAILED_NOTE, MORE_ASKED, STOPPED_NOTE, STOPPED_TOOL, MAX_TOOL_ROUNDS, REQUEST, SUMMARY_INTRO, isFetchTool, isSearchTool, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
+  FAILED_NOTE, MORE_ASKED, STOPPED_NOTE, STOPPED_TOOL, MAX_TOOL_ROUNDS, SUMMARY_INTRO, isFetchTool, isSearchTool, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
+  LONE_SUMMARY_SYSTEM, loneSummaryPrompt,
 } from './config'
 import { urlKey } from '../shared/citations'
 import { formatHits, formatPage, sourcesIn, type SearchHit } from './sources'
@@ -23,8 +26,8 @@ import { VECTOR_FILE, VectorFile, Vectors, byEmbeddings, embedMissing, type Embe
 import { fileFor } from './files'
 import { SIFT_FACTOR, askedPages, byKeywords, find, formatFound, formatRead, limitOf, sift, unitsOf, type AskOnce, type Unit } from './qa'
 import {
-  STORE_VERSION, appendRecords, archiveStore, canUpgrade, chainTo, loadStore, newLine, rewriteStore, skipsRecord, roleOf, segmentsOf, stepsBefore, storePathFor, threadOf, upgradeStore,
-  pagesIn, partsOf, trunkReplies, type Segment,
+  DB_SINCE, STORE_VERSION, Store, archiveStore, canUpgrade, chainTo, emptyStore, legacyPathFor, loadLegacy, newLine, roleOf, stepsBefore, storePathFor, threadOf, upgradeStore, writeStub,
+  partsOf, trunkReplies, type LoadedStore,
 } from './store'
 
 type Emit = (event: StreamEvent) => void
@@ -41,8 +44,17 @@ export type ApproveNotes = (page: number, change: NotesChange, signal: AbortSign
 /** Whether a line is a question of the reader's. Every other line of a thread is part of a reply. */
 const isQuestion = (line: StoreLine): boolean => roleOf(line) === 'user' && !line.meta.step
 
-/** Where a page goes that is explained again: the message it follows, and the one that is to follow it. */
-type Place = { after: StoreLine; next: StoreLine | null }
+/** Where a page goes that is explained after pages behind it were: ahead of the message the next page was asked with. */
+type Place = { next: StoreLine }
+
+/**
+ * What goes to the model for one request: the messages, the system prompt first, and the segment they are of.
+ * A segment is sent as it was before, which is what the cache holds. The thinking in it is accepted until
+ * something in it changes, or it holds a page that was written elsewhere: not every API minds, and one that
+ * refuses a request for its thinking is asked to drop such thinking (`dropStale`) only once the reader agreed,
+ * for that segment. `segment` is null where the PDF is not cut into segments and all of it is one conversation.
+ */
+type Sent = { lines: StoreLine[]; dropStale: boolean; segment: StoreSegment | null }
 
 type Content = { content?: unknown }
 
@@ -59,30 +71,16 @@ function setPieces(line: StoreLine, to: Array<{ block: unknown; kind: PartKind }
   line.meta.parts = to.map((p) => p.kind)
 }
 
-/** The summaries that open a segment, where they stand in the message of its first page. */
-const summariesIn = (line: StoreLine): Array<{ block: unknown; kind: PartKind }> => pieces(line).filter((p) => p.kind === 'summaries')
-
-/** Gives a page's message the summaries another one has. They come after the time, ahead of the screenshot. */
-function copySummaries(from: StoreLine, to: StoreLine): void {
-  const summaries = summariesIn(from)
-  const own = pieces(to)
-  if (summaries.length && own.length) setPieces(to, [...own.slice(0, 1), ...summaries, ...own.slice(1)])
-}
-
-function dropSummaries(line: StoreLine): void {
-  if (summariesIn(line).length) setPieces(line, pieces(line).filter((p) => p.kind !== 'summaries'))
-}
-
-/** What a new stretch of the file is written with: the header for a new file, and the segment's system line. */
-type Start = { header: StoreHeader | null; system: StoreLine; carried?: StoreLine[] }
+/** The longest any API keeps what it cached: a segment nobody used for that long is in no cache any more. */
+const LONGEST_TTL_MS = Math.max(...Object.values(TTL_MS))
 
 /** Called with the token counts of every completed request. */
 export type UsageSink = (model: string, usage: ReplyUsage) => void
 
 /**
  * The settings a session generates with, read fresh for every request. The
- * model can change between requests: the context file is append-only, so a
- * new model simply continues it, and each reply records which model wrote it.
+ * model can change between requests: a new model simply goes on where the one
+ * before left off, and each reply records which model wrote it.
  */
 export interface RunConfig {
   /** Name of the API profile in use, recorded with every reply. */
@@ -95,6 +93,8 @@ export interface RunConfig {
   /** What `{language}` in the two prompts stands for. Left out: the default language. */
   language?: string
   cache: CacheSettings
+  /** How many requests that do not wait for one another are sent at the same time. Left out: the usual number. */
+  concurrency?: number
   summary: SummarySettings
   web: WebTools
   /** The embedding models the questions and answers can be searched with. Left out: they are searched by their words. */
@@ -137,8 +137,14 @@ function usesTool(chain: StoreLine[], tool: string): boolean {
 
 /** One open PDF and its context file. */
 export class Session {
-  private header: StoreHeader | null = null
+  /** What the context says of itself as a whole. Null while there is none yet. */
+  private info: StoreInfo | null = null
+  /** The database, once there is one. A context of a format before it is only read, and has none. */
+  private store: Store | null = null
+  private closed = false
   private lines: StoreLine[] = []
+  /** The segments there are, oldest first. */
+  private segments: StoreSegment[] = []
   /** For each page with questions: the id its thread currently ends at. */
   private heads = new Map<number, string>()
   private status: OpenStatus = 'new'
@@ -150,13 +156,20 @@ export class Session {
   private asking = false
   /** Settles when the question being answered is done with. */
   private answering: Promise<unknown> = Promise.resolve()
-  /** The file is written whole next time: it could not be written and lacks messages that are here. */
-  private behind = false
+  /** The pages explained since the document was opened: one of them that lacks its summary gets it where it stands. */
+  private recent = new Set<number>()
+  /**
+   * When this session last sent a request that read a segment without leaving a message there (one for a
+   * summary): by the segment's id, and by its id with the page (`id:page`).
+   */
+  private touched = new Map<string, number>()
   private readonly aborter = new AbortController()
-  /** Stops only the page being explained right now; questions are not affected. */
-  /** The segment (by its system line) whose last request the API refused over stale thinking, until the reader decides. */
-  private refusedSegment: string | null = null
-  /** Stops only the question being answered right now; generation of pages is not affected. */
+  /**
+   * The API refused a request over stale thinking, and the reader has not decided yet: one of a segment, by
+   * its id, or one outside the segments.
+   */
+  private refused: string | null = null
+    /** Stops only the question being answered right now; generation of pages is not affected. */
   private askAborter = new AbortController()
   /** Page count of the PDF, known from the header or from the first page generated. */
   private totalPages = 0
@@ -177,6 +190,11 @@ export class Session {
   /** The time messages are stamped with. */
   private now(): Date {
     return this.config().now?.() ?? new Date()
+  }
+
+  /** A new message, made at the time the session goes by. */
+  private line(parent: string | null, lane: Parameters<typeof newLine>[1], page: number | null, raw: unknown): StoreLine {
+    return { ...newLine(parent, lane, page, raw), at: this.now().toISOString() }
   }
 
   private get notesPath(): string {
@@ -447,18 +465,83 @@ export class Session {
   }
 
   private load(): void {
-    const { header, lines, heads, skipped } = loadStore(this.storePath)
+    this.store = null
     this.vectorFile = new VectorFile(fileFor(this.pdfPath, VECTOR_FILE))
-    this.skipped = skipped
-    this.header = header
+    let loaded: LoadedStore = emptyStore()
+    if (existsSync(this.storePath)) {
+      this.store = new Store(this.storePath)
+      loaded = this.store.load()
+    } else {
+      // From before the database: shown as it is, and written nowhere until the reader has it converted.
+      const legacy = loadLegacy(legacyPathFor(this.pdfPath))
+      if (legacy.header && legacy.header.version < DB_SINCE) {
+        const { type: _type, provider: _provider, request: _request, ...header } = legacy.header
+        loaded = { info: { ...header, dropStaleOutside: false, skipped: [...legacy.skipped] }, lines: legacy.lines, heads: legacy.heads, segments: [] }
+      }
+    }
+    this.take(loaded)
+    this.recent = new Set()
+    this.touched = new Map()
+    this.refused = null
+    const info = this.info
+    if (!info) this.status = 'new'
+    else if (info.version > STORE_VERSION) this.status = 'newer'
+    else if (info.version < STORE_VERSION) this.status = 'older'
+    else if (info.pdf.sha256 !== this.sha256) this.status = 'pdf-changed'
+    else this.status = 'ok'
+  }
+
+  private take({ info, lines, heads, segments }: LoadedStore): void {
+    this.info = info
     this.lines = lines
     this.heads = heads
-    this.totalPages = header?.pdf.pages ?? 0
-    if (!header) this.status = 'new'
-    else if (header.version > STORE_VERSION) this.status = 'newer'
-    else if (header.version < STORE_VERSION) this.status = 'older'
-    else if (header.pdf.sha256 !== this.sha256) this.status = 'pdf-changed'
-    else this.status = 'ok'
+    this.segments = segments
+    this.skipped = new Set(info?.skipped ?? [])
+    this.totalPages = info?.pdf.pages || this.totalPages
+  }
+
+  /** Writes what is here to the database, which is made with the first thing there is to write. */
+  private persist(): void {
+    if (!this.info) return
+    if (this.closed || this.readonly) throw new Error(t('这份讲解是只读的。'))
+    this.info.skipped = [...this.skipped].sort((a, b) => a - b)
+    if (this.store) return this.store.save(this.info, this.lines, this.heads, this.segments)
+    const store = new Store(this.storePath)
+    try {
+      store.save(this.info, this.lines, this.heads, this.segments)
+    } catch (error) {
+      // Nothing is left behind of a database that could not be begun. Something else may stand in its place.
+      try {
+        rmSync(this.storePath, { force: true })
+      } catch {
+        // Not a file of ours.
+      }
+      throw error
+    }
+    this.store = store
+    try {
+      writeStub(this.pdfPath, this.info)
+    } catch {
+      // Only there for apps from before the database.
+    }
+  }
+
+  /** Writes what is here. Should the database not take it, what is here becomes what the database holds again. */
+  private write(): void {
+    try {
+      this.persist()
+    } catch (error) {
+      this.restore()
+      throw error
+    }
+  }
+
+  private restore(): void {
+    if (this.closed || this.readonly) return
+    const total = this.totalPages
+    this.take(this.store ? this.store.load() : emptyStore())
+    this.totalPages = this.info?.pdf.pages || total
+    if (!this.info) this.status = 'new'
   }
 
   /** A context made for another version of the PDF, or by another version of the app, can be read but not continued. */
@@ -480,7 +563,7 @@ export class Session {
       name: basename(this.pdfPath),
       storePath: this.storePath,
       status: this.status,
-      ...(this.status === 'older' ? { convertible: canUpgrade(this.header?.version ?? 0) } : {}),
+      ...(this.status === 'older' ? { convertible: canUpgrade(this.info?.version ?? 0) } : {}),
       model: this.config().model,
       trunk,
       skipped: [...this.skipped],
@@ -523,9 +606,10 @@ export class Session {
   private display(line: StoreLine): ReturnType<typeof toDisplay> {
     const results = line.meta.step ? this.lines.find((l) => l.parent === line.id && l.meta.step && !isAssistant(l)) : undefined
     const view = toDisplay(line, stepsBefore(this.lines, line), results)
-    // A cache entry lives from the start of the request that used it, not from the end of the reply: the time
-    // of the message the request ended with (the page or question, or what the tools handed back).
-    if (view.cache) view.cache.at = this.lines.find((l) => l.id === line.parent)?.at ?? view.cache.at
+    // A cache entry lives from the start of the request that used it, not from the end of the reply. A reply
+    // from before that was noted goes by the time of the message its request ended with (the page or question,
+    // or what the tools handed back).
+    if (view.cache) view.cache.at = line.meta.sent ?? this.lines.find((l) => l.id === line.parent)?.at ?? view.cache.at
     if (isAssistant(line)) {
       const cited = this.linked(view.text, line)
       if (cited.length) view.sources = cited
@@ -596,6 +680,7 @@ export class Session {
   async close(): Promise<void> {
     this.aborter.abort()
     await this.answering
+    this.closed = true
   }
 
   /**
@@ -607,99 +692,402 @@ export class Session {
   }
 
   /**
-   * Brings a context file of an earlier format to the one this app writes, when the reader asks for it. The
+   * Brings a context of an earlier format to the one this app writes, when the reader asks for it. The
    * file as it was is kept in a folder beside it. Throws when it cannot be done: the file is as it was then.
    */
   convert(): DocState {
-    if (this.status === 'older') upgradeStore(this.storePath)
+    if (this.status === 'older') upgradeStore(this.pdfPath)
     this.load()
     return this.state()
   }
 
   reset(): DocState {
+    this.store = null
     archiveStore(this.storePath)
+    const legacy = legacyPathFor(this.pdfPath)
+    const header = loadLegacy(legacy).header
+    // A context from before the database is kept like any other; what only points to the database goes with it.
+    if (header && header.version < DB_SINCE) archiveStore(legacy)
+    else rmSync(legacy, { force: true })
     this.load()
     // What was asked is gone from here, and its vectors with it.
     this.pruneVectors()
     return this.state()
   }
 
-  /**
-   * The header and system-prompt line for a file that has nothing in it yet.
-   * They are only written together with the first successful reply, so a
-   * failed first request leaves no file behind.
-   */
-  private startRecords(pages: number): Start {
-    const header: StoreHeader = {
-      type: 'header',
+  /** What a context that has nothing in it yet says of itself. Written with the first thing there is to keep. */
+  private newInfo(pages: number): StoreInfo {
+    return {
       version: STORE_VERSION,
-      request: REQUEST,
       pdf: { sha256: this.sha256, pages },
       createdAt: new Date().toISOString(),
+      dropStaleOutside: false,
+      skipped: [],
     }
-    return { header, system: this.systemLine(1) }
   }
 
-  /** The system prompt as the settings have it now, filled in. Like the tools, it is part of every request and of no file. */
-  private systemMessage(): { role: 'system'; content: string } {
+  /** The system prompt as the settings have it now, filled in. Like the tools, it is part of every request and kept nowhere. */
+  private systemLine(): StoreLine {
     const { systemPrompt, language } = this.config()
-    return { role: 'system', content: fillSystemPrompt(systemPrompt, language ?? DEFAULT_LANGUAGE) }
+    return newLine(null, 'system', null, { role: 'system', content: fillSystemPrompt(systemPrompt, language ?? DEFAULT_LANGUAGE) })
   }
 
-  /** The line that starts a segment. It only marks the place: what is sent there is worked out for each request. */
-  private systemLine(segment: number): StoreLine {
-    const line = newLine(null, 'system', null, null)
-    if (segment > 1) line.meta.segment = segment
-    return line
+  /** The messages of one page of the trunk, in order: what it was asked with, the model looking at pages, the explanation. */
+  private pageLines(page: number): StoreLine[] {
+    return this.lines.filter((l) => l.meta.lane === 'trunk' && l.meta.page === page)
+  }
+
+  /** The page a segment lists by the message it was asked with. Null when that message is gone. */
+  private pageOfEntry(entry: { line: string }): number | null {
+    return this.lines.find((l) => l.id === entry.line)?.meta.page ?? null
+  }
+
+  /** The page a segment begins with: the pages before it are what it opens with. 0 for one that lists nothing. */
+  private startOf(segment: StoreSegment): number {
+    return (segment.pages[0] && this.pageOfEntry(segment.pages[0])) || 0
+  }
+
+  /** The segments that hold a page as it was written, oldest first: the one it was explained in, and those begun for it alone since. */
+  private holding(page: number): StoreSegment[] {
+    const asked = this.pageLines(page)[0]
+    return asked ? this.segments.filter((s) => s.pages.some((entry) => entry.full && entry.line === asked.id)) : []
+  }
+
+  /** Whether a segment is one of the profile and model in use: a cache is kept for each. */
+  private mine(segment: StoreSegment): boolean {
+    const { profile, model } = this.config()
+    return segment.profile === profile && segment.model === model
   }
 
   /**
-   * Has the model describe each page of a full segment in a line or two. The
-   * request continues the segment, so it reads the cached pages; the reply is
-   * kept beside the trunk and stands in for these pages in later segments.
+   * When a request last read a segment, or with `page` what that page of it was sent for: the time of the
+   * newest message sent there. A request about a page belongs to the newest segment that held the page as it
+   * was written when the request was sent, and to the profile and model its reply names. A cache entry lives
+   * from the start of the request that used it, and the pages before the one a request was about are not
+   * counted as read again by it, though they may have been: rather too little than a cache that is gone.
    */
-  private async summarize(client: Backend, segment: Segment): Promise<ApiResult<StoreLine>> {
-    const last = segment.replies[segment.replies.length - 1]
-    const from = segment.replies[0].meta.page ?? 1
-    const to = last.meta.page ?? from
-    const there = new Set(segment.replies.map((reply) => reply.meta.page))
-    const missing = Array.from({ length: to - from + 1 }, (_, i) => from + i).filter((page) => !there.has(page))
-    const note = missing.length ? `\n\nNot explained, and to be left out without making anything up: page ${missing.join(', ')}.` : ''
-    const user = newLine(last.id, 'summary', to, { role: 'user', content: fillSummaryPrompt(from, to) + note })
-    return this.complete(client, [...chainTo(this.lines, last.id), user], 'summary', to, () => {})
+  private lastSent(segment: StoreSegment, page?: number): number {
+    let last = this.touched.get(page === undefined ? segment.id : `${segment.id}:${page}`) ?? 0
+    const from = new Date(segment.created).getTime()
+    for (const entry of segment.pages) {
+      const at = entry.full ? this.pageOfEntry(entry) : null
+      if (at === null || (page !== undefined && at !== page)) continue
+      // From when the page has a newer segment of this model, what is sent for it is sent there.
+      const until = Math.min(...this.holding(at).filter((s) => s.profile === segment.profile && s.model === segment.model && s.created > segment.created).map((s) => new Date(s.created).getTime()))
+      const answered = new Set<string>()
+      for (const line of this.lines) {
+        if (line.meta.page !== at) continue
+        // A reply says when its request was sent. One from before that was noted leaves it to the message before
+        // it, except another answer to a question, which was asked for without a new message: that goes by when
+        // it was kept, some time after its request was sent; near enough, where nothing else is known.
+        const again = isAssistant(line) && line.parent !== null && answered.has(line.parent)
+        if (isAssistant(line) && line.parent !== null) answered.add(line.parent)
+        if (isAssistant(line) && !line.meta.sent && !again) continue
+        const sent = new Date(line.meta.sent ?? line.at).getTime()
+        const by = isAssistant(line) ? line.meta.by : this.lines.find((l) => l.parent === line.id && isAssistant(l))?.meta.by
+        if (sent < from || sent >= until || (by && (by.profile !== segment.profile || by.model !== segment.model))) continue
+        last = Math.max(last, sent)
+      }
+    }
+    return last
   }
 
-  /** The summaries of all closed segments, each covering only its own pages, as the text that opens a new segment. */
-  private summariesText(): string {
-    const parts = segmentsOf(this.lines).flatMap((s) => (s.summary ? [toDisplay(s.summary).text] : []))
-    return [SUMMARY_INTRO, ...parts].join('\n\n')
+  /** Notes that a request is about to read a segment for one of its pages, without leaving a message there. */
+  private touch(segment: StoreSegment, page: number): void {
+    const now = this.now().getTime()
+    this.touched.set(segment.id, now)
+    this.touched.set(`${segment.id}:${page}`, now)
   }
 
   /**
-   * The last `keep` pages of a closed segment as the messages that open the next one, after `summaries`:
-   * each page as it was sent, answered by the text of its explanation. The thinking is left out, since it
-   * belongs to the conversation it was written in, and so is whatever the model looked up on the way.
+   * Whether what was sent of a segment (or, with `page`, for that page of it) can still be in the cache of the
+   * model in use. Without caching nothing runs out: a segment is then as good as it was.
    */
-  private carriedPages(system: StoreLine, segment: Segment, keep: number, summaries: string): StoreLine[] {
-    const pages = (keep > 0 ? segment.replies.slice(-keep) : []).flatMap((reply) => {
-      const asked = this.lines.find((l) => l.id === this.replyStart(reply).parent)
-      const text = toDisplay(reply).text
-      // A page that opened its own segment was sent with the summaries of that time: those are not part of the page.
-      const blocks = asked ? pieces(asked).filter((p) => p.kind !== 'summaries') : []
-      if (!blocks.length || !text) return []
-      return [{ page: reply.meta.page, blocks, text }]
+  private cached(segment: StoreSegment, page?: number): boolean {
+    const { cache } = this.config()
+    if (!this.mine(segment)) return false
+    return !cache.enabled || this.now().getTime() - this.lastSent(segment, page) < TTL_MS[cache.ttl]
+  }
+
+  /**
+   * Gives up the segments nothing can be left of in any cache: those of the profile and model in use by the
+   * time its cache lasts, those of another by the longest any cache lasts. And those that list no page any more.
+   */
+  private purge(): void {
+    const now = this.now().getTime()
+    this.segments = this.segments.filter((segment) => {
+      segment.pages = segment.pages.filter((entry) => this.pageOfEntry(entry) !== null)
+      if (!segment.pages.length) return false
+      return this.mine(segment) ? this.cached(segment) : now - this.lastSent(segment) < LONGEST_TTL_MS
     })
-    const lines: StoreLine[] = []
-    for (const [i, { page, blocks, text }] of pages.entries()) {
-      const note = `${summaries}\n\n${carriedNote(pages[0].page ?? 0, pages[pages.length - 1].page ?? 0)}`
-      const user = newLine((lines.at(-1) ?? system).id, 'carried', page, { role: 'user', content: [] })
-      setPieces(user, i === 0 ? [{ block: { type: 'text', text: note }, kind: 'summaries' }, ...blocks] : blocks)
-      const answer = newLine(user.id, 'carried', page, { role: 'assistant', content: [{ type: 'text', text }] })
-      // Written here as plain text in Anthropic's shape, whichever API the explanation first came from.
-      answer.meta.api_type = 'anthropic-messages'
-      lines.push(user, answer)
+  }
+
+  /** Gives up the segments that begin after `page`: they open with what the pages before them held, and this one has changed. */
+  private forget(page: number): void {
+    this.segments = this.segments.filter((segment) => this.startOf(segment) <= page)
+  }
+
+  /**
+   * The segment the next page goes into: the one of the profile and model in use that still takes pages, when
+   * something of it can still be in the cache. Null when there is none: the next page begins one. A model that
+   * comes back to its segment in time goes on with it, whatever was explained by another meanwhile.
+   */
+  private openSegment(): StoreSegment | null {
+    const { summary } = this.config()
+    const open = this.segments.filter((s) => !s.closed && this.mine(s)).at(-1)
+    return open && open.pages.length < summary.every && this.cached(open) ? open : null
+  }
+
+  /** A page of the trunk as it is repeated where it was not explained: as it was sent, answered by the text of its explanation. */
+  private repeated(reply: StoreLine): StoreLine[] {
+    const text = toDisplay(reply).text
+    const blocks = pieces(this.askedWith(reply))
+    if (!blocks.length || !text) return []
+    const user = newLine(null, 'carried', reply.meta.page, { role: 'user', content: [] })
+    setPieces(user, blocks)
+    const answer = newLine(user.id, 'carried', reply.meta.page, { role: 'assistant', content: [{ type: 'text', text }] })
+    // Written here as plain text in Anthropic's shape, whichever API the explanation first came from.
+    answer.meta.api_type = 'anthropic-messages'
+    return [user, answer]
+  }
+
+  /**
+   * What opens a conversation that begins with page `first`, in place of the pages before it: their summaries,
+   * and the last few of them in full, each as it was sent and answered by the text of its explanation. The
+   * thinking is left out, since it belongs to the conversation it was written in, and so is whatever the model
+   * looked up on the way. Made for each request from what the pages hold, and kept nowhere: when a page before
+   * `first` changes, the segments that begin after it are given up (see `forget`).
+   */
+  private opening(first: number): StoreLine[] {
+    const { summary } = this.config()
+    if (!summary.enabled) return []
+    const before = trunkReplies(this.lines).filter((reply) => (reply.meta.page ?? 0) < first)
+    const summarised = before.flatMap((reply) => (reply.summary ? [`Page ${reply.meta.page}: ${reply.summary}`] : []))
+    const pages = (summary.keep > 0 ? before.slice(-summary.keep) : []).map((reply) => this.repeated(reply)).filter((lines) => lines.length)
+    const note = [
+      ...(summarised.length ? [SUMMARY_INTRO, ...summarised] : []),
+      ...(pages.length ? [carriedNote(pages[0][0].meta.page ?? 0, pages[pages.length - 1][0].meta.page ?? 0)] : []),
+    ].join('\n\n')
+    if (!note) return []
+    const said = { block: { type: 'text', text: note }, kind: 'summaries' as const }
+    if (!pages.length) {
+      const user = newLine(null, 'carried', null, { role: 'user', content: [] })
+      setPieces(user, [said])
+      return [user]
+    }
+    setPieces(pages[0][0], [said, ...pieces(pages[0][0])])
+    return pages.flat()
+  }
+
+  /**
+   * The messages of a segment as they are sent: what opens it, then its pages in the order it lists them, up
+   * to the one asked with `upTo` (or all of them). A page explained in it goes as it was written; one explained
+   * elsewhere goes as its screenshot and the text of its explanation.
+   */
+  private conversation(segment: StoreSegment, upTo?: string): StoreLine[] {
+    const lines = this.opening(this.startOf(segment))
+    for (const entry of segment.pages) {
+      const page = this.pageOfEntry(entry)
+      const reply = page === null ? undefined : this.explanationOf(page)
+      if (page !== null) lines.push(...(entry.full ? this.pageLines(page) : reply ? this.repeated(reply) : []))
+      if (entry.line === upTo) break
     }
     return lines
+  }
+
+  /** A request of a segment: what it holds up to the page asked with `upTo`, then `tail`. */
+  private within(segment: StoreSegment, upTo: string | undefined, tail: StoreLine[]): Sent {
+    return { lines: [this.systemLine(), ...this.conversation(segment, upTo), ...tail], dropStale: segment.dropStaleThinking, segment }
+  }
+
+  /** A request where the PDF is not cut into segments: everything up to the page is one conversation, and that is what is sent. */
+  private whole(page: number, tail: StoreLine[]): Sent {
+    const lines = this.lines.filter((l) => l.meta.lane === 'trunk' && (l.meta.page ?? 0) <= page)
+    return { lines: [this.systemLine(), ...lines, ...tail], dropStale: this.info?.dropStaleOutside === true, segment: null }
+  }
+
+  /**
+   * The segment a request about an explained page is sent in: the newest that holds the page as it was written,
+   * as long as what was sent for the page there can still be in the cache of the model in use. Null when there
+   * is none: sending an older one again would cost all of it, and a segment is begun for the page alone.
+   */
+  private segmentFor(page: number): StoreSegment | null {
+    const newest = this.holding(page).filter((s) => this.mine(s)).at(-1)
+    return newest && this.cached(newest, page) ? newest : null
+  }
+
+  /**
+   * A segment begun for one explained page, which takes no other: it opens with the summaries of the pages
+   * before it, like any segment, and holds the page as it was written. It is not among the segments yet.
+   */
+  private alone(page: number, since?: string): StoreSegment {
+    const segment = this.newSegment(true, since)
+    segment.pages.push({ line: this.pageLines(page)[0].id, full: true })
+    return segment
+  }
+
+  /**
+   * What is sent for a question on `page`: `chain` is all it follows on, from the first page of the trunk.
+   * `begun`: the segment was begun for this request, and is kept with what is kept of the request.
+   */
+  private asked(page: number, chain: StoreLine[]): { sent: Sent; begun: StoreSegment | null } {
+    const thread = chain.filter((l) => l.meta.lane !== 'trunk')
+    if (!this.config().summary.enabled) return { sent: this.whole(page, thread), begun: null }
+    const found = this.segmentFor(page)
+    // Begun with the first message that is new here, when there is one: what is sent from then on is sent in it.
+    const known = new Set(this.lines.map((l) => l.id))
+    const segment = found ?? this.alone(page, thread.find((l) => !known.has(l.id))?.at)
+    // Another answer to a question leaves no message of the reader's to tell the time by.
+    this.touch(segment, page)
+    return { sent: this.within(segment, this.pageLines(page)[0].id, thread), begun: found ? null : segment }
+  }
+
+  /** A segment of the profile and model in use, with nothing in it yet. `since`: the time of the first message sent in it, when that is written already. */
+  private newSegment(closed: boolean, since: string = this.now().toISOString()): StoreSegment {
+    const { profile, model } = this.config()
+    return { id: randomUUID(), created: since, profile, model, closed, dropStaleThinking: false, pages: [] }
+  }
+
+  /**
+   * The explained pages a segment does not hold though they come after its first: explained by another model,
+   * or after later pages, since it last gained a page. They join it, as screenshot and text, before the next
+   * page does, so that what the model reads has no gap.
+   */
+  private missingFrom(segment: StoreSegment): Array<{ line: string; full: boolean }> {
+    const start = this.startOf(segment)
+    const held = new Set(segment.pages.map((entry) => entry.line))
+    return trunkReplies(this.lines)
+      .filter((reply) => (reply.meta.page ?? 0) > start)
+      .map((reply) => this.askedWith(reply).id)
+      .filter((id) => !held.has(id))
+      .map((line) => ({ line, full: false }))
+  }
+
+  /** The explained pages that are to have a summary and have none. */
+  private unsummarized(): StoreLine[] {
+    if (!this.config().summary.enabled) return []
+    // The last page of the PDF has nothing after it that its summary could open.
+    return trunkReplies(this.lines).filter((reply) => !reply.summary && (reply.meta.page ?? 0) < this.totalPages)
+  }
+
+  /** Keeps the summary of a page with its explanation. The segments that begin after the page open with it from now on. */
+  private setSummary(id: string, text: string): void {
+    const line = this.lines.find((l) => l.id === id)
+    if (!line) return
+    line.summary = text
+    this.forget(line.meta.page ?? 0)
+    this.write()
+  }
+
+  /**
+   * Has every explained page that lacks its summary summarised. `shownOn`: the page the reader is told on that
+   * this is being done. The last page, and one explained since the document was opened, is summarised where
+   * it stands in the conversation, which is in the cache then. A page left without a summary longer ago (one of
+   * a context from before pages had summaries, say) is summarised apart from the others, several at a time.
+   */
+  private async fillSummaries(client: Backend, emit: Emit, shownOn: number): Promise<ApiResult<true>> {
+    const lacking = this.unsummarized()
+    if (!lacking.length) return { ok: true, value: true }
+    const last = trunkReplies(this.lines).at(-1)
+    const where = (reply: StoreLine): boolean => reply === last || this.recent.has(reply.meta.page ?? 0)
+    const apart = lacking.filter((reply) => !where(reply))
+    const say = (delta: string): void => emit({ lane: 'trunk', page: shownOn, kind: 'summary', delta })
+    try {
+      if (apart.length) {
+        const done = await this.summarizeApart(client, apart, (left) => say(t('前面 {count} 页', { count: left })))
+        if (!done.ok) return done
+      }
+      for (const reply of lacking.filter(where)) {
+        say(t('第 {from} 页', { from: reply.meta.page ?? 0 }))
+        const done = await this.summarizeInPlace(client, reply)
+        if (!done.ok) return done
+      }
+      return { ok: true, value: true }
+    } catch (error) {
+      return { ok: false, ...classifyError(error) }
+    } finally {
+      say('')
+    }
+  }
+
+  /**
+   * Has the model sum up a page right where it stands: the request goes on from the page's explanation in its
+   * segment, so it reads what the cache holds, and only the text of the reply is kept. The last page, when
+   * nothing of its segment is cached for this model any more, is sent in the segment the next page goes into,
+   * or begins one: what is sent for its summary is then there for the page that follows.
+   */
+  private async summarizeInPlace(client: Backend, reply: StoreLine): Promise<ApiResult<true>> {
+    const page = reply.meta.page ?? 0
+    const asked = this.askedWith(reply)
+    const user = this.line(reply.id, 'summary', page, { role: 'user', content: fillSummaryPrompt(page) })
+    let segment = this.segmentFor(page)
+    if (!segment && this.info) {
+      this.purge()
+      if (reply !== trunkReplies(this.lines).at(-1)) {
+        segment = this.alone(page)
+        this.segments.push(segment)
+      } else if ((segment = this.openSegment())) segment.pages.push(...this.missingFrom(segment))
+      else {
+        for (const other of this.segments) if (!other.closed && this.mine(other)) other.closed = true
+        segment = this.newSegment(false)
+        segment.pages.push({ line: asked.id, full: false })
+        this.segments.push(segment)
+      }
+      this.write()
+    }
+    if (!segment) return { ok: false, code: 'error', message: t('这一页的讲解还没有生成。') }
+    this.touch(segment, page)
+    const sent = this.within(segment, asked.id, [user])
+    const answer = await this.complete(client, sent, 'summary', page, () => {})
+    if (!answer.ok) return answer
+    const text = toDisplay(answer.value).text.trim()
+    if (!text) return { ok: false, code: 'error', message: t('模型没有写出第 {page} 页的概述。', { page }) }
+    this.setSummary(reply.id, text)
+    return { ok: true, value: true }
+  }
+
+  /**
+   * Has the model sum up pages each in a request of its own, several at a time: the page's screenshot and the
+   * explanation given for it, and nothing of the conversation they were part of.
+   */
+  private async summarizeApart(client: Backend, replies: StoreLine[], progress: (left: number) => void): Promise<ApiResult<true>> {
+    const { model, effort, cache, concurrency } = this.config()
+    const waiting = [...replies]
+    let left = waiting.length
+    let failure: unknown = null
+    progress(left)
+    const work = async (): Promise<void> => {
+      for (let reply = waiting.shift(); reply && !failure; reply = waiting.shift()) {
+        const page = reply.meta.page ?? 0
+        try {
+          const image = this.storedImage(page)
+          const system = newLine(null, 'system', null, { role: 'system', content: LONE_SUMMARY_SYSTEM })
+          const asked = newLine(system.id, 'summary', page, {
+            role: 'user',
+            content: [
+              ...(image ? [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } }] : []),
+              { type: 'text', text: loneSummaryPrompt(page, this.display(reply).text) },
+            ],
+          })
+          const turn = await client.send({
+            model, effort, cache: { ...cache, enabled: false }, chain: [system, asked], tools: [],
+            native: { search: false, fetch: false }, dropStaleThinking: false, signal: this.aborter.signal, onDelta: () => {},
+          })
+          if (turn.usage) this.onUsage(model, turn.usage)
+          if (turn.refused) throw new Error(t('模型拒绝了这次请求。'))
+          const answer = newLine(asked.id, 'summary', page, turn.raw)
+          answer.meta.api_type = client.api
+          const text = toDisplay(answer).text.trim()
+          if (!text) throw new Error(t('模型没有写出第 {page} 页的概述。', { page }))
+          this.setSummary(reply.id, text)
+          if (--left > 0) progress(left)
+        } catch (error) {
+          failure ??= error
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(fitConcurrency(concurrency), waiting.length) }, work))
+    return failure ? { ok: false, ...classifyError(failure) } : { ok: true, value: true }
   }
 
   /** The screenshot that was sent when this page was explained, if it was. */
@@ -808,7 +1196,7 @@ export class Session {
     const explanation = this.explanationOf(page)
     let note = `The screenshot of page ${page}.`
     if (!explanation) note += ' This page has not been explained yet.'
-    else if (!visible.includes(explanation)) note += `\n\nThe explanation given for this page at the time:\n\n${this.display(explanation).text}`
+    else if (!visible.some((line) => line.id === explanation.id)) note += `\n\nThe explanation given for this page at the time:\n\n${this.display(explanation).text}`
     return {
       type: 'tool_result',
       tool_use_id: call.id,
@@ -821,40 +1209,23 @@ export class Session {
 
   segmentState(): SegmentState {
     const { summary } = this.config()
-    const current = segmentsOf(this.lines).at(-1)
-    return {
-      enabled: summary.enabled, every: summary.every, pages: current ? pagesIn(current) : 0,
-      first: current?.replies[0]?.meta.page ?? 0, summarized: Boolean(current?.summary),
-    }
+    const kept = trunkReplies(this.lines).map((reply) => reply.meta.page ?? 0).filter((page) => this.holding(page).length > 0)
+    return { enabled: summary.enabled, every: summary.every, pages: summary.enabled ? (this.openSegment()?.pages.length ?? 0) : 0, kept: summary.enabled ? kept : [] }
   }
 
   /**
-   * Summarises the segment that has just been filled, unless that was done. Asking for the next page does the
-   * same; this is for stopping at the end of a segment with nothing left to do for it.
+   * Has the pages summarised that were explained and lack their summary: after every page, while what was sent
+   * for it is still in the cache. Asking for the next page does the same first.
    */
-  async summarizeSegment(client: Backend, emit: Emit): Promise<ApiResult<true>> {
+  async summarizePages(client: Backend, emit: Emit): Promise<ApiResult<true>> {
     if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
     if (this.generating) return { ok: false, code: 'busy', message: t('正在生成中。') }
-    const { summary } = this.config()
-    const current = segmentsOf(this.lines).at(-1)
-    if (!summary.enabled || !current || current.summary || pagesIn(current) < summary.every) return { ok: true, value: true }
     this.generating = true
     try {
-      const summarized = await this.summarizeNoting(client, current, this.nextPage(), emit)
-      return summarized.ok ? { ok: true, value: true } : summarized
+      return await this.fillSummaries(client, emit, this.nextPage())
     } finally {
       this.generating = false
     }
-  }
-
-  /** Summarises a segment, telling the interface so on the page that comes after it. */
-  private async summarizeNoting(client: Backend, segment: Segment, page: number, emit: Emit): Promise<ApiResult<StoreLine>> {
-    const from = segment.replies[0].meta.page ?? 1
-    const to = segment.replies.at(-1)?.meta.page ?? from
-    emit({ lane: 'trunk', page, kind: 'summary', delta: from === to ? t('第 {from} 页', { from }) : t('第 {from}–{to} 页', { from, to }) })
-    const summarized = await this.summarize(client, segment)
-    emit({ lane: 'trunk', page, kind: 'summary', delta: '' })
-    return summarized
   }
 
   /** The last explained page, or 0. Pages before it can be missing, when the reader removed them. */
@@ -882,15 +1253,14 @@ export class Session {
     const skipped = new Set(this.skipped)
     if (skip) skipped.add(page)
     else skipped.delete(page)
-    // A PDF nothing was explained of yet has no file; it begins with its header.
-    const header = this.header ? null : this.startRecords(total).header
-    appendRecords(this.storePath, [...(header ? [header] : []), skipsRecord(skipped)])
-    if (header) {
-      this.header = header
+    // A PDF nothing was explained of yet has no context; it begins with this.
+    if (!this.info) {
+      this.info = this.newInfo(total)
       this.totalPages = total
-      this.status = 'ok'
     }
     this.skipped = skipped
+    this.write()
+    this.status = 'ok'
     return { ok: true, value: [...skipped] }
   }
 
@@ -907,94 +1277,47 @@ export class Session {
 
   /**
    * Removes a page's explanation for good, or that of every page from it on, with the questions asked there.
-   * The pages after a removed one follow on the page before it. A segment left without any page goes
-   * altogether, its system prompt included, so what is explained there next starts afresh.
+   * The page after a removed one follows on the page before it.
    */
   removeExplanation(args: { page: number; following: boolean }): ApiResult<DocState> {
     if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
     if (this.generating) return { ok: false, code: 'busy', message: t('正在生成中。') }
     if (this.asking) return { ok: false, code: 'busy', message: t('上一个问题还在回答中。') }
-    if (!this.header || !this.explanationOf(args.page)) return { ok: false, code: 'error', message: t('这一页的讲解还没有生成。') }
-    const before = { lines: this.lines, heads: this.heads }
-    // Worked on copies: should the file not take the change, nothing has changed here either.
-    this.lines = this.lines.map((l) => ({ ...l, meta: { ...l.meta } }))
-    this.heads = new Map(this.heads)
-    try {
-      const pages = trunkReplies(this.lines).map((reply) => reply.meta.page ?? 0)
-      // From the last one back, so that each is the end of the trunk when its turn comes.
-      for (const page of pages.reverse()) if (page === args.page || (args.following && page > args.page)) this.cut(page)
-      rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped)
-      this.pruneVectors()
-    } catch (error) {
-      this.lines = before.lines
-      this.heads = before.heads
-      throw error
-    }
+    if (!this.info || !this.explanationOf(args.page)) return { ok: false, code: 'error', message: t('这一页的讲解还没有生成。') }
+    const pages = trunkReplies(this.lines).map((reply) => reply.meta.page ?? 0)
+    // From the last one back, so that each is the end of the trunk when its turn comes.
+    for (const page of pages.reverse()) if (page === args.page || (args.following && page > args.page)) this.cut(page)
+    this.write()
+    this.pruneVectors()
     return { ok: true, value: this.state() }
   }
 
-  /** Takes one page out of the lines in memory. */
+  /** Takes one page out of the lines in memory, and out of the segments that hold it. */
   private cut(page: number): void {
-    const segments = segmentsOf(this.lines)
-    const segment = segments.find((s) => s.replies.some((reply) => reply.meta.page === page))
-    const reply = segment?.replies.find((r) => r.meta.page === page)
-    if (!segment || !reply) return
+    const reply = this.explanationOf(page)
+    if (!reply) return
     const asked = this.askedWith(reply)
+    // The segments that begin after it opened with what it held.
+    this.forget(page)
     const gone = new Set<string>()
-    if (segment.replies.length === 1) {
-      gone.add(segment.system.id)
-      for (const line of this.lines) if (line.parent && gone.has(line.parent)) gone.add(line.id)
-    } else {
-      for (const line of chainTo(this.lines, reply.id)) if (line.meta.lane === 'trunk' && line.meta.page === page) gone.add(line.id)
-      // The summary of the segment still being written would cover the page that goes. One that later segments
-      // were begun with stays.
-      const reopened = segment === segments.at(-1) && reply === segment.replies.at(-1)
-      for (const line of this.lines) {
-        if (line.parent && gone.has(line.parent) && (line.meta.lane === 'branch' || (reopened && line.meta.lane === 'summary'))) gone.add(line.id)
-      }
-      const after = this.lines.filter((l) => !gone.has(l.id) && l.parent && gone.has(l.parent))
-      for (const line of after) {
-        line.parent = asked.parent
-        if (line.meta.lane === 'trunk') copySummaries(asked, line)
-        this.prefixChanged(segment.system, line)
-      }
-    }
+    for (const line of chainTo(this.lines, reply.id)) if (line.meta.lane === 'trunk' && line.meta.page === page) gone.add(line.id)
+    for (const line of this.lines) if (line.parent && gone.has(line.parent) && line.meta.lane === 'branch') gone.add(line.id)
+    // The page after it, if there is one, follows the page before it.
+    const next = this.lines.find((l) => !gone.has(l.id) && l.parent !== null && gone.has(l.parent))
+    if (next) next.parent = asked.parent
     this.lines = this.lines.filter((l) => !gone.has(l.id))
     for (const [at, leaf] of this.heads) if (gone.has(leaf)) this.heads.delete(at)
-  }
-
-  /**
-   * Notes that what comes before `line` is not what it was. Anthropic then no longer accepts the thinking in
-   * the replies from there on, and is asked to leave it out (see `dropStaleThinking`).
-   */
-  private prefixChanged(system: StoreLine, line: StoreLine): void {
-    const later = new Set([line.id])
-    for (const l of this.lines) {
-      if (l.parent && later.has(l.parent)) later.add(l.id)
-      if (later.has(l.id) && isAssistant(l) && apiOf(l) === 'anthropic-messages') {
-        system.meta.dropStaleThinking = true
-        return
-      }
+    this.recent.delete(page)
+    for (const segment of this.segments) {
+      const at = segment.pages.findIndex((entry) => entry.line === asked.id)
+      if (at < 0) continue
+      segment.pages.splice(at, 1)
+      // What stood after it follows on other messages now: Anthropic no longer accepts the thinking written there.
+      if (at < segment.pages.length) segment.dropStaleThinking = true
     }
-  }
-
-  /**
-   * Where a removed page belongs when it is explained again: the message it follows, and the page after it
-   * when that one then has to follow it. Between two segments, the pages repeated at the start of the later
-   * one tell which of the two it was part of.
-   */
-  private placeOf(page: number): Place {
-    const replies = trunkReplies(this.lines)
-    const previous = replies.filter((reply) => (reply.meta.page ?? 0) < page).at(-1)
-    const next = replies.find((reply) => (reply.meta.page ?? 0) > page)
-    if (!next) throw new Error(t('这一页的讲解还没有生成。'))
-    const asked = this.askedWith(next)
-    const opening = asked.parent ? chainTo(this.lines, asked.parent) : []
-    const repeated = Math.max(0, ...opening.filter((l) => l.meta.lane === 'carried').map((l) => l.meta.page ?? 0))
-    if (previous && !opening.includes(previous) && page <= repeated) return { after: previous, next: null }
-    const after = opening.at(-1)
-    if (!after) throw new Error(t('找不到这条消息。'))
-    return { after, next: asked }
+    this.segments = this.segments.filter((segment) => segment.pages.length > 0)
+    // Without segments everything is one conversation: the same holds for all that came after the page.
+    if (next && this.info && !this.config().summary.enabled) this.info.dropStaleOutside = true
   }
 
   /** Extends the trunk by one page: page screenshot in, explanation out. Also explains a removed page again, in its place. */
@@ -1014,52 +1337,66 @@ export class Session {
     this.writing = args.page
     try {
       if (!this.totalPages) this.totalPages = args.total
-      const { summary, pagePrompt, language } = this.config()
-      const current = segmentsOf(this.lines).at(-1)
+      // Every page explained so far has its summary before another page is written: it may open what is sent now.
+      const summarized = await this.fillSummaries(client, emit, args.page)
+      if (!summarized.ok) return summarized
+      const { pagePrompt, language } = this.config()
       const content: Array<{ block: Anthropic.ContentBlockParam; kind: PartKind }> = [
         { block: { type: 'text', text: timeTag(this.now()) }, kind: 'time' },
         { block: { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: args.imageBase64 } }, kind: 'own' },
         { block: { type: 'text', text: fillPagePrompt(pagePrompt, args.page, args.total, language) }, kind: 'own' },
       ]
+      const replies = trunkReplies(this.lines)
+      // The trunk is one chain: a page follows the explanation of the page before it.
+      const before = replies.filter((reply) => (reply.meta.page ?? 0) < args.page).at(-1)
+      const user = this.line(before?.id ?? null, 'trunk', args.page, { role: 'user', content: [] })
+      setPieces(user, content)
+      const cutUp = this.config().summary.enabled
       if (missing) {
-        const place = this.placeOf(args.page)
-        const before = chainTo(this.lines, place.after.id)
-        const user = newLine(place.after.id, 'trunk', args.page, { role: 'user', content: [] })
-        setPieces(user, content)
-        if (place.next) copySummaries(place.next, user)
-        const reply = await this.complete(client, [...before, user], 'trunk', args.page, emit, null, place)
+        const after = replies.find((reply) => (reply.meta.page ?? 0) > args.page)
+        if (!after) return { ok: false, code: 'error', message: t('这一页的讲解还没有生成。') }
+        // Explained after later pages: a segment of its own, which takes no other page. The segments that begin
+        // after it open with what the pages before them hold, and hold that no more: they are given up.
+        const segment = this.newSegment(true, user.at)
+        const sent: Sent = cutUp ? { lines: [this.systemLine(), ...this.opening(args.page), user], dropStale: false, segment } : this.whole(args.page, [user])
+        const reply = await this.complete(client, sent, 'trunk', args.page, emit, {
+          place: { next: this.askedWith(after) },
+          commit: () => {
+            this.forget(args.page)
+            // Without segments it stands between the others of one conversation: what follows it there follows other messages now.
+            if (!cutUp && this.info) this.info.dropStaleOutside = true
+            if (!cutUp) return
+            segment.pages.push({ line: user.id, full: true })
+            this.segments.push(segment)
+          },
+        })
         return reply.ok ? { ok: true, value: { page: args.page, ...this.display(reply.value) } } : reply
       }
-      let start: Start | null = null
-      let trunk: StoreLine[]
-      if (!this.header) {
-        start = this.startRecords(args.total)
-        trunk = [start.system]
-      } else if (!current) {
-        start = { header: null, system: this.systemLine(1) }
-        trunk = [start.system]
-      } else if (current.summary || (summary.enabled && pagesIn(current) >= summary.every)) {
-        // The segment is closed, or full: the next one starts from the summaries. A segment that has its summary
-        // is closed for good, whatever the settings say by now: a longer segment length does not reopen it, and
-        // the summary that was paid for is used. A full one is summarised first.
-        if (!current.summary) {
-          // The reader waits for this page meanwhile: say what is being done.
-          const summarized = await this.summarizeNoting(client, current, args.page, emit)
-          if (!summarized.ok) return summarized
-        }
-        const summaries = this.summariesText()
-        const system = this.systemLine((current.system.meta.segment ?? 1) + 1)
-        const carried = this.carriedPages(system, current, summary.keep, summaries)
-        start = { header: null, system, carried }
-        trunk = [system, ...carried]
-        // The summaries open the segment: ahead of the repeated pages when there are any, else ahead of this page.
-        if (carried.length === 0) content.splice(1, 0, { block: { type: 'text', text: summaries }, kind: 'summaries' })
-      } else {
-        trunk = chainTo(this.lines, (current.replies.at(-1) ?? current.system).id)
+      if (!cutUp) {
+        const reply = await this.complete(client, this.whole(args.page, [user]), 'trunk', args.page, emit, { total: args.total })
+        return reply.ok ? { ok: true, value: { page: args.page, ...this.display(reply.value) } } : reply
       }
-      const user = newLine(trunk[trunk.length - 1].id, 'trunk', args.page, { role: 'user', content: [] })
-      setPieces(user, content)
-      const reply = await this.complete(client, [...trunk, user], 'trunk', args.page, emit, start)
+      // The segment of this model that still takes pages, or a new one, which this page begins.
+      this.purge()
+      const open = this.openSegment()
+      const segment = open ?? this.newSegment(false, user.at)
+      // What was explained elsewhere since the segment last gained a page joins it first.
+      const joined = open ? this.missingFrom(open) : []
+      const sent: Sent = open
+        ? { ...this.within({ ...open, pages: [...open.pages, ...joined] }, undefined, [user]), segment }
+        : { lines: [this.systemLine(), ...this.opening(args.page), user], dropStale: false, segment }
+      const reply = await this.complete(client, sent, 'trunk', args.page, emit, {
+        total: args.total,
+        commit: () => {
+          if (!open) {
+            // One segment of a profile and model takes pages at a time.
+            for (const other of this.segments) if (!other.closed && this.mine(other)) other.closed = true
+            this.segments.push(segment)
+          }
+          segment.pages.push(...joined, { line: user.id, full: true })
+          if (segment.pages.length >= this.config().summary.every) segment.closed = true
+        },
+      })
       if (!reply.ok) return reply
       return { ok: true, value: { page: args.page, ...this.display(reply.value) } }
     } finally {
@@ -1090,7 +1427,8 @@ export class Session {
       const answer = this.find(args.page, args.answerId, 'assistant')
       const question = answer && this.lines.find((l) => l.id === this.replyStart(answer).parent)
       if (!question) return { ok: false, code: 'error', message: t('找不到这个回答。') }
-      const reply = await this.complete(client, chainTo(this.lines, question.id), 'branch', args.page, emit)
+      const { sent, begun } = this.asked(args.page, chainTo(this.lines, question.id))
+      const reply = await this.complete(client, sent, 'branch', args.page, emit, { commit: () => void (begun && this.segments.push(begun)) })
       return reply.ok ? { ok: true, value: this.thread(args.page) } : reply
     })
   }
@@ -1117,9 +1455,9 @@ export class Session {
     if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
     if (this.asking) return { ok: false, code: 'busy', message: t('上一个问题还在回答中。') }
     const question = this.find(args.page, args.questionId, 'user')
-    if (!question?.parent || !this.header) return { ok: false, code: 'error', message: t('找不到这个问题。') }
+    if (!question?.parent || !this.info) return { ok: false, code: 'error', message: t('找不到这个问题。') }
 
-    return this.discard(this.header, args.page, question, question.parent)
+    return this.discard(args.page, question, question.parent)
   }
 
   /**
@@ -1131,12 +1469,12 @@ export class Session {
     if (this.asking) return { ok: false, code: 'busy', message: t('上一个问题还在回答中。') }
     const answer = this.find(args.page, args.messageId, 'assistant')
     const parent = answer && this.replyStart(answer).parent
-    if (!answer || !parent || !this.header || this.versionsOf(answer).length < 2) return { ok: false, code: 'error', message: t('找不到这条消息。') }
-    return this.discard(this.header, args.page, answer, parent)
+    if (!answer || !parent || !this.info || this.versionsOf(answer).length < 2) return { ok: false, code: 'error', message: t('找不到这条消息。') }
+    return this.discard(args.page, answer, parent)
   }
 
   /** Removes a message of a page's thread and all that follows it from the file. Without another version the thread ends at `parent`. */
-  private discard(header: StoreHeader, page: number, message: StoreLine, parent: string): ApiResult<QaView[]> {
+  private discard(page: number, message: StoreLine, parent: string): ApiResult<QaView[]> {
     const versions = this.versionsOf(message)
     const index = versions.indexOf(message)
     const fallback = versions[index - 1] ?? versions[index + 1]
@@ -1144,13 +1482,9 @@ export class Session {
     // The message, from its first step on, and everything that descends from it.
     const doomed = new Set([this.replyStart(message).id])
     for (const line of this.lines) if (line.parent && doomed.has(line.parent)) doomed.add(line.id)
-    const kept = this.lines.filter((l) => !doomed.has(l.id))
-    const heads = new Map(this.heads)
-
-    this.lines = kept
-    heads.set(page, fallback ? this.leafUnder(fallback).id : parent)
-    rewriteStore(this.storePath, header, kept, heads, this.skipped)
-    this.heads = heads
+    this.lines = this.lines.filter((l) => !doomed.has(l.id))
+    this.heads.set(page, fallback ? this.leafUnder(fallback).id : parent)
+    this.write()
     this.pruneVectors()
     return { ok: true, value: this.thread(page) }
   }
@@ -1163,11 +1497,9 @@ export class Session {
     const versions = this.versionsOf(current)
     const target = versions[versions.indexOf(current) + args.direction]
     if (!target) return { ok: true, value: this.thread(args.page) }
-    const leaf = this.leafUnder(target).id
-    if (!this.readonly) {
-      appendRecords(this.storePath, [{ type: 'head', page: args.page, leaf, at: new Date().toISOString() }])
-    }
-    this.heads.set(args.page, leaf)
+    this.heads.set(args.page, this.leafUnder(target).id)
+    // A context that is only read shows the other version without noting it.
+    if (!this.readonly) this.write()
     return { ok: true, value: this.thread(args.page) }
   }
 
@@ -1181,7 +1513,7 @@ export class Session {
     const asked = questionContent(text, images)
     // Every question says when it was asked: see `timeTag`.
     const content = [{ type: 'text' as const, text: timeTag(this.now()) }, ...(typeof asked === 'string' ? [{ type: 'text' as const, text: asked }] : asked)]
-    const line = newLine(parent, 'branch', page, { role: 'user', content })
+    const line = this.line(parent, 'branch', page, { role: 'user', content })
     line.meta.parts = content.map((_, i) => (i === 0 ? 'time' : 'own'))
     return line
   }
@@ -1207,7 +1539,8 @@ export class Session {
     } catch (error) {
       return { ok: false, code: 'error', message: error instanceof Error ? error.message : String(error) }
     }
-    const reply = await this.complete(client, [...chainTo(this.lines, parent), ...asked], 'branch', page, emit)
+    const { sent, begun } = this.asked(page, [...chainTo(this.lines, parent), ...asked])
+    const reply = await this.complete(client, sent, 'branch', page, emit, { commit: () => void (begun && this.segments.push(begun)) })
     return reply.ok ? { ok: true, value: this.thread(page) } : reply
   }
 
@@ -1232,70 +1565,74 @@ export class Session {
   }
 
   /**
-   * Sends `chain` (which ends with the user messages to answer) and, on
-   * success, appends the reply, together with those user messages that are new
-   * and preceded by `start` when the reply opens a new file or segment. While
-   * the model asks to look at pages, the pages are handed to it and the request
+   * Sends `sent` (which ends with the user messages to answer) and, on
+   * success, keeps the reply, together with those user messages that are new.
+   * While the model asks to look at pages, the pages are handed to it and the request
    * is repeated; those in-between messages are stored as steps of the reply.
-   * Nothing is written for a page or a summary that failed. A question is kept
+   * Nothing is written for a page that failed. A question is kept
    * whatever became of it, since another model may well answer it: an answer
    * that was stopped, refused or failed is written as far as it got, ending
    * with a note that says so. Only another answer to a question that has one
-   * leaves no trace when nothing came of it.
+   * leaves no trace when nothing came of it. Of a summary nothing is kept here:
+   * the reply goes back to whoever asked for it.
    *
    * Questions the reader writes in the meantime join the next request there is:
    * they follow the results of the tools the model has just used.
    */
   private async complete(
     client: Backend,
-    asStored: StoreLine[],
+    sent: Sent,
     lane: 'trunk' | 'branch' | 'summary',
     page: number,
     emit: Emit,
-    start: Start | null = null,
-    /** Set when the reply does not go to the end of the file. */
-    place: Place | null = null,
+    /**
+     * `place`: the reply does not go to the end of the trunk. `commit`: what else changes with a page that was
+     * written, run once its messages are in place and before all of it is written down together. `total`: the
+     * pages of the PDF, for a context that begins here.
+     */
+    { place = null, commit, total = this.totalPages }: { place?: Place | null; commit?: () => void; total?: number } = {},
   ): Promise<ApiResult<StoreLine>> {
-    const user = asStored[asStored.length - 1]
-    const stored = asStored[0]
+    const chain = sent.lines
+    const user = chain[chain.length - 1]
     // None when a question is answered again.
-    const fresh = asStored.filter((l) => l.meta.lane === lane && !this.lines.includes(l))
+    const known = new Set(this.lines.map((l) => l.id))
+    const fresh = chain.filter((l) => l.meta.lane === lane && !known.has(l.id))
     const added: StoreLine[] = []
     // What went wrong with an answer that is kept as far as it got.
     let failed: { code: FailureCode | 'refusal' | 'stale-thinking'; message: string } | null = null
-    const chain = [{ ...stored, raw: this.systemMessage() }, ...asStored.slice(1)]
     // The model may look something up while it answers: the vectors that are missing are worked out meanwhile.
     if (lane === 'branch') this.indexAsked()
     try {
       const { profile, model, effort, cache, web } = this.config()
-      // Set once the reader agreed to go on without thinking the API no longer accepts in this segment.
-      const dropStale = stored.meta.dropStaleThinking === true
+      const dropStale = sent.dropStale
       // An answer can be stopped by the reader; a page, once asked for, is always finished.
       const signal = lane === 'branch' ? AbortSignal.any([this.aborter.signal, this.askAborter.signal]) : this.aborter.signal
       for (let round = 0; ; round++) {
         // Worked out for every request: a tool the model has just called must be defined in the next one.
-        const sent = [...chain, ...added]
+        const sending = [...chain, ...added]
         // The API's own web tools take the place of the app's, which have the same names. An API without a
         // reader of its own keeps the app's; one without a search of its own has none.
         const native = { search: web.native === true && hasNativeSearch(client.api), fetch: web.native === true && web.fetch !== null && hasNativeFetch(client.api) }
-        const tools = toolsFor({ search: web.search !== null && !web.native, fetch: web.fetch !== null && !native.fetch, clock: usesTool(sent, TIME_TOOL) })
+        const tools = toolsFor({ search: web.search !== null && !web.native, fetch: web.fetch !== null && !native.fetch, clock: usesTool(sending, TIME_TOOL) })
         const breakOff = (): void => {
-          const note = newLine((added.at(-1) ?? user).id, lane, page, { role: 'user', content: failed ? FAILED_NOTE : STOPPED_NOTE })
+          const note = this.line((added.at(-1) ?? user).id, lane, page, { role: 'user', content: failed ? FAILED_NOTE : STOPPED_NOTE })
           note.meta.step = true
           note.meta.stopped = true
           if (failed) note.meta.failed = failed.message
           added.push(note)
         }
+        const sentAt = this.now().toISOString()
         const written = (raw: unknown): StoreLine => {
-          const line = newLine((added.at(-1) ?? user).id, lane, page, raw)
-          // The reply has the shape of the API that wrote it, and says which.
+          const line = this.line((added.at(-1) ?? user).id, lane, page, raw)
+          // The reply has the shape of the API that wrote it, and says which, and when it was asked for.
           line.meta.api_type = client.api
           line.meta.by = effort ? { profile, model, effort } : { profile, model }
+          line.meta.sent = sentAt
           added.push(line)
           return line
         }
         const turn = await client.send({
-          model, effort, cache, chain: sent, tools, native, dropStaleThinking: dropStale, signal,
+          model, effort, cache, chain: sending, tools, native, dropStaleThinking: dropStale, signal,
           onDelta: (d) => {
             if (lane !== 'summary') emit({ lane, page, ...d })
           },
@@ -1319,7 +1656,7 @@ export class Session {
           }
           // Another answer to a question that has one already, stopped before it began: nothing to keep.
           if (added.length === 0 && fresh.length === 0) throw turn.cause ?? turn
-          if (turn.cause) failed = this.failureOf(turn.cause, stored)
+          if (turn.cause) failed = this.failureOf(turn.cause, sent)
           breakOff()
           break
         }
@@ -1340,7 +1677,7 @@ export class Session {
             line.meta.step = true
             // The calls it ended with still need a result, or the conversation could not go on from here.
             if (calls.length) {
-              const unanswered = newLine(line.id, lane, page, { role: 'user', content: calls.map((call) => ({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: TOO_MANY_TOOLS })) })
+              const unanswered = this.line(line.id, lane, page, { role: 'user', content: calls.map((call) => ({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: TOO_MANY_TOOLS })) })
               unanswered.meta.step = true
               added.push(unanswered)
             }
@@ -1378,87 +1715,73 @@ export class Session {
         )
         // What the reader wrote meanwhile goes along with the results.
         const more = lane === 'branch' && !signal.aborted ? await this.takeWaiting(page) : []
-        const handed = newLine(line.id, lane, page, { role: 'user', content: more.length ? [...results, { type: 'text', text: MORE_ASKED }] : results })
+        const handed = this.line(line.id, lane, page, { role: 'user', content: more.length ? [...results, { type: 'text', text: MORE_ASKED }] : results })
         handed.meta.step = true
         added.push(handed)
         added.push(...this.questionLines(handed.id, page, more))
       }
       const reply = added[added.length - 1]
+      if (lane === 'summary') return { ok: true, value: reply }
+      const records = [...fresh, ...added]
+      const began = !this.info
+      this.info ??= this.newInfo(total)
       // Explained after all: no longer a page to leave out.
-      const unskipped = lane === 'trunk' && this.skipped.delete(page)
-      if (place && this.header) {
-        this.insert(this.header, [...fresh, ...added], place)
-        return { ok: true, value: reply }
-      }
-      const records = [...(start ? [start.system, ...(start.carried ?? [])] : []), ...fresh, ...added]
-      // A page marked to be left out meanwhile may have begun the file already.
-      const header = this.header ? null : start?.header
-      const whole = this.behind && this.header
-      const write = (): void => {
-        if (whole) rewriteStore(this.storePath, whole, [...this.lines, ...records], new Map([...this.heads, ...(lane === 'branch' ? [[page, reply.id] as const] : [])]), this.skipped)
-        else appendRecords(this.storePath, [...(header ? [header] : []), ...records, ...(unskipped ? [skipsRecord(this.skipped)] : [])])
-        this.behind = false
-      }
+      if (lane === 'trunk') this.skipped.delete(page)
+      if (place) this.insert(records, place)
+      else this.lines.push(...records)
+      commit?.()
+      if (lane === 'branch') this.heads.set(page, reply.id)
       let unwritten: string | null = null
       try {
-        write()
+        if (lane === 'branch') this.persist()
+        else this.write()
       } catch (error) {
         if (lane !== 'branch') throw error
-        // A question is not lost for that: it stays here, and goes into the file with the next one.
-        this.behind = true
+        // A question is not lost for that: it stays here, and goes into the database with the next thing written.
         unwritten = error instanceof Error ? error.message : String(error)
       }
-      if (header) {
-        this.header = header
-        this.status = 'ok'
-      }
-      this.lines.push(...records)
-      if (lane === 'branch') {
-        this.heads.set(page, reply.id)
-        this.indexAsked()
-      }
+      if (began) this.status = 'ok'
+      if (lane === 'trunk') this.recent.add(page)
+      if (lane === 'branch') this.indexAsked()
       if (unwritten !== null) return { ok: false, code: 'error', message: t('没能写入课件的记录文件：{detail}', { detail: unwritten }), thread: this.thread(page) }
       if (failed) return { ok: false, ...failed, thread: this.thread(page) }
       return { ok: true, value: reply }
     } catch (error) {
-      return { ok: false, ...this.failureOf(error instanceof Stopped ? (error.cause ?? error) : error, stored) }
+      return { ok: false, ...this.failureOf(error instanceof Stopped ? (error.cause ?? error) : error, sent) }
     }
   }
 
-  /** What to tell of a request that failed. `system`: the line its segment begins with. */
-  private failureOf(error: unknown, system: StoreLine): { code: FailureCode | 'stale-thinking'; message: string } {
+  /** What to tell of a request that failed. */
+  private failureOf(error: unknown, sent: Sent): { code: FailureCode | 'stale-thinking'; message: string } {
     // The prompt and the tools are whatever the app has now. When they differ from what this segment's thinking was
-    // written under, the API refuses. Going on means losing that thinking, so the reader is asked first.
-    if (isStaleThinking(error) && system.meta.dropStaleThinking !== true && this.lines.some((l) => l.id === system.id)) {
-      this.refusedSegment = system.id
-      return { code: 'stale-thinking', message: t('接口拒绝了这次请求：这一段对话里已有的思考内容是在不同的系统提示词或工具设置下生成的。') }
+    // written under, the API refuses; and it can refuse thinking that is sent after other messages than it was
+    // written after. Going on means losing that thinking, so the reader is asked first.
+    if (isStaleThinking(error) && !sent.dropStale && this.info) {
+      this.refused = sent.segment?.id ?? 'outside'
+      return { code: 'stale-thinking', message: t('接口拒绝了这次请求：对话里已有的思考内容是在不同的系统提示词、工具设置或前文下生成的。') }
     }
     return classifyError(error)
   }
 
-  /** Puts the messages of a page between those already there, in memory and in the file. */
-  private insert(header: StoreHeader, written: StoreLine[], { after, next }: Place): void {
-    const at = next ? this.lines.indexOf(next) : this.lines.indexOf(after) + 1
-    const lines = [...this.lines.slice(0, at), ...written, ...this.lines.slice(at)]
-    if (next) {
-      next.parent = written[written.length - 1].id
-      dropSummaries(next)
-      this.prefixChanged(chainTo(lines, after.id)[0], next)
-    }
-    this.lines = lines
-    rewriteStore(this.storePath, header, lines, this.heads, this.skipped)
+  /** Puts the messages of a page between those already there: ahead of the page that then follows it. */
+  private insert(written: StoreLine[], { next }: Place): void {
+    this.lines.splice(this.lines.indexOf(next), 0, ...written)
+    next.parent = written[written.length - 1].id
   }
 
   /**
-   * The reader's yes after a `stale-thinking` refusal: marks the refused segment in the file, so this and
-   * every later request of it ask the API to drop the thinking it no longer accepts.
+   * The reader's yes after a `stale-thinking` refusal: noted in the context, so this and every later request of
+   * the same kind ask the API to drop the thinking it no longer accepts: those of that segment, or those
+   * outside the segments.
    */
   dropStaleThinking(): ApiResult<true> {
-    const system = this.lines.find((l) => l.id === this.refusedSegment)
-    if (this.readonly || !this.header || !system) return { ok: false, code: 'error', message: t('没有需要处理的请求。') }
-    system.meta.dropStaleThinking = true
-    rewriteStore(this.storePath, this.header, this.lines, this.heads, this.skipped)
-    this.refusedSegment = null
+    if (this.readonly || !this.info || !this.refused) return { ok: false, code: 'error', message: t('没有需要处理的请求。') }
+    const segment = this.segments.find((s) => s.id === this.refused)
+    if (segment) segment.dropStaleThinking = true
+    // Not cut into segments: the yes is for the one conversation there is. A segment that is gone needs none.
+    else if (this.refused === 'outside') this.info.dropStaleOutside = true
+    this.write()
+    this.refused = null
     return { ok: true, value: true }
   }
 }

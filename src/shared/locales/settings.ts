@@ -155,18 +155,23 @@ export const en: Dictionary = {
 
   // Segments
   长课件分段: 'Segments for long documents',
-  '每次请求都要带上前面所有页的截图，页数多了会超出接口的大小限制，费用也越来越高。分段后，每讲完一段就让模型给这一段的每一页写一条概述，下一段从这些概述开始，不再带前面的截图。':
-    "Every request has to carry the screenshots of all earlier pages. With many pages this exceeds the API's size limit, and the cost keeps growing. With segments, the model writes a summary of each page of a segment once the segment has been explained, and the next segment starts from these summaries instead of the earlier screenshots.",
-  '每{n}页分一段并生成概述': 'Start a new segment every {n} pages and write summaries',
+  '每次请求都要带上前面所有页的截图，页数多了会超出接口的大小限制，费用也越来越高。分段后，每讲完一页就让模型给这一页写一条概述；新的一段从这些概述开始，不再带前面的截图。':
+    "Every request has to carry the screenshots of all earlier pages. With many pages this exceeds the API's size limit, and the cost keeps growing. With segments, the model writes a summary of each page right after explaining it, and a new segment starts from these summaries instead of the earlier screenshots.",
+  '给每页生成概述，一段最多{n}页':
+    'Write a summary of every page, with at most {n} pages per segment',
   每段的页数: 'Pages per segment',
-  '新的一段开头附上上一段最后{n}页的截图和讲解原文':
-    'Begin each new segment with the screenshots and full explanations of the last {n} pages of the previous one',
+  '新的一段开头附上前面最后{n}页的截图和讲解原文':
+    'Begin each new segment with the screenshots and full explanations of the last {n} pages before it',
   附上的页数: 'Number of pages carried over',
-  '概述只写本段的页；后面的段开头带上前面各段的概述。附上的几页让讲解在分段处接得上，填 0 则只带概述。模型需要其他页的细节时，会自己取回那一页的截图。':
-    "The summaries cover only the segment's own pages; each later segment begins with the summaries of all segments before it. The pages carried over let the explanations connect across the break; enter 0 to carry only the summaries. When the model needs details of another page, it fetches that page's screenshot itself.",
+  '一段到了页数上限、缓存过期或换了模型时，下一页开始新的一段，开头带上前面各页的概述。附上的几页让讲解在分段处接得上，填 0 则只带概述。模型需要其他页的细节时，会自己取回那一页的截图。':
+    "The next page starts a new segment when the current one has reached its page limit, when its cache has expired, or when another model takes over; the new segment begins with the summaries of all earlier pages. The pages carried over let the explanations connect across the break; enter 0 to carry only the summaries. When the model needs details of another page, it fetches that page's screenshot itself.",
   '整份课件始终是一次对话。大约 150 页以上的课件会因为请求过大而无法继续生成。':
     'The whole document always stays one conversation. For documents of more than about 150 pages, generation cannot continue because the request becomes too large.',
-  '修改只影响之后的分段，已经生成的内容不变。': 'Changes only affect later segments; what has already been generated stays as it is.',
+  同时请求数: 'Requests at the same time',
+  '一次要给很多页补概述时（比如转换旧版本的记录之后），同时发出的请求数。服务商限制得严就调小。讲解本身始终一页接一页，不受它影响。':
+    'How many requests are sent at the same time when many pages need a summary at once (after converting a record of an earlier version, for example). Lower it if the provider limits requests strictly. The explanations themselves are always written one page after the other, whatever this says.',
+  '修改从下一页起生效，已经生成的内容不变。':
+    'Changes take effect from the next page; what has already been generated stays as it is.',
 
   // Web tools
   联网工具: 'Web tools',
@@ -402,18 +407,23 @@ export const de: Dictionary = {
 
   // Segments
   长课件分段: 'Abschnitte für lange Dokumente',
-  '每次请求都要带上前面所有页的截图，页数多了会超出接口的大小限制，费用也越来越高。分段后，每讲完一段就让模型给这一段的每一页写一条概述，下一段从这些概述开始，不再带前面的截图。':
-    'Jede Anfrage muss die Screenshots aller vorherigen Seiten enthalten. Bei vielen Seiten überschreitet das die Größenbeschränkung der API, und die Kosten steigen immer weiter. Mit Abschnitten schreibt das Modell nach jedem erklärten Abschnitt eine Zusammenfassung zu jeder seiner Seiten; der nächste Abschnitt beginnt mit diesen Zusammenfassungen statt mit den früheren Screenshots.',
-  '每{n}页分一段并生成概述': 'Alle {n} Seiten einen neuen Abschnitt beginnen und Zusammenfassungen erstellen',
+  '每次请求都要带上前面所有页的截图，页数多了会超出接口的大小限制，费用也越来越高。分段后，每讲完一页就让模型给这一页写一条概述；新的一段从这些概述开始，不再带前面的截图。':
+    'Jede Anfrage muss die Screenshots aller vorherigen Seiten enthalten. Bei vielen Seiten überschreitet das die Größenbeschränkung der API, und die Kosten steigen immer weiter. Mit Abschnitten schreibt das Modell gleich nach der Erklärung einer Seite eine Zusammenfassung dazu; ein neuer Abschnitt beginnt mit diesen Zusammenfassungen statt mit den früheren Screenshots.',
+  '给每页生成概述，一段最多{n}页':
+    'Zu jeder Seite eine Zusammenfassung erstellen, höchstens {n} Seiten pro Abschnitt',
   每段的页数: 'Seiten pro Abschnitt',
-  '新的一段开头附上上一段最后{n}页的截图和讲解原文':
-    'Jedem neuen Abschnitt die Screenshots und vollständigen Erklärungen der letzten {n} Seiten des vorherigen voranstellen',
+  '新的一段开头附上前面最后{n}页的截图和讲解原文':
+    'Jedem neuen Abschnitt die Screenshots und vollständigen Erklärungen der letzten {n} Seiten davor voranstellen',
   附上的页数: 'Anzahl der übernommenen Seiten',
-  '概述只写本段的页；后面的段开头带上前面各段的概述。附上的几页让讲解在分段处接得上，填 0 则只带概述。模型需要其他页的细节时，会自己取回那一页的截图。':
-    'Die Zusammenfassungen behandeln nur die Seiten des jeweiligen Abschnitts; jeder spätere Abschnitt beginnt mit den Zusammenfassungen aller Abschnitte davor. Die übernommenen Seiten sorgen dafür, dass die Erklärungen am Übergang anschließen; mit 0 werden nur die Zusammenfassungen übernommen. Braucht das Modell Einzelheiten einer anderen Seite, ruft es deren Screenshot selbst ab.',
+  '一段到了页数上限、缓存过期或换了模型时，下一页开始新的一段，开头带上前面各页的概述。附上的几页让讲解在分段处接得上，填 0 则只带概述。模型需要其他页的细节时，会自己取回那一页的截图。':
+    'Die nächste Seite beginnt einen neuen Abschnitt, wenn der aktuelle seine Seitenzahl erreicht hat, sein Cache abgelaufen ist oder ein anderes Modell übernimmt; der neue Abschnitt beginnt mit den Zusammenfassungen aller früheren Seiten. Die übernommenen Seiten sorgen dafür, dass die Erklärungen am Übergang anschließen; mit 0 werden nur die Zusammenfassungen übernommen. Braucht das Modell Einzelheiten einer anderen Seite, ruft es deren Screenshot selbst ab.',
   '整份课件始终是一次对话。大约 150 页以上的课件会因为请求过大而无法继续生成。':
     'Das ganze Dokument bleibt immer eine einzige Unterhaltung. Bei Dokumenten mit mehr als etwa 150 Seiten kann nicht weiter erzeugt werden, weil die Anfrage zu groß wird.',
-  '修改只影响之后的分段，已经生成的内容不变。': 'Änderungen wirken sich nur auf spätere Abschnitte aus; bereits Erzeugtes bleibt unverändert.',
+  同时请求数: 'Gleichzeitige Anfragen',
+  '一次要给很多页补概述时（比如转换旧版本的记录之后），同时发出的请求数。服务商限制得严就调小。讲解本身始终一页接一页，不受它影响。':
+    'Wie viele Anfragen gleichzeitig gesendet werden, wenn viele Seiten auf einmal eine Zusammenfassung brauchen (zum Beispiel nach der Umwandlung einer Aufzeichnung aus einer früheren Version). Verringern Sie den Wert, wenn der Anbieter Anfragen streng begrenzt. Die Erklärungen selbst entstehen immer Seite für Seite, unabhängig davon.',
+  '修改从下一页起生效，已经生成的内容不变。':
+    'Änderungen gelten ab der nächsten Seite; bereits Erzeugtes bleibt unverändert.',
 
   // Web tools
   联网工具: 'Web-Werkzeuge',
