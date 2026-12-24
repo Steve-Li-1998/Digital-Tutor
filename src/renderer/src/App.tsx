@@ -878,12 +878,69 @@ export function App() {
     ...(genError && !needKey && staleThinking !== 'generation' ? [{ id: `generation:${genError}`, kind: 'error' as const, text: t('讲解生成已暂停：{error}', { error: genError }) }] : []),
     ...(askError && !needKey && staleThinking !== 'question' ? [{ id: `answer:${askError}`, kind: 'error' as const, text: t('回答没有完成：{error}', { error: askError }) }] : []),
   ]
-  const errorIds = errors.map((error) => error.id).join('\n')
+  // What state the record of the PDF is in, where the reader should know of it or can do something about it. Told the
+  // same way; put away, it is told again when the PDF is opened anew.
+  const record = doc?.pdfPath ?? ''
+  const states: Toast[] = [
+    ...(doc?.status === 'newer' ? [{ id: `newer:${record}`, kind: 'state' as const, text: t('这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。') }] : []),
+    ...(doc?.status === 'older'
+      ? [
+          doc.convertible
+            ? {
+                id: `older:${record}`,
+                kind: 'state' as const,
+                text: t('这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后，旧版本的 Digital Tutor 只能查看它。'),
+                actions: [{ label: t('转换'), run: () => void convert() }],
+              }
+            : { id: `older:${record}`, kind: 'state' as const, text: t('这份讲解的格式太旧，无法转换，只能查看。') },
+        ]
+      : []),
+    ...(doc?.lostEmbedder
+      ? [
+          {
+            id: `lost-embedder:${record}`,
+            kind: 'state' as const,
+            text: t('这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，这组配置现在不能用了。在它恢复之前，问答只能按关键词查找。', doc.lostEmbedder),
+            actions: [{ label: t('用现在的嵌入模型再建一套索引'), run: () => void renewVectors() }],
+          },
+        ]
+      : []),
+    ...(doc?.otherEmbedder
+      ? [
+          {
+            id: `other-embedder:${record}`,
+            kind: 'state' as const,
+            text: t('这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，设置里现在选的是“{chosenProfile}”的 {chosenModel}。要用现在选的模型再建一套吗？建好之前和不建的话，都继续用原来的那一套。', {
+              profile: doc.otherEmbedder.has.profile,
+              model: doc.otherEmbedder.has.model,
+              chosenProfile: doc.otherEmbedder.chosen.profile,
+              chosenModel: doc.otherEmbedder.chosen.model,
+            }),
+            actions: [
+              { label: t('再建一套'), run: () => void renewVectors() },
+              { label: t('继续用原来的'), run: () => void keepVectors() },
+            ],
+          },
+        ]
+      : []),
+    ...(doc?.status === 'pdf-changed'
+      ? [
+          {
+            id: `pdf-changed:${record}`,
+            kind: 'state' as const,
+            text: t('课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。'),
+            actions: [{ label: t('重新生成'), run: () => void regenerateAll() }],
+          },
+        ]
+      : []),
+  ]
+  const notices = [...errors, ...states]
+  const noticeIds = notices.map((notice) => notice.id).join('\n')
   // One that is no longer told is forgotten, so that it is shown when it is told again.
   useEffect(() => {
-    setClosed((current) => (current.every((id) => errorIds.split('\n').includes(id)) ? current : current.filter((id) => errorIds.split('\n').includes(id))))
-  }, [errorIds])
-  const toasts = errors.filter((error) => !closed.includes(error.id)).map((error) => ({ ...error, close: { run: () => setClosed((current) => [...current, error.id]) } }))
+    setClosed((current) => (current.every((id) => noticeIds.split('\n').includes(id)) ? current : current.filter((id) => noticeIds.split('\n').includes(id))))
+  }, [noticeIds])
+  const toasts = notices.filter((notice) => !closed.includes(notice.id)).map((notice) => ({ ...notice, close: { run: () => setClosed((current) => [...current, notice.id]) } }))
 
   // What waits for the reader to act. The column of explanations says it; with that column put away it is
   // said over the PDF, and with the window behind others by a notification of the system.
@@ -957,75 +1014,6 @@ export function App() {
         : !explained.has(page)
           ? t('正在讲解这一页，可以先写问题…')
           : t('就第 {page} 页提问，可以粘贴图片…', { page })
-
-  const notice = (
-    <>
-      {(doc?.status === 'newer' || doc?.status === 'older') && (
-        <div className="notice">
-          <Icon name="alert" size={16} />
-          <div>
-            <p>
-              {doc.status === 'newer'
-                ? t('这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。')
-                : doc.convertible
-                  ? t('这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后，旧版本的 Digital Tutor 只能查看它。')
-                  : t('这份讲解的格式太旧，无法转换，只能查看。')}
-            </p>
-            {doc.status === 'older' && doc.convertible && (
-              <button className="link" onClick={() => void convert()}>
-                {t('转换')}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-      {doc?.lostEmbedder && (
-        <div className="notice">
-          <Icon name="alert" size={16} />
-          <div>
-            <p>
-              {t('这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，这组配置现在不能用了。在它恢复之前，问答只能按关键词查找。', doc.lostEmbedder)}
-            </p>
-            <button className="link" onClick={() => void renewVectors()}>
-              {t('用现在的嵌入模型再建一套索引')}
-            </button>
-          </div>
-        </div>
-      )}
-      {doc?.otherEmbedder && (
-        <div className="notice">
-          <Icon name="alert" size={16} />
-          <div>
-            <p>
-              {t('这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，设置里现在选的是“{chosenProfile}”的 {chosenModel}。要用现在选的模型再建一套吗？建好之前和不建的话，都继续用原来的那一套。', {
-                profile: doc.otherEmbedder.has.profile,
-                model: doc.otherEmbedder.has.model,
-                chosenProfile: doc.otherEmbedder.chosen.profile,
-                chosenModel: doc.otherEmbedder.chosen.model,
-              })}
-            </p>
-            <button className="link" onClick={() => void renewVectors()}>
-              {t('再建一套')}
-            </button>{' '}
-            <button className="link" onClick={() => void keepVectors()}>
-              {t('继续用原来的')}
-            </button>
-          </div>
-        </div>
-      )}
-      {doc?.status === 'pdf-changed' && (
-        <div className="notice">
-          <Icon name="alert" size={16} />
-          <div>
-            <p>{t('课件文件在生成讲解之后被修改过，已有讲解可能与当前内容不符。目前为只读。')}</p>
-            <button className="link" onClick={() => void regenerateAll()}>
-              {t('重新生成')}
-            </button>
-          </div>
-        </div>
-      )}
-    </>
-  )
 
   return (
     <PageLinkContext.Provider value={goto}>
@@ -1181,7 +1169,6 @@ export function App() {
           onEditQuestion={editQuestion}
           onDeleteAnswer={(id) => void deleteAnswer(id)}
           onDeleteQuestion={(id) => void deleteQuestion(id)}
-          notice={notice}
           notes={
             <NotesPanel
               text={notes.now}

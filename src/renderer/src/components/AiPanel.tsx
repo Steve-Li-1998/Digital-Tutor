@@ -103,8 +103,6 @@ interface Props {
   hidden: boolean
   /** The reader's notes, shown in place of the explanation while the notes tab is open. */
   notes: ReactNode
-  /** Shown above the content: what state the PDF's record is in. What goes wrong is told in a floating notice. */
-  notice: ReactNode
   /** The configuration / model switch shown under the question box. */
   picker: ReactNode
   /** The prompt-cache clock shown next to the send button. */
@@ -221,7 +219,6 @@ export function AiPanel(props: Props) {
 
       {tab === 'notes' && props.notes}
       <div className="ai-body" ref={scrollRef} onScroll={onScroll} onCopy={onCopy} hidden={tab === 'notes'}>
-        {props.notice}
         <Explain {...props} />
         <Qa
           page={page}

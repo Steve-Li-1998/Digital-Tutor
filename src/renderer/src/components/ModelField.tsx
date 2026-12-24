@@ -22,6 +22,7 @@ export function ModelField({ id, value, onChange, models, placeholder }: Props) 
   // The entry the arrow keys are on. -1: none.
   const [at, setAt] = useState(-1)
   const listRef = useRef<HTMLUListElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     listRef.current?.querySelector('.at')?.scrollIntoView({ block: 'nearest' })
   }, [at])
@@ -39,6 +40,7 @@ export function ModelField({ id, value, onChange, models, placeholder }: Props) 
     <div className="model-combo below">
       <input
         id={id}
+        ref={inputRef}
         value={value}
         placeholder={placeholder}
         onChange={(e) => {
@@ -75,6 +77,8 @@ export function ModelField({ id, value, onChange, models, placeholder }: Props) 
         // Keeps the text field from losing focus first, which would close the list.
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
+          // The list closes when the field loses the focus, so the field must have it: the arrow does not take it.
+          inputRef.current?.focus()
           setFiltering(false)
           setAt(-1)
           setOpen((v) => !v)

@@ -1,12 +1,12 @@
 import { t } from '../i18n'
 import { Icon } from './Icon'
 
-/** One floating notice: something that went wrong, or something under way. */
+/** One floating notice: something that went wrong, something under way, or the state the record of the PDF is in. */
 export interface Toast {
   /** Tells it from the others, and from what it was before: one closed stays closed only while this is the same. */
   id: string
-  /** `error` went wrong, `waiting` wants the reader to look, `busy` is under way. */
-  kind: 'error' | 'waiting' | 'busy'
+  /** `error` went wrong, `waiting` wants the reader to look, `busy` is under way, `state` is how things stand. */
+  kind: 'error' | 'waiting' | 'busy' | 'state'
   text: string
   /** What a click on the text does, and what the pointer says it does. */
   open?: { title: string; run: () => void }
@@ -29,7 +29,7 @@ export function Toasts({ items }: { items: Toast[] }) {
           </>
         )
         return (
-          <div key={item.id} className={`toast ${item.kind}`} role={item.kind === 'busy' ? 'status' : 'alert'}>
+          <div key={item.id} className={`toast ${item.kind}`} role={item.kind === 'busy' || item.kind === 'state' ? 'status' : 'alert'}>
             <div className="toast-main">
               {item.open ? (
                 <button className="toast-text" onClick={item.open.run} title={item.open.title}>

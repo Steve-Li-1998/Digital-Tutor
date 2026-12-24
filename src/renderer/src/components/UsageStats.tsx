@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { UsageDay } from '../../../shared/types'
 import { t } from '../i18n'
+import { Select } from './Select'
 import { cacheHitRate, dateKey, formatTokens, inScope, level, sum, yearGrid, type Scope } from '../usageStats'
 
 const CELL = 11
@@ -79,35 +80,25 @@ export function UsageStats() {
           <p className="muted">{t('这台电脑上通过本程序发出的请求所用的 token 数，按接口返回的数字统计。')}</p>
         </div>
         <div className="usage-filters">
-          <select value={scope.model} onChange={(e) => setScope({ ...scope, model: e.target.value })} aria-label={t('模型')}>
-            <option value="">{t('全部模型')}</option>
-            {models.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-          <select
-            value={scope.year}
-            onChange={(e) => setScope({ ...scope, year: Number(e.target.value), month: Number(e.target.value) ? scope.month : 0 })}
+          <Select
+            value={scope.model}
+            onChange={(model) => setScope({ ...scope, model })}
+            options={[{ value: '', label: t('全部模型') }, ...models.map((m) => ({ value: m, label: m }))]}
+            aria-label={t('模型')}
+          />
+          <Select
+            value={String(scope.year)}
+            onChange={(year) => setScope({ ...scope, year: Number(year), month: Number(year) ? scope.month : 0 })}
+            options={[{ value: '0', label: t('全部时间') }, ...years.map((y) => ({ value: String(y), label: t('{year} 年', { year: y }) }))]}
             aria-label={t('年份')}
-          >
-            <option value={0}>{t('全部时间')}</option>
-            {years.map((y) => (
-              <option key={y} value={y}>
-                {t('{year} 年', { year: y })}
-              </option>
-            ))}
-          </select>
+          />
           {scope.year !== 0 && (
-            <select value={scope.month} onChange={(e) => setScope({ ...scope, month: Number(e.target.value) })} aria-label={t('月份')}>
-              <option value={0}>{t('全年')}</option>
-              {MONTHS.map((name, i) => (
-                <option key={name} value={i + 1}>
-                  {t(name)}
-                </option>
-              ))}
-            </select>
+            <Select
+              value={String(scope.month)}
+              onChange={(month) => setScope({ ...scope, month: Number(month) })}
+              options={[{ value: '0', label: t('全年') }, ...MONTHS.map((name, i) => ({ value: String(i + 1), label: t(name) }))]}
+              aria-label={t('月份')}
+            />
           )}
         </div>
       </div>

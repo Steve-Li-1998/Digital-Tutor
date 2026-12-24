@@ -7,6 +7,7 @@ import type { ApiType, GenerationSettings, LookupSettings, ModelInfo, VectorSets
 import { Icon } from './Icon'
 import { KeyInput } from './KeyInput'
 import { ModelField } from './ModelField'
+import { Select } from './Select'
 import { UsageStats } from './UsageStats'
 
 /** A profile being edited. `key` follows ProfileDraft: undefined keeps, null clears, a string sets. */
@@ -332,15 +333,13 @@ export function SettingsPage({ onClose, onSaved }: Props) {
         <section className="settings-section">
           <h2>{t('界面语言')}</h2>
           <label className="field">
-            <select value={localeSetting} onChange={(e) => setLocaleSetting(e.target.value as LocaleSetting)} aria-label={t('界面语言')}>
-              <option value="system">{t('跟随系统')}</option>
-              {/* Each language under its own name, whatever the interface is in now. */}
-              {LOCALES.map((code) => (
-                <option key={code} value={code}>
-                  {LANGUAGE_NAMES[code]}
-                </option>
-              ))}
-            </select>
+            <Select
+              value={localeSetting}
+              onChange={(value) => setLocaleSetting(value as LocaleSetting)}
+              // Each language under its own name, whatever the interface is in now.
+              options={[{ value: 'system', label: t('跟随系统') }, ...LOCALES.map((code) => ({ value: code, label: LANGUAGE_NAMES[code] }))]}
+              aria-label={t('界面语言')}
+            />
             <small className="muted">
               {t('保存后生效。讲解用哪种语言在下面单独选择。')}
             </small>
@@ -350,23 +349,16 @@ export function SettingsPage({ onClose, onSaved }: Props) {
         <section className="settings-section">
           <h2>{t('讲解语言')}</h2>
           <label className="field">
-            <select
+            <Select
               value={explainOther ? 'other' : explainLanguage}
-              onChange={(e) => {
-                const other = e.target.value === 'other'
+              onChange={(value) => {
+                const other = value === 'other'
                 setExplainOther(other)
-                setExplainLanguage(other ? '' : e.target.value)
+                setExplainLanguage(other ? '' : value)
               }}
+              options={[{ value: '', label: t('跟随界面语言') }, ...EXPLAIN_LANGUAGES.map((name) => ({ value: name, label: name })), { value: 'other', label: t('其他…') }]}
               aria-label={t('讲解语言')}
-            >
-              <option value="">{t('跟随界面语言')}</option>
-              {EXPLAIN_LANGUAGES.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-              <option value="other">{t('其他…')}</option>
-            </select>
+            />
             {explainOther && (
               <input
                 type="text"
@@ -416,10 +408,10 @@ export function SettingsPage({ onClose, onSaved }: Props) {
 
               <label className="field">
                 <span>{t('接口类型')}</span>
-                <select
+                <Select
                   value={selected.apiType}
-                  onChange={(e) => {
-                    const apiType = e.target.value as ApiType
+                  onChange={(value) => {
+                    const apiType = value as ApiType
                     // A model of the other family would not exist there: none is chosen, and the first one the
                     // endpoint lists is taken when the profile is used.
                     const family = (type: ApiType): string => type.split('-')[0]
@@ -427,13 +419,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                     const cache = fitCache(apiType, selected.cache)
                     patch(family(apiType) === family(selected.apiType) ? { apiType, cache } : { apiType, cache, model: '' })
                   }}
-                >
-                  {API_TYPES.map((type) => (
-                    <option key={type.value} value={type.value}>
-                      {t(type.label)}
-                    </option>
-                  ))}
-                </select>
+                  options={API_TYPES.map((type) => ({ value: type.value, label: t(type.label) }))}
+                />
                 <small className="muted">{t(API_HINTS[selected.apiType].note)}</small>
               </label>
 
@@ -507,18 +494,13 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                         onChange={(e) => patch({ cache: { ...selected.cache, enabled: e.target.checked } })}
                       />
                       <span>{t('开启，保留')}</span>
-                      <select
+                      <Select
                         value={selected.cache.ttl}
                         disabled={!selected.cache.enabled}
-                        onChange={(e) => patch({ cache: { ...selected.cache, ttl: e.target.value === ttls[1] ? ttls[1] : ttls[0] } })}
+                        onChange={(value) => patch({ cache: { ...selected.cache, ttl: value === ttls[1] ? ttls[1] : ttls[0] } })}
+                        options={ttls.map((ttl) => ({ value: ttl, label: TTL_LABELS[ttl] }))}
                         aria-label={t('缓存保留时间')}
-                      >
-                        {ttls.map((ttl) => (
-                          <option key={ttl} value={ttl}>
-                            {TTL_LABELS[ttl]}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </label>
                     <small className="muted">{cacheNote}</small>
                   </>
@@ -651,15 +633,16 @@ export function SettingsPage({ onClose, onSaved }: Props) {
           <h2>{t('联网工具')}</h2>
           <label className="field inline">
             <span>{t('网页搜索')}</span>
-            <select
+            <Select
               value={web.search}
-              onChange={(e) => setWeb({ ...web, search: e.target.value === 'tavily' || e.target.value === 'brave' || e.target.value === 'native' ? e.target.value : 'off' })}
-            >
-              <option value="off">{t('关闭')}</option>
-              <option value="tavily">Tavily</option>
-              <option value="brave">Brave Search</option>
-              <option value="native" disabled={noNativeSearch}>{noNativeSearch ? t('模型内建（Chat Completions 接口没有）') : t('模型内建')}</option>
-            </select>
+              onChange={(value) => setWeb({ ...web, search: value === 'tavily' || value === 'brave' || value === 'native' ? value : 'off' })}
+              options={[
+                { value: 'off', label: t('关闭') },
+                { value: 'tavily', label: 'Tavily' },
+                { value: 'brave', label: 'Brave Search' },
+                { value: 'native', label: noNativeSearch ? t('模型内建（Chat Completions 接口没有）') : t('模型内建'), disabled: noNativeSearch },
+              ]}
+            />
           </label>
           {web.search === 'native' && (
             <small className="muted option-note">
@@ -753,10 +736,14 @@ export function SettingsPage({ onClose, onSaved }: Props) {
           </p>
           <label className="field inline">
             <span>{t('解析服务')}</span>
-            <select value={mineru.service} onChange={(e) => setMineru({ ...mineru, service: e.target.value === 'local' ? 'local' : 'cloud' })}>
-              <option value="cloud">{t('MinerU 云端')}</option>
-              <option value="local">{t('本机的 MinerU 服务')}</option>
-            </select>
+            <Select
+              value={mineru.service}
+              onChange={(value) => setMineru({ ...mineru, service: value === 'local' ? 'local' : 'cloud' })}
+              options={[
+                { value: 'cloud', label: t('MinerU 云端') },
+                { value: 'local', label: t('本机的 MinerU 服务') },
+              ]}
+            />
           </label>
           {mineru.service === 'local' && (() => {
             const saved = view.mineruLocalKey && mineruLocalKey !== null
@@ -868,12 +855,11 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               <>
                 <label className="field inline">
                   <span>{t('翻译用的配置')}</span>
-                  <select value={translator?.id ?? ''} onChange={(e) => setTranslation({ profileId: e.target.value, model: '' })}>
-                    <option value="">{t('跟随讲解')}</option>
-                    {profiles.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
+                  <Select
+                    value={translator?.id ?? ''}
+                    onChange={(profileId) => setTranslation({ profileId, model: '' })}
+                    options={[{ value: '', label: t('跟随讲解') }, ...profiles.map((p) => ({ value: p.id, label: p.name }))]}
+                  />
                 </label>
                 {translator ? (
                   // Not a label: a press on the list would count as one on the field.
@@ -927,12 +913,11 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               <>
                 <label className="field inline">
                   <span>{t('嵌入模型所在的配置')}</span>
-                  <select value={embedder?.id ?? ''} onChange={(e) => setLookup({ ...lookup, profileId: e.target.value, model: '' })}>
-                    <option value="">{t('不用，按关键词查找')}</option>
-                    {able.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
+                  <Select
+                    value={embedder?.id ?? ''}
+                    onChange={(profileId) => setLookup({ ...lookup, profileId, model: '' })}
+                    options={[{ value: '', label: t('不用，按关键词查找') }, ...able.map((p) => ({ value: p.id, label: p.name }))]}
+                  />
                 </label>
                 {embedder ? (
                   <div className="field">
@@ -976,12 +961,11 @@ export function SettingsPage({ onClose, onSaved }: Props) {
               <>
                 <label className="field inline">
                   <span>{t('筛选结果用的配置')}</span>
-                  <select value={sifter?.id ?? ''} onChange={(e) => setLookup({ ...lookup, siftProfileId: e.target.value, siftModel: '' })}>
-                    <option value="">{t('不筛选')}</option>
-                    {profiles.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
+                  <Select
+                    value={sifter?.id ?? ''}
+                    onChange={(siftProfileId) => setLookup({ ...lookup, siftProfileId, siftModel: '' })}
+                    options={[{ value: '', label: t('不筛选') }, ...profiles.map((p) => ({ value: p.id, label: p.name }))]}
+                  />
                 </label>
                 {sifter ? (
                   <div className="field">

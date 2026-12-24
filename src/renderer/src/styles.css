@@ -202,6 +202,11 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .page-untranslated { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: rgba(255, 255, 255, 0.72); border-radius: 4px; }
 .toast.busy { background: var(--surface); border-color: var(--border); }
 .toast.busy .toast-text > .icon { color: var(--accent-ink); }
+/* How things stand with the record: nothing went wrong, so not in the colour of an error. */
+.toast.state { background: var(--bg-app); border-color: var(--border); }
+.toast.state .toast-text > .icon { color: var(--ink-2); }
+/* It says what can be done and what that does: all of it is shown. */
+.toast.state .toast-text > span { display: block; }
 .page-caption { margin: 0 0 auto; height: 18px; line-height: 18px; font-size: 12px; color: var(--ink-3); flex: none; }
 
 /* ---- AI panel ---- */
@@ -230,12 +235,6 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .context-row { display: flex; align-items: center; gap: 8px; }
 .pill { font-size: 12px; font-weight: 500; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); }
 
-.notice { display: flex; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--bg-app); border: 1px solid var(--border); font-size: 13px; }
-.notice > .icon { margin-top: 3px; color: var(--ink-2); }
-.notice p { margin: 0 0 4px; }
-.notice .secondary { margin-top: 6px; }
-.notice.error { background: var(--danger-soft); border-color: #f4c7c3; }
-.notice.error > .icon { color: var(--danger); }
 
 .placeholder { margin: 48px 0; text-align: center; color: var(--ink-2); display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .placeholder .icon { color: var(--accent); margin-bottom: 6px; }
@@ -383,7 +382,8 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .effort-slider { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; }
 .effort-value { flex: none; width: 52px; text-align: right; }
 .picker-row em { font-style: normal; font-size: 11px; color: var(--ink-3); margin-left: 6px; }
-.picker-row select { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-app); }
+.picker-row .select { flex: 1; }
+.picker-row .select-box { padding: 6px 8px; background: var(--bg-app); }
 .model-combo { position: relative; flex: 1; min-width: 0; display: flex; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-app); }
 .model-combo:focus-within { border-color: var(--accent); }
 .model-combo input { flex: 1; min-width: 0; padding: 6px 8px; border: 0; border-radius: 8px 0 0 8px; background: none; outline: none; }
@@ -405,6 +405,22 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .model-list-none { padding: 5px 8px; font-size: 13px; color: var(--ink-3); }
 /* In a form: looks like the selects there, and its list opens downwards. */
 .model-combo.below .model-list { bottom: auto; top: calc(100% + 4px); }
+/* One of a few things to choose from: a box that says what is chosen, and the same list under it, or over it
+   where there is no room below. */
+.select { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+.select-box {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); text-align: left; outline: none;
+}
+.select-box:focus-visible, .select.open .select-box { border-color: var(--accent); }
+.select-box:disabled { opacity: 0.5; }
+.select-box > .icon { flex: none; color: var(--ink-2); }
+.select-labels { flex: 1; min-width: 0; display: grid; }
+.select-labels > span { grid-area: 1 / 1; height: 0; visibility: hidden; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-labels > span.on { height: auto; visibility: visible; }
+.select .model-list { bottom: auto; top: calc(100% + 4px); font-weight: 400; }
+.select.above .model-list { top: auto; bottom: calc(100% + 4px); }
+.model-list button:disabled { color: var(--ink-3); background: none; }
 
 .field .model-combo { align-self: flex-start; width: min(100%, 420px); background: var(--surface); }
 .field .model-combo input { align-self: auto; padding: 6px 10px; border: 0; background: none; }
@@ -424,7 +440,6 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .local-mineru-state { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
 .local-mineru-detail { flex-basis: 100%; overflow-wrap: anywhere; }
 .local-mineru-detail.error { color: var(--danger, #b3261e); white-space: pre-wrap; }
-.field select { padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 
 /* ---- usage statistics ---- */
 .usage { display: flex; flex-direction: column; gap: 16px; }
@@ -443,7 +458,8 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .usage-activity-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; }
 .usage-activity-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .usage-filters { display: flex; gap: 8px; }
-.usage-filters select { padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 13px; max-width: 220px; }
+.usage-filters .select { max-width: 220px; }
+.usage-filters .select-box { padding: 5px 8px; font-size: 13px; }
 .heat-scroll { overflow-x: auto; padding-bottom: 2px; }
 .heat { position: relative; }
 .heat-grid { display: grid; }
@@ -747,6 +763,7 @@ foreignObject .edgeLabel div:has(> .katex-display) { background: var(--surface);
 .splitter::before { content: ''; position: absolute; top: 0; bottom: 0; left: -4px; right: -4px; }
 .splitter:hover { background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 body.resizing { cursor: col-resize; user-select: none; }
-/* Nothing under the pointer reacts while a column is being resized. */
-body.resizing .body > * { pointer-events: none; }
+/* Nothing under the pointer reacts while a column is being resized. The line itself still does: a click on it
+   that ended on something else would not count as one, and neither would the double click that resets the width. */
+body.resizing .body > :not(.splitter) { pointer-events: none; }
 .icon-btn.on { color: var(--accent-ink); }

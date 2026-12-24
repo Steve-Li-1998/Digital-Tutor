@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { EFFORTS, type Effort, type ModelInfo, type SettingsView } from '../../../shared/types'
 import { Icon } from './Icon'
+import { Select } from './Select'
 import { t } from '../i18n'
 
 type ModelList = { state: 'loading' } | { state: 'ok'; models: ModelInfo[] } | { state: 'error'; message: string }
@@ -50,13 +51,14 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
   // The model field takes typing on the left, which opens the fetched list at the models that match; the
   // arrow on the right opens all of it.
   const [listOpen, setListOpen] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
   const [filtering, setFiltering] = useState(false)
   // The entry the arrow keys are on. -1: none, and Enter takes what was typed.
   const [at, setAt] = useState(-1)
   const listRef = useRef<HTMLUListElement>(null)
   useEffect(() => setListOpen(false), [open, active.id, active.model])
   useEffect(() => {
-    listRef.current?.querySelector('.at')?.scrollIntoView({ block: 'nearest' })
+    listRef.current?.querySelector('[data-at]')?.scrollIntoView({ block: 'nearest' })
   }, [at])
 
   useEffect(() => {
@@ -90,31 +92,31 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
     : [{ id: active.model, name: active.model }, ...models]
   // Every word typed has to be somewhere in the name, in any order.
   const words = manual.toLowerCase().split(/\s+/).filter(Boolean)
-  const shown = filtering ? options.filter((m) => words.every((word) => m.id.toLowerCase().includes(word))) : options
-  // What Enter would take: the entry the arrow keys are on, or else what was typed.
-  const entered = listOpen && shown[at] ? shown[at].id : manual.trim()
+  const matches = filtering ? options.filter((m) => words.every((word) => m.id.toLowerCase().includes(word))) : options
+  const typed = manual.trim()
+  // While a name is typed it stands first in the list, unless a model is called just that: it is what Enter takes,
+  // and the list shows it as that.
+  const shown = filtering && typed && !options.some((m) => m.id === typed) ? [{ id: typed, name: typed }, ...matches] : matches
+  // The entry Enter takes: the one the arrow keys are on, or else, while a name is typed, that name.
+  const target = at >= 0 ? at : filtering && typed ? shown.findIndex((m) => m.id === typed) : -1
+  const entered = listOpen && shown[target] ? shown[target].id : typed
 
   return (
     <div className="picker" ref={rootRef}>
       {open && (
         <div className="picker-pop" role="dialog" aria-label={t('选择配置和模型')}>
-          <label className="picker-row">
+          <div className="picker-row">
             <span>{t('配置')}</span>
-            <select
+            <Select
               value={active.id}
               disabled={switching}
-              onChange={(e) => {
-                const next = settings.profiles.find((p) => p.id === e.target.value)
+              onChange={(id) => {
+                const next = settings.profiles.find((p) => p.id === id)
                 if (next) void select(next.id, next.model)
               }}
-            >
-              {settings.profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
+              options={settings.profiles.map((p) => ({ value: p.id, label: p.name }))}
+            />
+          </div>
 
           <div className="picker-row">
             <span>
@@ -122,6 +124,7 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
             </span>
             <span className="model-combo">
               <input
+                ref={inputRef}
                 value={manual}
                 disabled={switching}
                 onChange={(e) => {
@@ -136,7 +139,7 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
                     if (!listOpen) {
                       setFiltering(false)
                       setListOpen(true)
-                    } else if (shown.length) setAt(e.key === 'ArrowDown' ? (at + 1) % shown.length : (at <= 0 ? shown.length : at) - 1)
+                    } else if (shown.length) setAt(e.key === 'ArrowDown' ? (target + 1) % shown.length : (target <= 0 ? shown.length : target) - 1)
                   } else if (e.key === 'Escape' && listOpen) {
                     // Closes the list only, not the whole popover.
                     e.stopPropagation()
@@ -165,6 +168,8 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
                 // Keeps the text field from losing focus (and resetting) first.
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
+                  // The list closes when the field loses the focus, so the field must have it: the arrow does not take it.
+                  inputRef.current?.focus()
                   setFiltering(false)
                   setAt(-1)
                   setListOpen((v) => !v)
@@ -190,10 +195,13 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
                 <ul className="model-list" role="listbox" aria-label={t('模型列表')} ref={listRef} onMouseDown={(e) => e.preventDefault()}>
                   {shown.length === 0 && <li className="model-list-none">{t('没有匹配的模型')}</li>}
                   {shown.map((m, i) => (
-                    <li key={m.id} role="option" aria-selected={m.id === active.model}>
+                    <li key={m.id} role="option" aria-selected={filtering ? i === target : m.id === active.model}>
                       <button
                         tabIndex={-1}
-                        className={[m.id === active.model ? 'on' : '', i === at ? 'at' : ''].join(' ').trim() || undefined}
+                        // While a name is typed, the one marked is what Enter takes; otherwise the model in use, and the
+                        // entry the arrow keys are on beside it.
+                        className={filtering ? (i === target ? 'on' : undefined) : [m.id === active.model ? 'on' : '', i === at ? 'at' : ''].join(' ').trim() || undefined}
+                        data-at={i === target ? '' : undefined}
                         onClick={() => {
                           setListOpen(false)
                           void select(active.id, m.id)
