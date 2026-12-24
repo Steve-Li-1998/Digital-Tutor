@@ -240,7 +240,7 @@ export function AiPanel(props: Props) {
                 {t('继续')}
               </button>
             ) : (
-              <PauseButton generated={generated} numPages={numPages} segments={props.segments} onPause={props.onPause} onPauseAfterSegment={props.onPauseAfterSegment} />
+              <PauseButton generated={generated} numPages={numPages} segments={props.segments} skipped={props.skipped} onPause={props.onPause} onPauseAfterSegment={props.onPauseAfterSegment} />
             )}
           </div>
         )}
@@ -290,10 +290,11 @@ export function AiPanel(props: Props) {
  * Pauses generation after the page being written. Where long PDFs are cut into segments, an arrow beside it
  * offers the cheaper place to stop: the end of the segment, with its summary written.
  */
-function PauseButton({ generated, numPages, segments, onPause, onPauseAfterSegment }: {
+function PauseButton({ generated, numPages, segments, skipped, onPause, onPauseAfterSegment }: {
   generated: number
   numPages: number
   segments: boolean
+  skipped: ReadonlySet<number>
   onPause: () => void
   onPauseAfterSegment: () => void
 }) {
@@ -314,7 +315,10 @@ function PauseButton({ generated, numPages, segments, onPause, onPauseAfterSegme
     void window.tutor.segmentState().then((s) => {
       // A full segment ends where generation is now; otherwise at the page that fills it.
       const left = s.summarized ? s.every : Math.max(0, s.every - s.pages)
-      setEnd((open) => (open === null ? null : generated + left))
+      // A skipped page fills nothing: the segment goes on to the next page that is explained.
+      let last = generated + left
+      while (left > 0 && last <= numPages && skipped.has(last)) last++
+      setEnd((open) => (open === null ? null : last))
     })
   }
   return (
