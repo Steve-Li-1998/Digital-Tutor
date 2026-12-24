@@ -12,7 +12,8 @@ import type { Source } from '../../../shared/types'
 import { PageLinkContext, pageOfLink } from '../pageLink'
 import { t } from '../i18n'
 import { siteName, urlKey } from '../../../shared/citations'
-import { normalizeMath, splitUnfinishedMath, withoutUnfinishedLink } from '../markdown'
+import { normalizeMath, spacedDetails, splitUnfinishedMath, withoutUnfinishedLink } from '../markdown'
+import { remarkTags, VERBATIM, type MdNode } from '../htmlTags'
 
 // A formula KaTeX cannot parse is shown as its LaTeX source in red instead of failing the whole reply.
 // Tables, strikethrough, task lists and bare links. A single "~" stays plain text: it is common in
@@ -20,20 +21,6 @@ import { normalizeMath, splitUnfinishedMath, withoutUnfinishedLink } from '../ma
 const GFM_OPTIONS = { singleTilde: false }
 
 const KATEX_OPTIONS = { throwOnError: false, errorColor: '#B42318' }
-
-interface MdNode {
-  type: string
-  value?: string
-  url?: string
-  /** Of a list: whether it is numbered, and from where. */
-  ordered?: boolean | null
-  start?: number | null
-  data?: { hProperties?: Record<string, unknown> }
-  children?: MdNode[]
-}
-
-/** Node types whose text must be left exactly as written. */
-const VERBATIM = new Set(['code', 'inlineCode', 'math', 'inlineMath'])
 
 /**
  * Markdown takes any number with a full stop at the start of a line for a list. One as high as "404. Let me
@@ -226,11 +213,11 @@ export const Markdown = memo(function Markdown({
   /** Web sources the text may cite by links in brackets; `unknown` while the reply is being written. */
   sources?: Source[] | 'unknown'
 }) {
-  const normalized = normalizeMath(streaming ? withoutUnfinishedLink(text) : text)
+  const normalized = spacedDetails(normalizeMath(streaming ? withoutUnfinishedLink(text) : text))
   const { ready, pending } = streaming ? splitUnfinishedMath(normalized) : { ready: normalized, pending: '' }
   return (
     <div className="markdown">
-      <ReactMarkdown components={COMPONENTS} remarkPlugins={[remarkCjkFriendly, [remarkGfm, GFM_OPTIONS], remarkMath, remarkNoLoneNumber, ...(sources.length ? [remarkCitations(sources)] : [])]} rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}>
+      <ReactMarkdown components={COMPONENTS} remarkPlugins={[remarkCjkFriendly, [remarkGfm, GFM_OPTIONS], remarkMath, remarkNoLoneNumber, remarkTags(streaming), ...(sources.length ? [remarkCitations(sources)] : [])]} rehypePlugins={[[rehypeKatex, KATEX_OPTIONS]]}>
         {ready}
       </ReactMarkdown>
       {pending && <p className="pending-math">{pending}</p>}

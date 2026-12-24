@@ -42,6 +42,64 @@ export function normalizeMath(text: string): string {
     .join('')
 }
 
+/** The tags of a part that folds away. */
+const DETAILS_TAG = /<details(?:\s+open)?\s*>|<\/details\s*>|<\/?summary>/gi
+/** Code inside a line, where a tag is only written about. */
+const CODE_SPAN = /(`+)(?!`)[^\n]*?[^`\n]\1(?!`)/g
+
+/**
+ * Puts `<details>`, `<summary>` and their closing tags on lines of their own, with empty lines around them,
+ * however the model wrote them: only then is what stands between them read as Markdown. A tag outside such a
+ * part is left where it is.
+ */
+export function spacedDetails(text: string): string {
+  if (!/<details/i.test(text)) return text
+  const spaced = (prose: string): string => {
+    const out: string[] = []
+    // How many parts are open, and whether an empty line is owed before the next line with something on it.
+    let depth = 0
+    let owed = false
+    const plain = (line: string): void => {
+      if (owed && line.trim()) out.push('')
+      owed = false
+      out.push(line)
+    }
+    for (const line of prose.split('\n')) {
+      if (depth === 0 && !/^[ \t]*<details(?:\s+open)?\s*>/i.test(line)) {
+        plain(line)
+        continue
+      }
+      const indent = /^[ \t]*/.exec(line)![0]
+      const masked = line.replace(CODE_SPAN, (code) => ' '.repeat(code.length))
+      let from = 0
+      const words = (to: number): void => {
+        const piece = line.slice(from, to).trim()
+        if (piece) plain(indent + piece)
+        else if (from === 0 && to === line.length) plain(line)
+      }
+      for (const tag of masked.matchAll(DETAILS_TAG)) {
+        const name = tag[0].toLowerCase()
+        if (depth === 0 && !name.startsWith('<details')) continue
+        words(tag.index)
+        from = tag.index + tag[0].length
+        if (out.length && out[out.length - 1].trim()) out.push('')
+        out.push(indent + tag[0])
+        owed = true
+        if (name.startsWith('<details')) depth++
+        else if (name.startsWith('</details')) depth--
+      }
+      if (from > 0) {
+        const rest = line.slice(from).trim()
+        if (rest) plain(indent + rest)
+      } else words(line.length)
+    }
+    return out.join('\n')
+  }
+  return splitFences(text)
+    .map((part) => (part.code ? part.text : spaced(part.text)))
+    .join('')
+}
+
 /**
  * A Mermaid diagram with its formulas in the one form Mermaid draws, `$$...$$`. Models also write `$...$`. That
  * is taken for a formula only when it looks like one: two prices in a label are none. Mermaid also turns the `\\`
