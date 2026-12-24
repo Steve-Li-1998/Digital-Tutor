@@ -114,6 +114,9 @@ interface Props {
   onQuote: (item: QuoteItem, send: boolean) => void
 }
 
+const MIN_TEXT_ZOOM = 0.6
+const MAX_TEXT_ZOOM = 2.5
+
 /**
  * Everything about the current page in one column: its explanation first,
  * then the questions asked about it and their answers.
@@ -152,6 +155,32 @@ export function AiPanel(props: Props) {
     const el = scrollRef.current
     if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
   }
+
+  // How large the explanation and the questions are shown. Ctrl with the wheel changes it, Ctrl+0 puts it back.
+  // Registered by hand because the handler must be able to cancel the event, which React's onWheel cannot.
+  const [textZoom, setTextZoom] = useState(1)
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onWheel = (event: WheelEvent): void => {
+      if (!event.ctrlKey) return
+      event.preventDefault()
+      setTextZoom((z) => Math.min(MAX_TEXT_ZOOM, Math.max(MIN_TEXT_ZOOM, Number((z * Math.exp(-event.deltaY * 0.001)).toFixed(3)))))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key !== '0') return
+      // With the pointer over the page, the key is the page's: see the viewer.
+      if (event.defaultPrevented) return
+      event.preventDefault()
+      setTextZoom(1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // A page (or the summary before it) is being written right now.
   const generationRunning = props.pausing || (!props.paused && !props.generationIdle && !props.generationStopped)
@@ -218,7 +247,7 @@ export function AiPanel(props: Props) {
       </header>
 
       {tab === 'notes' && props.notes}
-      <div className="ai-body" ref={scrollRef} onScroll={onScroll} onCopy={onCopy} hidden={tab === 'notes'}>
+      <div className="ai-body" ref={scrollRef} onScroll={onScroll} onCopy={onCopy} hidden={tab === 'notes'} style={{ '--ai-zoom': textZoom } as React.CSSProperties}>
         <Explain {...props} />
         <Qa
           page={page}

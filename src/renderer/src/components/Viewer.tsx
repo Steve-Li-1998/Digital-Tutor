@@ -208,6 +208,19 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
     return () => area.removeEventListener('wheel', onWheel)
   }, [])
 
+  // Ctrl+0 with the pointer over the page puts the page back to 100%. It listens before the column of
+  // explanations does and marks the key as used, so that only one of the two goes back.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key !== '0') return
+      if (!areaRef.current?.matches(':hover')) return
+      event.preventDefault()
+      setZoom(1)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
   // Arriving from the next page lands at the bottom of the previous one, as if the pages were continuous.
   useEffect(() => {
     const area = areaRef.current
