@@ -95,7 +95,7 @@ describe('normalize', () => {
       pagePrompt: 'P',
     })
     expect(result.profiles).toEqual([
-      { id: 'a', name: 'A', apiType: 'anthropic-messages', urlMode: 'base', url: 'https://a.example', model: '', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' }, concurrency: 4 },
+      { id: 'a', name: 'A', apiType: 'anthropic-messages', urlMode: 'base', url: 'https://a.example', model: '', effort: 'medium', effortEnabled: true, cache: { enabled: true, ttl: '5m' }, concurrency: 3 },
     ])
     expect(result.activeProfileId).toBe('a')
     expect(result.systemPrompt).toBe('S')
@@ -126,8 +126,8 @@ describe('normalize', () => {
   })
   it('keeps a number of requests at the same time within its bounds, and gives a profile saved without one the usual', () => {
     const of = (concurrency?: unknown): number => normalize({ profiles: [{ id: 'a', name: 'A', concurrency }] }).profiles[0].concurrency
-    expect([of(), of(1), of(16), of(200), of(0), of(-3), of(500), of(2.6), of('8'), of(Number.NaN)]).toEqual([4, 1, 16, 200, 1, 1, 200, 3, 4, 4])
-    expect(normalize({}).profiles[0].concurrency).toBe(4)
+    expect([of(), of(1), of(16), of(200), of(0), of(-3), of(500), of(2.6), of('8'), of(Number.NaN)]).toEqual([3, 1, 16, 200, 1, 1, 200, 3, 3, 3])
+    expect(normalize({}).profiles[0].concurrency).toBe(3)
   })
 
   it('keeps valid cache settings and repairs invalid ones', () => {

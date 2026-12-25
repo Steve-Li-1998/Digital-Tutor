@@ -495,7 +495,7 @@ export interface ApiProfile {
 }
 
 /** How many requests a profile sends at the same time unless the reader says otherwise, and the bounds of what they can say. */
-export const DEFAULT_CONCURRENCY = 4
+export const DEFAULT_CONCURRENCY = 3
 export const MIN_CONCURRENCY = 1
 export const MAX_CONCURRENCY = 200
 

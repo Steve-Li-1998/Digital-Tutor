@@ -1068,7 +1068,7 @@ describe('Session', () => {
         return top
       }
       // Eight pages apart from the conversation, then the last one where it stands.
-      expect([await most(undefined), await most(1), await most(3), await most(200)]).toEqual([4, 1, 3, 8])
+      expect([await most(undefined), await most(1), await most(3), await most(200)]).toEqual([3, 1, 3, 8])
     })
 
     it('stops when a summary cannot be written, keeps the explanation, and asks for the summary again', async () => {
