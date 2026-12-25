@@ -855,12 +855,15 @@ export class Session {
   /**
    * The segment the next page goes into: the one of the profile and model in use that still takes pages, when
    * something of it can still be in the cache. Null when there is none: the next page begins one. A model that
-   * comes back to its segment in time goes on with it, whatever was explained by another meanwhile.
+   * comes back to its segment in time goes on with it, whatever was explained by another meanwhile. The pages
+   * that would join it first (see `missingFrom`) count as held: when they leave no room for the next page, that
+   * page begins a segment, which has them in what it opens with.
    */
   private openSegment(): StoreSegment | null {
     const { summary } = this.config()
     const open = this.segments.filter((s) => !s.closed && this.mine(s)).at(-1)
-    return open && open.pages.length < summary.every && this.cached(open) ? open : null
+    if (!open || !this.cached(open)) return null
+    return open.pages.length + this.missingFrom(open).length < summary.every ? open : null
   }
 
   /**

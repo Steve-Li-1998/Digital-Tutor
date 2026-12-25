@@ -1300,6 +1300,23 @@ describe('Session', () => {
       expect(seen.map(drops).every((d) => d === undefined)).toBe(true)
     })
 
+    it('begins a segment when the pages explained after later ones leave no room for the next in the one being written', async () => {
+      const pdf = tmpPdf()
+      const seen: SeenRequest[] = []
+      const { session } = Session.open(pdf, config(every(3)))
+      const client = fakeClient(['E1', 'S1', 'E4', 'S4', 'E2', 'S2', 'E3', 'S3', 'E5'], seen)
+      for (const n of [2, 3]) expect(session.skipPage({ page: n, skip: true, total: 20 }).ok).toBe(true)
+      await run(session, client, [1, 4, 2, 3])
+      // The segment of pages 1 and 4 would take one more page, but pages 2 and 3 would join it first.
+      expect(session.segmentState().pages).toBe(0)
+      await run(session, client, [5])
+      expect(seen[8].messages.map((m) => m.role)).toEqual(['user', 'user'])
+      expect(texts(seen[8].messages[0].content)[0]).toContain('Page 1: S1\n\nPage 2: S2\n\nPage 3: S3\n\nPage 4: S4')
+      expect(pagesOf(pdf)).toEqual([[1, 4], [2], [3], [5]])
+      expect(segmentsOf(pdf)).toMatchObject([{ closed: true }, { closed: true }, { closed: true }, { closed: false }])
+      expect(seen.map(drops).every((d) => d === undefined)).toBe(true)
+    })
+
     it('keeps one conversation when summaries are off', async () => {
       const pdf = tmpPdf()
       const seen: SeenRequest[] = []
