@@ -6,7 +6,9 @@ import type {
   Effort,
   ApiResult, DocState, VectorSets, LayoutProgress, LocalMinerUState, TranslationState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
+import { fitConcurrency } from '../shared/types'
 import { makeBackend, type Backend, unusable } from './backend'
+import { Gate, gated } from './gate'
 import { classifyError } from './claude'
 import { readReply } from './replies'
 import { newLine } from './store'
@@ -50,6 +52,12 @@ function show(window: BrowserWindow): void {
 
 /** One backend per profile, rebuilt after the settings change. */
 const clients = new Map<string, Backend>()
+/**
+ * What keeps the requests to each profile within the number it is set to send at the same time, whatever they
+ * are for and whichever window sends them. Kept apart from the clients, which are made anew when the settings
+ * change while requests may be under way.
+ */
+const gates = new Map<string, Gate>()
 
 let settings: SettingsStore
 let usageLog: UsageLog
@@ -98,7 +106,13 @@ function viewFor(pane: Pane | undefined): SettingsView {
 /** The backend for a profile: the API it speaks, at its address, with its key. */
 function clientOf(profile: StoredProfile): Backend {
   let client = clients.get(profile.id)
-  if (!client) clients.set(profile.id, (client = makeBackend(profile, settings.keyOf(profile.id))))
+  if (!client) {
+    const id = profile.id
+    let gate = gates.get(id)
+    // The number is read when a place is to be given, so a change in the settings holds at once.
+    if (!gate) gates.set(id, (gate = new Gate(() => fitConcurrency(settings.profile(id)?.concurrency))))
+    clients.set(id, (client = gated(makeBackend(profile, settings.keyOf(id)), gate)))
+  }
   return client
 }
 

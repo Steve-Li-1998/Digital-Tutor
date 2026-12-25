@@ -3,6 +3,7 @@ import type {
   Delta, Effort,
   ApiResult, DocState, ImageAttachment, LayoutProgress, PageView, QaView, Question, SegmentState, SettingsView, TranslationState,
 } from '../../shared/types'
+import { fitConcurrency } from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply, type WaitingQuestions } from './components/AiPanel'
 
 /** A page nothing was read of: the same list every time, so that nothing is taken to have changed. */
@@ -734,8 +735,9 @@ export function App() {
     () => (translation.layout ?? []).flatMap((each, index) => (each.blocks.length > 0 && !translation.pages[index + 1] ? [index + 1] : [])),
     [translation],
   )
-  // Every page still to translate, one request after the other, from the first on. It ends at the first page
-  // that fails, and can be called off: the page in work is then still finished.
+  // Every page still to translate, from the first on, as many at the same time as the profile that translates
+  // is set to send. No further page is begun once one has failed or the work is called off: the pages in work
+  // are then still finished.
   const translateAll = async (): Promise<void> => {
     if (!pdf || translatingAll || untranslated.length === 0) return
     const seq = docSeq.current
@@ -743,16 +745,27 @@ export function App() {
     stopTranslatingAll.current = false
     setTranslateError(null)
     setTranslatingAll({ done: 0, total: targets.length })
-    for (const [index, target] of targets.entries()) {
-      if (stopTranslatingAll.current) break
-      const error = await translateOne(target)
-      if (seq !== docSeq.current) return
-      if (error) {
-        setTranslateError(t('第 {page} 页：{error}', { page: target, error }))
-        break
+    // The profile chosen for translating, or else the one the explanations are written with.
+    const translator = settings?.profiles.find((p) => p.id === settings.translation.profileId) ?? settings?.profiles.find((p) => p.id === settings.activeProfileId)
+    let next = 0
+    let done = 0
+    let failed = false
+    const work = async (): Promise<void> => {
+      while (!failed && !stopTranslatingAll.current && seq === docSeq.current && next < targets.length) {
+        const target = targets[next++]
+        const error = await translateOne(target)
+        if (seq !== docSeq.current) return
+        if (error) {
+          // Only the first failure is reported: the others under way mostly fail for the same reason.
+          if (!failed) setTranslateError(t('第 {page} 页：{error}', { page: target, error }))
+          failed = true
+          return
+        }
+        setTranslatingAll({ done: ++done, total: targets.length })
       }
-      setTranslatingAll({ done: index + 1, total: targets.length })
     }
+    await Promise.all(Array.from({ length: Math.min(fitConcurrency(translator?.concurrency), targets.length) }, work))
+    if (seq !== docSeq.current) return
     setTranslatingAll(null)
   }
 

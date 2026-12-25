@@ -525,7 +525,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                   onChange={(e) => patch({ concurrency: Math.round(Number(e.target.value) || 0) })}
                   onBlur={() => patch({ concurrency: fitConcurrency(selected.concurrency) })}
                 />
-                <small className="muted">{t('一次要给很多页补概述时（比如转换旧版本的记录之后），同时发出的请求数。服务商限制得严就调小。讲解本身始终一页接一页，不受它影响。')}</small>
+                <small className="muted">{t('这组配置同时发出的请求最多几个。讲解、问答、概述、翻译和问答查找都算在内，各个窗口合计；超出的请求排队等候。服务商限制得严就调小。讲解本身始终一页接一页。')}</small>
               </label>
 
               <div className="profile-actions">

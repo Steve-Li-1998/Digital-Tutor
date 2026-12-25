@@ -168,8 +168,8 @@ export const en: Dictionary = {
   '整份课件始终是一次对话。大约 150 页以上的课件会因为请求过大而无法继续生成。':
     'The whole document always stays one conversation. For documents of more than about 150 pages, generation cannot continue because the request becomes too large.',
   同时请求数: 'Requests at the same time',
-  '一次要给很多页补概述时（比如转换旧版本的记录之后），同时发出的请求数。服务商限制得严就调小。讲解本身始终一页接一页，不受它影响。':
-    'How many requests are sent at the same time when many pages need a summary at once (after converting a record of an earlier version, for example). Lower it if the provider limits requests strictly. The explanations themselves are always written one page after the other, whatever this says.',
+  '这组配置同时发出的请求最多几个。讲解、问答、概述、翻译和问答查找都算在内，各个窗口合计；超出的请求排队等候。服务商限制得严就调小。讲解本身始终一页接一页。':
+    'The most requests this profile sends at the same time. Explanations, answers, summaries, translations and the search in earlier questions all count, in all windows together; further requests wait their turn. Lower it if the provider limits requests strictly. The explanations themselves are always written one page after the other.',
   '修改从下一页起生效，已经生成的内容不变。':
     'Changes take effect from the next page; what has already been generated stays as it is.',
 
@@ -420,8 +420,8 @@ export const de: Dictionary = {
   '整份课件始终是一次对话。大约 150 页以上的课件会因为请求过大而无法继续生成。':
     'Das ganze Dokument bleibt immer eine einzige Unterhaltung. Bei Dokumenten mit mehr als etwa 150 Seiten kann nicht weiter erzeugt werden, weil die Anfrage zu groß wird.',
   同时请求数: 'Gleichzeitige Anfragen',
-  '一次要给很多页补概述时（比如转换旧版本的记录之后），同时发出的请求数。服务商限制得严就调小。讲解本身始终一页接一页，不受它影响。':
-    'Wie viele Anfragen gleichzeitig gesendet werden, wenn viele Seiten auf einmal eine Zusammenfassung brauchen (zum Beispiel nach der Umwandlung einer Aufzeichnung aus einer früheren Version). Verringern Sie den Wert, wenn der Anbieter Anfragen streng begrenzt. Die Erklärungen selbst entstehen immer Seite für Seite, unabhängig davon.',
+  '这组配置同时发出的请求最多几个。讲解、问答、概述、翻译和问答查找都算在内，各个窗口合计；超出的请求排队等候。服务商限制得严就调小。讲解本身始终一页接一页。':
+    'Wie viele Anfragen dieses Profil höchstens gleichzeitig sendet. Erklärungen, Antworten, Zusammenfassungen, Übersetzungen und die Suche in früheren Fragen zählen alle dazu, über alle Fenster hinweg; weitere Anfragen warten, bis sie an der Reihe sind. Verringern Sie den Wert, wenn der Anbieter Anfragen streng begrenzt. Die Erklärungen selbst entstehen immer Seite für Seite.',
   '修改从下一页起生效，已经生成的内容不变。':
     'Änderungen gelten ab der nächsten Seite; bereits Erzeugtes bleibt unverändert.',
 
