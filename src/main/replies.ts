@@ -228,6 +228,14 @@ function openAiUsage(input: unknown, output: unknown, details: { cached_tokens?:
   }
 }
 
+/** What OpenRouter's pieces of a model's reasoning say in words: the text of those that have one, else their summaries. */
+export function detailsText(details: unknown): string {
+  if (!Array.isArray(details)) return ''
+  return (details as Array<Record<string, unknown> | null>)
+    .map((piece) => (typeof piece?.['text'] === 'string' ? piece['text'] : typeof piece?.['summary'] === 'string' ? piece['summary'] : ''))
+    .join('')
+}
+
 /** A chat completion, put together from its stream. Gateways add the model's reasoning under one of two names. */
 function readChat(raw: unknown): Reply {
   const completion = raw as {
@@ -239,6 +247,7 @@ function readChat(raw: unknown): Reply {
         refusal?: unknown
         reasoning_content?: unknown
         reasoning?: unknown
+        reasoning_details?: unknown
         tool_calls?: Array<{ id?: unknown; function?: { name?: unknown; arguments?: unknown } }>
       }
     }>
@@ -254,7 +263,7 @@ function readChat(raw: unknown): Reply {
     if (typeof call.id === 'string' && call.id && name) calls.push({ id: call.id, name, input: parseArguments(call.function?.arguments) })
   }
   const reply: Reply = {
-    thinking: text(message?.reasoning_content) || text(message?.reasoning),
+    thinking: text(message?.reasoning_content) || text(message?.reasoning) || detailsText(message?.reasoning_details),
     text: text(message?.content),
     calls,
     refused: Boolean(text(message?.refusal)) || choice?.finish_reason === 'content_filter',

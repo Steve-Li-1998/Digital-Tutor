@@ -2,13 +2,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type Anthropic from '@anthropic-ai/sdk'
-import type OpenAI from 'openai'
+import OpenAI from 'openai'
 import { describe, expect, it } from 'vitest'
 import type { StoreLine } from '../shared/types'
 import { anthropicBackend, openAiBackend, type Backend, type SendArgs } from './backend'
 import { toRequest } from './claude'
 import { CITATIONS } from './config'
-import { responseCacheOptions, streamResponse, toChatMessages, toResponseInput } from './openai'
+import { gatherDetails, responseCacheOptions, streamChat, streamResponse, toChatMessages, toResponseInput } from './openai'
 import { readReply } from './replies'
 import { Session, type RunConfig } from './session'
 import { loadStore, storePathFor } from './store'
@@ -158,6 +158,81 @@ describe('toChatMessages', () => {
 
   it('leaves that reasoning out for another model', () => {
     expect(JSON.stringify(toChatMessages(conversation('openai-chat-completions'), 'another-model'))).not.toContain('pondering')
+  })
+
+  it('hands the pieces of reasoning OpenRouter gave back as they came, in place of the text', () => {
+    const details = [{ type: 'reasoning.text', text: 'pondering', signature: 'sig', index: 0 }, { type: 'reasoning.encrypted', data: 'sealed', index: 1 }]
+    const lines = conversation('openai-chat-completions')
+    const message = (lines[2].raw as { choices: Array<{ message: Record<string, unknown> }> }).choices[0].message
+    message.reasoning = message.reasoning_content
+    delete message.reasoning_content
+    message.reasoning_details = details
+    expect(toChatMessages(lines, 'gpt-x')[2]).toEqual({
+      role: 'assistant',
+      content: '我看看第 2 页',
+      reasoning_details: details,
+      tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'view_page', arguments: '{"page":2}' } }],
+    })
+    expect(JSON.stringify(toChatMessages(lines, 'another-model'))).not.toContain('sealed')
+  })
+})
+
+describe('the pieces of reasoning in a stream of Chat Completions', () => {
+  it('puts the parts of each piece together again', () => {
+    const gathered: Array<Record<string, unknown>> = []
+    gatherDetails(gathered, [{ type: 'reasoning.text', text: 'Let me ', signature: null, id: null, format: 'anthropic-claude-v1', index: 0 }])
+    gatherDetails(gathered, [{ type: 'reasoning.text', text: 'think.', index: 0 }])
+    gatherDetails(gathered, [{ type: 'reasoning.text', signature: 'si', index: 0 }])
+    gatherDetails(gathered, [{ type: 'reasoning.text', signature: 'g', index: 0 }, { type: 'reasoning.encrypted', data: 'sea', id: 'rs_1', index: 1 }])
+    gatherDetails(gathered, [{ type: 'reasoning.encrypted', data: 'led', index: 1 }])
+    gatherDetails(gathered, undefined)
+    expect(gathered).toEqual([
+      { type: 'reasoning.text', text: 'Let me think.', signature: 'sig', id: null, format: 'anthropic-claude-v1', index: 0 },
+      { type: 'reasoning.encrypted', data: 'sealed', id: 'rs_1', index: 1 },
+    ])
+    // Without an index a part continues the last piece of its type.
+    const bare: Array<Record<string, unknown>> = []
+    gatherDetails(bare, [{ type: 'reasoning.summary', summary: 'a' }])
+    gatherDetails(bare, [{ type: 'reasoning.summary', summary: 'b' }, { type: 'reasoning.encrypted', data: 'x' }])
+    expect(bare).toEqual([{ type: 'reasoning.summary', summary: 'ab' }, { type: 'reasoning.encrypted', data: 'x' }])
+  })
+
+  const chunk = (delta: object, finish_reason: string | null = null): object => ({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason }] })
+  const streaming = (events: object[]) => async (): Promise<Response> =>
+    new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
+  const asked = (onDelta: (delta: { kind: string; delta?: string }) => void) => ({
+    model: 'm', effort: null, cache: { enabled: false, ttl: '5m' as const }, tools: [], signal: new AbortController().signal, onDelta: onDelta as never,
+    chain: [line({ role: 'user', content: 'Q' }, { lane: 'branch' })],
+  })
+
+  it('keeps them with the reply, and shows the reasoning once', async () => {
+    const events = [
+      chunk({ reasoning: 'Let me ', reasoning_details: [{ type: 'reasoning.text', text: 'Let me ', index: 0 }] }),
+      chunk({ reasoning: 'think.', reasoning_details: [{ type: 'reasoning.text', text: 'think.', index: 0 }] }),
+      chunk({ reasoning_details: [{ type: 'reasoning.text', signature: 'sig', index: 0 }] }),
+      chunk({ content: 'A' }, 'stop'),
+      { id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [], usage: { prompt_tokens: 1, completion_tokens: 1 } },
+    ]
+    const shown: string[] = []
+    const client = new OpenAI({ apiKey: 'k', maxRetries: 0, fetch: streaming(events) as never })
+    const { raw, reply } = await streamChat(client, asked((d) => { if (d.kind === 'thinking') shown.push(d.delta ?? '') }))
+    expect((raw as { choices: Array<{ message: object }> }).choices[0].message).toEqual({
+      role: 'assistant', content: 'A', reasoning: 'Let me think.', reasoning_details: [{ type: 'reasoning.text', text: 'Let me think.', signature: 'sig', index: 0 }],
+    })
+    expect(shown).toEqual(['Let me ', 'think.'])
+    expect(reply.thinking).toBe('Let me think.')
+  })
+
+  it('shows the reasoning from the pieces where it comes in no other form', async () => {
+    const events = [
+      chunk({ reasoning_details: [{ type: 'reasoning.summary', summary: 'In short.', index: 0 }, { type: 'reasoning.encrypted', data: 'sealed', index: 1 }] }),
+      chunk({ content: 'A' }, 'stop'),
+    ]
+    const shown: string[] = []
+    const client = new OpenAI({ apiKey: 'k', maxRetries: 0, fetch: streaming(events) as never })
+    const { reply } = await streamChat(client, asked((d) => { if (d.kind === 'thinking') shown.push(d.delta ?? '') }))
+    expect(shown).toEqual(['In short.'])
+    expect(reply.thinking).toBe('In short.')
   })
 })
 

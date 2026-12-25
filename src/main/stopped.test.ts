@@ -102,11 +102,13 @@ describe('a reply stopped half way', () => {
 
   it('Chat Completions: keeps the reasoning and the text, not a call that came half way', async () => {
     const chunk = (delta: object): object => ({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: null }] })
-    const events = [chunk({ reasoning_content: 'hm' }), chunk({ content: 'half' }), chunk({ tool_calls: [{ index: 0, id: 'call', function: { name: 'view_page', arguments: '{"pa' } }] })]
+    const events = [chunk({ reasoning_content: 'hm', reasoning_details: [{ type: 'reasoning.text', text: 'hm', index: 0 }] }), chunk({ content: 'half' }), chunk({ tool_calls: [{ index: 0, id: 'call', function: { name: 'view_page', arguments: '{"pa' } }] })]
     const client = new OpenAI({ apiKey: 'k', maxRetries: 0, fetch: hanging(events) as never })
     const partial = await stopped(openAiBackend(client, 'openai-chat-completions'), 'half')
     expect(partial).toMatchObject({ role: 'assistant', choices: [{ message: { reasoning_content: 'hm', content: 'half' } }] })
     expect(JSON.stringify(partial)).not.toContain('tool_calls')
+    // Nor the pieces of reasoning, which may lack their signature.
+    expect(JSON.stringify(partial)).not.toContain('reasoning_details')
   })
 
   it('Responses: keeps finished items and the message being written', async () => {

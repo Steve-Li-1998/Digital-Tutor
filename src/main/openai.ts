@@ -1,6 +1,6 @@
 import OpenAI, { type ClientOptions } from 'openai'
 import type { CacheSettings, Delta, Effort, StoreLine } from '../shared/types'
-import { Stopped, apiOf, broken, readReply, replyOf, type Reply } from './replies'
+import { Stopped, apiOf, broken, detailsText, readReply, replyOf, type Reply } from './replies'
 import type { ToolDefinition } from './claude'
 import { CITATIONS } from './config'
 import { t } from './i18n'
@@ -67,15 +67,48 @@ function chatParts(parts: Part[]): ChatPart[] {
  * field for it, but providers that think out loud (DeepSeek, Kimi and others) send it as `reasoning_content`
  * or `reasoning`, and want it back: DeepSeek refuses a request with tools whose earlier replies lack it.
  */
-function ownReasoning(line: StoreLine, model: string): Record<string, string> {
+function ownReasoning(line: StoreLine, model: string): Record<string, unknown> {
   // Only to the model that wrote it: to another it means nothing, and an API that does not know the field may refuse it.
   if (apiOf(line) !== 'openai-chat-completions' || line.meta.by?.model !== model) return {}
   const message = (line.raw as { choices?: Array<{ message?: Record<string, unknown> }> }).choices?.[0]?.message
+  // OpenRouter's pieces carry what the text alone lacks (a signature, reasoning that is sealed), and go back
+  // as they came, in place of the text.
+  const details = message?.['reasoning_details']
+  if (Array.isArray(details) && details.length) return { reasoning_details: details }
   for (const key of ['reasoning_content', 'reasoning']) {
     const value = message?.[key]
     if (typeof value === 'string' && value) return { [key]: value }
   }
   return {}
+}
+
+/** One piece of a model's reasoning as OpenRouter gives it: text with a signature, a summary, or sealed data. */
+type ReasoningDetail = Record<string, unknown>
+
+/** The fields of such a piece that come in parts and are put together again. */
+const DETAIL_PARTS = ['text', 'summary', 'data', 'signature']
+
+/**
+ * Adds what one chunk of a stream brought of the reasoning's pieces to those gathered so far. A piece comes in
+ * parts, which say by `index` and `type` which piece they belong to; one without an index continues the last
+ * piece of its type.
+ */
+export function gatherDetails(gathered: ReasoningDetail[], parts: unknown): void {
+  for (const part of Array.isArray(parts) ? (parts as ReasoningDetail[]) : []) {
+    if (!part || typeof part !== 'object') continue
+    const last = gathered[gathered.length - 1]
+    const into = typeof part['index'] === 'number'
+      ? gathered.find((piece) => piece['index'] === part['index'] && piece['type'] === part['type'])
+      : last && last['type'] === part['type'] ? last : undefined
+    if (!into) {
+      gathered.push({ ...part })
+      continue
+    }
+    for (const [key, value] of Object.entries(part)) {
+      if (DETAIL_PARTS.includes(key) && typeof value === 'string' && typeof into[key] === 'string') into[key] = (into[key] as string) + value
+      else if (value !== null && value !== undefined) into[key] = value
+    }
+  }
 }
 
 /** The conversation as Chat Completions takes it, for `model`. */
@@ -161,7 +194,7 @@ export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ ra
     },
     { signal: args.signal },
   ))
-  const message: { role: 'assistant'; content: string | null; refusal?: string; reasoning_content?: string; reasoning?: string; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> } = {
+  const message: { role: 'assistant'; content: string | null; refusal?: string; reasoning_content?: string; reasoning?: string; reasoning_details?: ReasoningDetail[]; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> } = {
     role: 'assistant',
     content: null,
   }
@@ -177,13 +210,20 @@ export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ ra
       if (!choice) continue
       if (choice.finish_reason) completion.finish_reason = choice.finish_reason
       // The reasoning is not part of the API: providers that show it send it under one of these names.
-      const delta = choice.delta as typeof choice.delta & { reasoning_content?: unknown; reasoning?: unknown }
+      const delta = choice.delta as typeof choice.delta & { reasoning_content?: unknown; reasoning?: unknown; reasoning_details?: unknown }
       // It is kept under the name it came with, since that is the name it has to go back under.
       const named = typeof delta.reasoning_content === 'string' ? 'reasoning_content' : typeof delta.reasoning === 'string' ? 'reasoning' : null
       const thinking = named ? (delta[named] as string) : ''
       if (named && thinking) {
         message[named] = (message[named] ?? '') + thinking
         args.onDelta({ kind: 'thinking', delta: thinking })
+      }
+      // OpenRouter sends the reasoning in pieces as well, which is what has to go back to a model that signs or seals it.
+      if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
+        gatherDetails((message.reasoning_details ??= []), delta.reasoning_details)
+        // Shown from the pieces only where the chunk has it in no other form.
+        const said = named ? '' : detailsText(delta.reasoning_details)
+        if (said) args.onDelta({ kind: 'thinking', delta: said })
       }
       if (delta.content) {
         message.content = (message.content ?? '') + delta.content
@@ -205,7 +245,8 @@ export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ ra
   // The SDK ends the stream without a word when it is stopped. A call that came half way cannot be sent back.
   // So does a connection that closes early. Some endpoints never give a reason, but then the usage, which comes last.
   if (failure || (finish_reason === null && (args.signal.aborted || !completion.usage))) {
-    const { tool_calls: _calls, ...said } = message
+    // Nor can pieces of reasoning that may lack their end, a signature above all.
+    const { tool_calls: _calls, reasoning_details: _details, ...said } = message
     throw broken(args.signal, said.content?.trim() ? { role: 'assistant', ...rest, choices: [{ index: 0, finish_reason, message: said }] } as { role: string } : null, (failure as { error: unknown } | null)?.error ?? new Error(t('接口的回复没有正常结束。')))
   }
   if (message.tool_calls) message.tool_calls = message.tool_calls.filter(Boolean)
