@@ -478,6 +478,8 @@ export class Session {
       }
     }
     this.take(loaded)
+    // What ran out while the document was closed is given up here, and in the database with the next thing written.
+    this.purge()
     this.recent = new Set()
     this.touched = new Map()
     this.refused = null
@@ -943,6 +945,14 @@ export class Session {
     // Another answer to a question leaves no message of the reader's to tell the time by.
     this.touch(segment, page)
     return { sent: this.within(segment, this.pageLines(page)[0].id, thread), begun: found ? null : segment }
+  }
+
+  /** Takes a segment that was begun for a request among the segments. Those nothing can be left of are given up on the occasion. */
+  private begin(segment: StoreSegment | null): void {
+    if (!segment) return
+    // Among them first: what is sent for its page from now on is sent in it, and no longer counts for an older one.
+    this.segments.push(segment)
+    this.purge()
   }
 
   /** A segment of the profile and model in use, with nothing in it yet. `since`: the time of the first message sent in it, when that is written already. */
@@ -1431,7 +1441,7 @@ export class Session {
       const question = answer && this.lines.find((l) => l.id === this.replyStart(answer).parent)
       if (!question) return { ok: false, code: 'error', message: t('找不到这个回答。') }
       const { sent, begun } = this.asked(args.page, chainTo(this.lines, question.id))
-      const reply = await this.complete(client, sent, 'branch', args.page, emit, { commit: () => void (begun && this.segments.push(begun)) })
+      const reply = await this.complete(client, sent, 'branch', args.page, emit, { commit: () => this.begin(begun) })
       return reply.ok ? { ok: true, value: this.thread(args.page) } : reply
     })
   }
@@ -1543,7 +1553,7 @@ export class Session {
       return { ok: false, code: 'error', message: error instanceof Error ? error.message : String(error) }
     }
     const { sent, begun } = this.asked(page, [...chainTo(this.lines, parent), ...asked])
-    const reply = await this.complete(client, sent, 'branch', page, emit, { commit: () => void (begun && this.segments.push(begun)) })
+    const reply = await this.complete(client, sent, 'branch', page, emit, { commit: () => this.begin(begun) })
     return reply.ok ? { ok: true, value: this.thread(page) } : reply
   }
 

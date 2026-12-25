@@ -85,7 +85,6 @@ CREATE TABLE IF NOT EXISTS heads (
 );
 CREATE TABLE IF NOT EXISTS segments (
   id TEXT PRIMARY KEY,
-  pos INTEGER NOT NULL,
   created TEXT NOT NULL,
   profile TEXT NOT NULL,
   model TEXT NOT NULL,
@@ -229,7 +228,7 @@ export class Store {
     for (const r of db.prepare('SELECT page, leaf FROM heads ORDER BY page').all() as Array<Record<string, unknown>>) heads.set(Number(r['page']), String(r['leaf']))
     const segments: StoreSegment[] = []
     const byId = new Map<string, StoreSegment>()
-    for (const r of db.prepare('SELECT id, created, profile, model, closed, drop_stale_thinking FROM segments ORDER BY pos').all() as Array<Record<string, unknown>>) {
+    for (const r of db.prepare('SELECT id, created, profile, model, closed, drop_stale_thinking FROM segments ORDER BY created, rowid').all() as Array<Record<string, unknown>>) {
       const segment: StoreSegment = { id: String(r['id']), created: String(r['created']), profile: String(r['profile']), model: String(r['model']), closed: Number(r['closed']) === 1, dropStaleThinking: Number(r['drop_stale_thinking']) === 1, pages: [] }
       byId.set(segment.id, segment)
       segments.push(segment)
@@ -287,12 +286,13 @@ export class Store {
       // The segments are few and small: written anew every time.
       db.exec('DELETE FROM segment_pages')
       db.exec('DELETE FROM segments')
-      const segment = db.prepare('INSERT INTO segments (id, pos, created, profile, model, closed, drop_stale_thinking) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      const segment = db.prepare('INSERT INTO segments (id, created, profile, model, closed, drop_stale_thinking) VALUES (?, ?, ?, ?, ?, ?)')
       const page = db.prepare('INSERT INTO segment_pages (segment, seq, line, full) VALUES (?, ?, ?, ?)')
-      segments.forEach((s, pos) => {
-        segment.run(s.id, pos, s.created, s.profile, s.model, s.closed ? 1 : 0, s.dropStaleThinking ? 1 : 0)
+      // Oldest first, which is the order they come back in: by when each was begun.
+      for (const s of [...segments].sort((a, b) => (a.created < b.created ? -1 : a.created > b.created ? 1 : 0))) {
+        segment.run(s.id, s.created, s.profile, s.model, s.closed ? 1 : 0, s.dropStaleThinking ? 1 : 0)
         s.pages.forEach((entry, seq) => page.run(s.id, seq, entry.line, entry.full ? 1 : 0))
-      })
+      }
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')

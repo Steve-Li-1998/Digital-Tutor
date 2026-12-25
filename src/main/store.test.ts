@@ -82,13 +82,17 @@ describe('the database', () => {
     const segments = [
       { id: 's1', created: '2026-01-01T00:00:00.000Z', profile: 'P', model: 'm', closed: true, dropStaleThinking: true, pages: [{ line: line.id, full: true }, { line: 'another', full: false }] },
       { id: 's2', created: '2026-01-01T00:00:00.000Z', profile: 'Q', model: 'n', closed: false, dropStaleThinking: false, pages: [] },
+      { id: 's0', created: '2026-01-02T00:00:00.000Z', profile: 'Q', model: 'n', closed: false, dropStaleThinking: false, pages: [] },
     ]
     store.save({ ...info, dropStaleOutside: true, skipped: [5, 3] }, [line], new Map([[1, line.id]]), segments)
 
     const loaded = loadStore(path)
     expect(loaded.info).toEqual({ ...info, dropStaleOutside: true, skipped: [3, 5] })
-    // The segments come back in their order, each with its pages in theirs.
+    // The segments come back by when they were begun, each with its pages in their order. Two begun at the
+    // same moment stay as they were handed over.
     expect(loaded.segments).toEqual(segments)
+    store.save(info, [line], new Map(), [segments[2], segments[1], segments[0]])
+    expect(store.load().segments.map((s) => s.id)).toEqual(['s2', 's1', 's0'])
     expect(loaded.lines).toEqual([line])
     expect(loaded.heads).toEqual(new Map([[1, line.id]]))
     expect(JSON.stringify(loaded.lines[0].raw)).toBe(JSON.stringify(raw))

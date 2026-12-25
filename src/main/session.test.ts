@@ -1116,12 +1116,13 @@ describe('Session', () => {
       expect(texts(seen[2].messages[0].content)[0]).not.toContain('S2')
       expect(seen[2].messages[1].content).toEqual([{ type: 'text', text: 'E1' }])
       expect(seen[2].messages[3].content).toEqual([{ type: 'thinking', thinking: 'summary', signature: 'sig-E2' }, { type: 'text', text: 'E2' }])
-      // The page stands in two segments now. What is asked there next is sent in the newer one, and finds the same start.
-      expect(pagesOf(pdf)).toEqual([[1, 2], [3], [2]])
+      // What is sent for the page from now on is sent in that segment. Of the two from before nothing can be
+      // cached any more, the page's own included: they are given up as this one is begun.
+      expect(pagesOf(pdf)).toEqual([[2]])
       clock += 60_000
       await ask(2, 'Q2c', 'A2c')
       expect(seen[3].messages.slice(0, 7)).toEqual(seen[2].messages)
-      expect(pagesOf(pdf)).toEqual([[1, 2], [3], [2]])
+      expect(pagesOf(pdf)).toEqual([[2]])
       // Nothing is asked of the API as long as it takes the thinking, though it was written after other messages.
       expect(seen.map(drops)).toEqual([undefined, undefined, undefined, undefined])
 
@@ -1129,16 +1130,23 @@ describe('Session', () => {
       // document is opened again, and for no other segment.
       expect(await session.ask(fakeClient(['bound'], seen), { page: 1, questions: [q('Q1')] }, noEmit)).toMatchObject({ ok: false, code: 'stale-thinking' })
       expect(session.dropStaleThinking()).toEqual({ ok: true, value: true })
-      expect(segmentsOf(pdf)).toMatchObject([{ pages: [1, 2], drop: false }, { pages: [3], drop: false }, { pages: [2], drop: false }, { pages: [1], closed: true, drop: true }])
+      expect(segmentsOf(pdf)).toMatchObject([{ pages: [2], drop: false }, { pages: [1], closed: true, drop: true }])
       expect(loadStore(storePathFor(pdf)).info).toMatchObject({ dropStaleOutside: false })
       const again = Session.open(pdf, config(over)).session
       await again.ask(fakeClient(['A1'], seen), { page: 1, questions: [q('Q1b')] }, noEmit)
       await again.ask(fakeClient(['A2d'], seen), { page: 2, questions: [q('Q2d')] }, noEmit)
       expect(seen.slice(4).map(drops)).toEqual([undefined, 'drop_block', undefined])
-      // Once nothing of them can be cached any more, the segments are given up; the pages are as they were.
+      // Once nothing of them can be cached any more, the segments are given up, whenever one is next begun: no
+      // clock runs for it. A question does that as well as a page. The pages are as they were.
+      clock += 6 * 60_000
+      await again.ask(fakeClient(['A1c'], seen), { page: 1, questions: [q('Q1c')] }, noEmit)
+      expect(pagesOf(pdf)).toEqual([[1]])
       clock += 6 * 60_000
       await run(again, fakeClient(['S3', 'E4'], seen), [4])
       expect(pagesOf(pdf)).toEqual([[[3], 4]])
+      // And when the document is opened: what ran out meanwhile is not there for it.
+      clock += 6 * 60_000
+      expect(Session.open(pdf, config(over)).session.segmentState()).toMatchObject({ pages: 0, kept: [] })
       expect(again.state().branches[2].map((m) => m.text)).toEqual(['Q2', 'A2', 'Q2b', 'A2b', 'Q2c', 'A2c', 'Q2d', 'A2d'])
     })
 
