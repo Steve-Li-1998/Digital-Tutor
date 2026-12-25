@@ -960,7 +960,7 @@ describe('Session', () => {
       expect(seen[2].messages).toHaveLength(3)
     })
 
-    it('has a segment for each model, and goes on with its own when a model comes back in time', async () => {
+    it('has a segment for each model, and begins another when a model comes back to one that lacks a page', async () => {
       const pdf = tmpPdf()
       const seen: SeenRequest[] = []
       await run(Session.open(pdf, config(every(10))).session, fakeClient(['E1', 'S1', 'E2'], seen), [1, 2])
@@ -972,17 +972,15 @@ describe('Session', () => {
       expect(seen[3].messages[2].content).toEqual([{ type: 'text', text: 'E2' }])
       expect(segmentsOf(pdf)).toEqual([{ pages: [1, 2], closed: false, model: 'model-a', drop: false }, { pages: [[2], 3], closed: false, model: 'model-b', drop: false }])
 
-      // The first model again, while its cache lasts: it goes on with its segment. What it sent before is as it
-      // was, thinking included; the page the other model explained meanwhile joins at the end, as screenshot and text.
+      // The first model again, while its cache lasts: its segment lacks the page the other explained, so it takes
+      // no more pages. The next begins one, as it did for the other model.
       const back = Session.open(pdf, config(every(10))).session
       await run(back, fakeClient(['S3', 'E4'], seen), [4])
-      expect(seen.slice(5).map((r) => [r.model, r.messages.length])).toEqual([['model-a', 7], ['model-a', 7]])
-      expect(seen[5].messages.slice(0, 3)).toEqual(seen[2].messages)
-      expect(seen[5].messages[3].content).toEqual([{ type: 'thinking', thinking: 'summary', signature: 'sig-E2' }, { type: 'text', text: 'E2' }])
-      expect(seen[5].messages[5].content).toEqual([{ type: 'text', text: 'E3' }])
-      expect(seen[6].messages.slice(0, 6)).toEqual(seen[5].messages.slice(0, 6))
-      expect(pagesOf(pdf)).toEqual([[1, 2, [3], 4], [[2], 3]])
-      expect(back.segmentState()).toMatchObject({ pages: 4, kept: [1, 2, 3, 4] })
+      expect(seen.slice(5).map((r) => [r.model, r.messages.length])).toEqual([['model-a', 4], ['model-a', 4]])
+      expect(texts(seen[5].messages[0].content)[0]).toContain('Page 1: S1\n\nPage 2: S2')
+      expect(seen[5].messages[2].content).toEqual([{ type: 'text', text: 'E3' }])
+      expect(pagesOf(pdf)).toEqual([[1, 2], [[2], 3], [[3], 4]])
+      expect(back.segmentState()).toMatchObject({ pages: 2, kept: [1, 2, 3, 4] })
     })
 
     it('takes another segment length from the next page on', async () => {
@@ -1284,39 +1282,24 @@ describe('Session', () => {
       expect(seen.map(drops).every((d) => d === undefined)).toBe(true)
     })
 
-    it('lets a page explained after later ones join the segment that still takes pages, at its end', async () => {
+    it('begins a segment with the next page once a page was explained after later ones, instead of sending that page in full', async () => {
       const pdf = tmpPdf()
       const seen: SeenRequest[] = []
       const { session } = Session.open(pdf, config(every(10)))
       const client = fakeClient(['E1', 'S1', 'E3', 'S3', 'E2', 'S2', 'E4'], seen)
       expect(session.skipPage({ page: 2, skip: true, total: 20 }).ok).toBe(true)
-      // Pages 1 and 3 are one segment, which began before page 2: it stays, and what it sent is as it was. Page 2
-      // has a segment of its own; the next page of the first finds it there as screenshot and text, after page 3.
-      await run(session, client, [1, 3, 2])
-      // The page that will join counts with those the segment holds.
-      expect(session.segmentState().pages).toBe(3)
-      await run(session, client, [4])
-      expect(pagesOf(pdf)).toEqual([[1, 3, [2], 4], [2]])
-      expect(seen[6].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant', 'user'])
-      expect(seen[6].messages.slice(0, 4)).toEqual(seen[3].messages.slice(0, 4))
-      expect(seen[6].messages[5].content).toEqual([{ type: 'text', text: 'E2' }])
-      expect(seen.map(drops).every((d) => d === undefined)).toBe(true)
-    })
-
-    it('begins a segment when the pages explained after later ones leave no room for the next in the one being written', async () => {
-      const pdf = tmpPdf()
-      const seen: SeenRequest[] = []
-      const { session } = Session.open(pdf, config(every(3)))
-      const client = fakeClient(['E1', 'S1', 'E4', 'S4', 'E2', 'S2', 'E3', 'S3', 'E5'], seen)
-      for (const n of [2, 3]) expect(session.skipPage({ page: n, skip: true, total: 20 }).ok).toBe(true)
-      await run(session, client, [1, 4, 2, 3])
-      // The segment of pages 1 and 4 would take one more page, but pages 2 and 3 would join it first.
+      await run(session, client, [1, 3])
+      expect(session.segmentState().pages).toBe(2)
+      // Pages 1 and 3 are one segment, which began before page 2: it stays for what is asked about them, but it
+      // takes no page any more. Page 2 has a segment of its own.
+      await run(session, client, [2])
       expect(session.segmentState().pages).toBe(0)
-      await run(session, client, [5])
-      expect(seen[8].messages.map((m) => m.role)).toEqual(['user', 'user'])
-      expect(texts(seen[8].messages[0].content)[0]).toContain('Page 1: S1\n\nPage 2: S2\n\nPage 3: S3\n\nPage 4: S4')
-      expect(pagesOf(pdf)).toEqual([[1, 4], [2], [3], [5]])
-      expect(segmentsOf(pdf)).toMatchObject([{ closed: true }, { closed: true }, { closed: true }, { closed: false }])
+      // The next page begins one, which opens with the summaries of all three.
+      await run(session, client, [4])
+      expect(seen[6].messages.map((m) => m.role)).toEqual(['user', 'user'])
+      expect(texts(seen[6].messages[0].content)[0]).toContain('Page 1: S1\n\nPage 2: S2\n\nPage 3: S3')
+      expect(pagesOf(pdf)).toEqual([[1, 3], [2], [4]])
+      expect(segmentsOf(pdf)).toMatchObject([{ closed: true }, { closed: true }, { closed: false }])
       expect(seen.map(drops).every((d) => d === undefined)).toBe(true)
     })
 

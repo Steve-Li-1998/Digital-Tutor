@@ -855,15 +855,15 @@ export class Session {
   /**
    * The segment the next page goes into: the one of the profile and model in use that still takes pages, when
    * something of it can still be in the cache. Null when there is none: the next page begins one. A model that
-   * comes back to its segment in time goes on with it, whatever was explained by another meanwhile. The pages
-   * that would join it first (see `missingFrom`) count as held: when they leave no room for the next page, that
-   * page begins a segment, which has them in what it opens with.
+   * comes back to its segment in time goes on with it, unless pages were explained meanwhile that it does not
+   * hold (see `missingFrom`): they would have to be sent in full and written to the cache anew with every one
+   * of them, while a segment begun now has them among the summaries it opens with.
    */
   private openSegment(): StoreSegment | null {
     const { summary } = this.config()
     const open = this.segments.filter((s) => !s.closed && this.mine(s)).at(-1)
     if (!open || !this.cached(open)) return null
-    return open.pages.length + this.missingFrom(open).length < summary.every ? open : null
+    return open.pages.length < summary.every && !this.missingFrom(open) ? open : null
   }
 
   /**
@@ -1015,18 +1015,13 @@ export class Session {
   }
 
   /**
-   * The explained pages a segment does not hold though they come after its first: explained by another model,
-   * or after later pages, since it last gained a page. They join it, as screenshot and text, before the next
-   * page does, so that what the model reads has no gap.
+   * Whether there are explained pages a segment does not hold though they come after its first: explained by
+   * another model, or after later pages, since it last gained a page. What the model reads there would have a gap.
    */
-  private missingFrom(segment: StoreSegment): Array<{ line: string; full: boolean }> {
+  private missingFrom(segment: StoreSegment): boolean {
     const start = this.startOf(segment)
     const held = new Set(segment.pages.map((entry) => entry.line))
-    return trunkReplies(this.lines)
-      .filter((reply) => (reply.meta.page ?? 0) > start)
-      .map((reply) => this.askedWith(reply).id)
-      .filter((id) => !held.has(id))
-      .map((line) => ({ line, full: false }))
+    return trunkReplies(this.lines).some((reply) => (reply.meta.page ?? 0) > start && !held.has(this.askedWith(reply).id))
   }
 
   /** The explained pages that have no summary. */
@@ -1124,8 +1119,7 @@ export class Session {
       if (reply !== trunkReplies(this.lines).at(-1)) {
         segment = this.alone(page)
         this.segments.push(segment)
-      } else if ((segment = this.openSegment())) segment.pages.push(...this.missingFrom(segment))
-      else {
+      } else if (!(segment = this.openSegment())) {
         for (const other of this.segments) if (!other.closed && this.mine(other)) other.closed = true
         segment = this.newSegment(false)
         segment.pages.push({ line: asked.id, full: false })
@@ -1309,7 +1303,7 @@ export class Session {
     const { summary } = this.config()
     const kept = trunkReplies(this.lines).map((reply) => reply.meta.page ?? 0).filter((page) => this.holding(page).length > 0)
     const open = summary.enabled ? this.openSegment() : null
-    return { enabled: summary.enabled, every: summary.every, pages: open ? open.pages.length + this.missingFrom(open).length : 0, kept: summary.enabled ? kept : [] }
+    return { enabled: summary.enabled, every: summary.every, pages: open ? open.pages.length : 0, kept: summary.enabled ? kept : [] }
   }
 
   /**
@@ -1526,10 +1520,8 @@ export class Session {
       this.purge()
       const open = this.openSegment()
       const segment = open ?? this.newSegment(false, user.at)
-      // What was explained elsewhere since the segment last gained a page joins it first.
-      const joined = open ? this.missingFrom(open) : []
       const sent: Sent = open
-        ? { ...this.within({ ...open, pages: [...open.pages, ...joined] }, undefined, [user]), segment }
+        ? { ...this.within(open, undefined, [user]), segment }
         : { lines: [this.systemLine(), ...this.opening(args.page), user], dropStale: false, segment }
       const reply = await this.complete(client, sent, 'trunk', args.page, emit, {
         total: args.total,
@@ -1539,7 +1531,7 @@ export class Session {
             for (const other of this.segments) if (!other.closed && this.mine(other)) other.closed = true
             this.segments.push(segment)
           }
-          segment.pages.push(...joined, { line: user.id, full: true })
+          segment.pages.push({ line: user.id, full: true })
           if (segment.pages.length >= this.config().summary.every) segment.closed = true
         },
       })

@@ -318,6 +318,7 @@ function Explain({ page, explanation, liveTrunk, generated, paused, pausing, gen
           <Icon name="play" size={13} />
           {skipped.has(page) ? t('讲解这一页') : t('重新讲解这一页')}
         </button>
+        <p className="placeholder-note">{t('在已讲过的页面之间补讲，可能会造成性能下降并且花费上升。')}</p>
       </div>
     )
   }

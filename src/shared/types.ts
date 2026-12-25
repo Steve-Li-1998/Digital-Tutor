@@ -445,7 +445,7 @@ export interface SegmentState {
   enabled: boolean
   /** Pages a segment holds at most. */
   every: number
-  /** Pages the segment the next page would be written into holds so far, with those that join it before that page does. 0 when there is none: the next page begins one. */
+  /** Pages the segment the next page would be written into holds so far. 0 when there is none: the next page begins one. */
   pages: number
   /** The explained pages whose segment is still there: what was sent for them can still be in the cache. */
   kept: number[]
