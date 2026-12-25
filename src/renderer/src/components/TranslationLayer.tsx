@@ -83,9 +83,10 @@ export function TranslationLayer({ blocks, translated, colours, height, original
 /**
  * Widens what is marked so that a formula is in it whole or not at all: where it begins or ends inside one,
  * it takes in all of that one. The browser's own way of marking a thing whole does not hold when the pointer
- * is dragged from one formula to the next.
+ * is dragged from one formula to the next. The viewer listens with it for as long as it is there: a layer
+ * of read text that did so itself would take the listening away from the other one when it goes.
  */
-function markWhole(): void {
+export function markWhole(): void {
   const marked = document.getSelection()
   if (!marked || marked.isCollapsed || marked.rangeCount === 0) return
   const range = marked.getRangeAt(0)
@@ -119,15 +120,6 @@ export function ReadTextLayer({ lines, width, height }: { lines: ReadLine[]; wid
       span.style.transform = span.dataset.height ? `scale(${across}, ${(Number(span.dataset.height) * height) / span.offsetHeight})` : `scaleX(${across})`
     }
   }, [lines, width, height])
-  // Before anything else looks at what was marked: the pointer let go, or a key that moves the end of it.
-  useEffect(() => {
-    document.addEventListener('pointerup', markWhole, true)
-    document.addEventListener('keyup', markWhole, true)
-    return () => {
-      document.removeEventListener('pointerup', markWhole, true)
-      document.removeEventListener('keyup', markWhole, true)
-    }
-  }, [])
   return (
     <div className="read-layer" ref={ref}>
       {lines.map(({ key, box: [left, top, right, bottom], text, whole }) => (

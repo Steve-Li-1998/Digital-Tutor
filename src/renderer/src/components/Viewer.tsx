@@ -7,7 +7,7 @@ import { t } from '../i18n'
 import { Icon } from './Icon'
 import { SelectionToolbar } from './SelectionToolbar'
 import { Toasts, type Toast } from './Toasts'
-import { ReadTextLayer, TranslationLayer } from './TranslationLayer'
+import { markWhole, ReadTextLayer, TranslationLayer } from './TranslationLayer'
 import { blockAt, linesOnlyRead, pageColours, pageTableLines, type BlockColours, type ReadLine } from '../translation'
 import type { Box, LayoutBlock } from '../../../shared/layout'
 
@@ -219,6 +219,17 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
+  // What is read from a picture is marked whole. Before anything else looks at what was marked: the pointer
+  // let go, or a key that moves the end of it.
+  useEffect(() => {
+    document.addEventListener('pointerup', markWhole, true)
+    document.addEventListener('keyup', markWhole, true)
+    return () => {
+      document.removeEventListener('pointerup', markWhole, true)
+      document.removeEventListener('keyup', markWhole, true)
+    }
   }, [])
 
   // Arriving from the next page lands at the bottom of the previous one, as if the pages were continuous.
