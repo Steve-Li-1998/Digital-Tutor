@@ -1250,8 +1250,8 @@ export function App() {
           quote={quote}
           onQuote={quoteSelection}
           picker={settings && <ModelPicker settings={settings} onSelect={selectModel} onEffort={selectEffort} />}
-          cacheIndicator={activeCache && <CacheIndicator settings={activeCache} last={lastCache} />}
-          cacheNote={activeCache && <CacheNote settings={activeCache} last={lastCache} />}
+          cacheIndicator={activeCache && <CacheIndicator settings={activeCache} last={lastCache} whole={!segment?.enabled} />}
+          cacheNote={activeCache && <CacheNote settings={activeCache} last={lastCache} whole={!segment?.enabled} />}
         />
       </main>
       {settingsLayer}

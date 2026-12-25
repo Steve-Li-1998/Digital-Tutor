@@ -44,10 +44,11 @@ describe('cacheActivityAt', () => {
     expect(cacheActivityAt(4, trunk, {}, using, open)?.at).toBe('2026-12-13T10:31:00.000Z')
   })
 
-  it('finds on a page whose segment is gone only what was asked under it, and nothing on one explained after later ones', () => {
+  it('finds on a page whose segment is gone what was asked under it, or its explanation as lost, and nothing on one explained after later ones', () => {
     // The segment of pages 1 and 2 is gone: they were explained in a conversation that is not sent any more.
     const later = { enabled: true, every: 6, pages: 2, kept: [3, 4] }
-    expect(cacheActivityAt(2, trunk, {}, using, later)).toBeNull()
+    expect(cacheActivityAt(2, trunk, {}, using, later)).toMatchObject({ at: '2026-12-13T10:01:00.000Z', lost: true })
+    expect(cacheActivityAt(2, trunk, {}, { profile: 'Other', model: 'm9' }, later)).toBeNull()
     expect(cacheActivityAt(3, trunk, {}, using, later)?.at).toBe('2026-12-13T10:30:00.000Z')
     const answer = { id: 'a', role: 'assistant' as const, thinking: '', text: 'a', ...by, cache: at('2026-12-13T11:00:00.000Z', 5, 2) }
     expect(cacheActivityAt(2, trunk, { 2: [answer] }, using, later)).toEqual(at('2026-12-13T11:00:00.000Z', 5, 2))
@@ -81,6 +82,9 @@ describe('cacheStatus', () => {
   it('expires at the end of the retention time', () => {
     expect(cacheStatus(activity, '5m', t(5))).toEqual({ state: 'expired', activity })
     expect(cacheStatus(activity, '1h', t(5)).state).toBe('warm')
+  })
+  it('is expired at any time where the segment is gone', () => {
+    expect(cacheStatus({ ...activity, lost: true }, '1h', t(1)).state).toBe('expired')
   })
 })
 

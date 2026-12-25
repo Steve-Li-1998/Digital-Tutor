@@ -181,15 +181,17 @@ export const en: Dictionary = {
   '提示词缓存已开启，当前模型在这一页的位置还没有缓存。':
     'Prompt caching is on; the model in use has nothing cached at this page yet.',
   '缓存有效，约 {time}后过期。{tokens}': 'The cache is alive and expires in about {time}. {tokens}',
-  '缓存已过期，下次请求会把前面的内容按原价重新计费一次。{tokens}':
-    'The cache has expired: the next request is charged the full price once more for everything before it. {tokens}',
+  '缓存已失效，下次提问需要重新写入。{tokens}': 'Nothing is cached here any more: the next question has to write it again. {tokens}',
   '{minutes} 分 {seconds} 秒': '{minutes} min {seconds} s',
   '{days} 天 {hours} 小时': '{days}d {hours}h',
   '{hours} 小时 {minutes} 分': '{hours}h {minutes}m',
   '{minutes} 分': '{minutes}m',
-  '提示词缓存可能已过期（已空闲 {time}）。': 'Prompt cache may have expired (idle {time}).',
-  '提示词缓存可能已过期（已空闲 {time}），下次需要重新写入约 {tokens} tokens。':
-    'Prompt cache may have expired (idle {time}); the next request has to write about {tokens} tokens again.',
+  '这一页的提示词缓存已失效（已空闲 {time}），下次提问需要重新写入。':
+    'The prompt cache of this page is no longer valid (idle {time}); the next question has to write it again.',
+  '这一页的提示词缓存已失效（前面的页面有变动），下次提问需要重新写入。':
+    'The prompt cache of this page is no longer valid (a page before it changed); the next question has to write it again.',
+  '这一页的提示词缓存已失效（已空闲 {time}），下次提问需要重新写入约 {tokens} tokens。':
+    'The prompt cache of this page is no longer valid (idle {time}); the next question has to write about {tokens} tokens again.',
   '{seconds} 秒': '{seconds} s',
 
   // Images, links, code and diagrams.
@@ -391,15 +393,17 @@ export const de: Dictionary = {
   '提示词缓存已开启，当前模型在这一页的位置还没有缓存。':
     'Prompt-Caching ist aktiv; das verwendete Modell hat an dieser Seite noch nichts zwischengespeichert.',
   '缓存有效，约 {time}后过期。{tokens}': 'Der Cache ist gültig und läuft in etwa {time} ab. {tokens}',
-  '缓存已过期，下次请求会把前面的内容按原价重新计费一次。{tokens}':
-    'Der Cache ist abgelaufen: Bei der nächsten Anfrage wird der bisherige Inhalt einmal erneut zum vollen Preis berechnet. {tokens}',
+  '缓存已失效，下次提问需要重新写入。{tokens}': 'Hier ist nichts mehr im Cache: Die nächste Frage muss ihn neu schreiben. {tokens}',
   '{minutes} 分 {seconds} 秒': '{minutes} Min. {seconds} Sek.',
   '{days} 天 {hours} 小时': '{days} T. {hours} Std.',
   '{hours} 小时 {minutes} 分': '{hours} Std. {minutes} Min.',
   '{minutes} 分': '{minutes} Min.',
-  '提示词缓存可能已过期（已空闲 {time}）。': 'Der Prompt-Cache ist möglicherweise abgelaufen (seit {time} ungenutzt).',
-  '提示词缓存可能已过期（已空闲 {time}），下次需要重新写入约 {tokens} tokens。':
-    'Der Prompt-Cache ist möglicherweise abgelaufen (seit {time} ungenutzt); die nächste Anfrage muss etwa {tokens} Tokens neu schreiben.',
+  '这一页的提示词缓存已失效（已空闲 {time}），下次提问需要重新写入。':
+    'Der Prompt-Cache dieser Seite ist nicht mehr gültig (seit {time} ungenutzt); die nächste Frage muss ihn neu schreiben.',
+  '这一页的提示词缓存已失效（前面的页面有变动），下次提问需要重新写入。':
+    'Der Prompt-Cache dieser Seite ist nicht mehr gültig (eine Seite davor hat sich geändert); die nächste Frage muss ihn neu schreiben.',
+  '这一页的提示词缓存已失效（已空闲 {time}），下次提问需要重新写入约 {tokens} tokens。':
+    'Der Prompt-Cache dieser Seite ist nicht mehr gültig (seit {time} ungenutzt); die nächste Frage muss etwa {tokens} Tokens neu schreiben.',
   '{seconds} 秒': '{seconds} Sek.',
 
   // Images, links, code and diagrams.

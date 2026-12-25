@@ -8,6 +8,9 @@ export interface CacheUser {
   model: string
 }
 
+/** What was last sent from a page. `lost`: in a segment that is gone, so nothing of it is cached whatever the time. */
+export type CacheSeen = CacheActivity & { lost?: true }
+
 /**
  * The last time the cache was used on the way to `page`, by the model in use: what a question asked on this
  * page would find cached. Only the messages of this page's own line count, the explanation and the questions
@@ -17,7 +20,9 @@ export interface CacheUser {
  * it counts, as long as the page will be written into the same segment. A page that falls into a later segment
  * finds nothing cached: a segment is a conversation of its own. So is a page explained after later ones, and
  * what is sent for a page whose segment is gone: its explanation was written in a conversation that is not
- * sent any more, and only what was asked under it since can have left something in the cache.
+ * sent any more, and only what was asked under it since can have left something in the cache. Where nothing
+ * was, the explanation is given all the same, as `lost`: the reader is told that its cache is gone, and since when
+ * nothing was sent from here.
  */
 export function cacheActivityAt(
   page: number,
@@ -26,7 +31,7 @@ export function cacheActivityAt(
   using: CacheUser | null,
   segment: SegmentState | null = null,
   skipped: ReadonlySet<number> = new Set(),
-): CacheActivity | null {
+): CacheSeen | null {
   const explained = trunk.find((p) => p.page === page)
   const before = trunk.filter((p) => p.page < page)
   const cutUp = segment !== null && segment.enabled
@@ -39,6 +44,7 @@ export function cacheActivityAt(
     if (!c || !byThis(reply, using)) continue
     if (!last || c.at > last.at) last = c
   }
+  if (!last && gone && explained?.cache && byThis(explained, using)) return { ...explained.cache, lost: true }
   return last
 }
 
@@ -62,12 +68,13 @@ function byThis(reply: ReplyView, using: CacheUser | null): boolean {
 
 export type CacheStatus =
   | { state: 'none' }
-  | { state: 'expired'; activity: CacheActivity }
-  | { state: 'warm'; activity: CacheActivity; remainingMs: number; fraction: number }
+  | { state: 'expired'; activity: CacheSeen }
+  | { state: 'warm'; activity: CacheSeen; remainingMs: number; fraction: number }
 
 /** Whether the cached prefix is still alive at `now`, given the retention time in the settings. */
-export function cacheStatus(activity: CacheActivity | null, ttl: CacheTtl, now: number): CacheStatus {
+export function cacheStatus(activity: CacheSeen | null, ttl: CacheTtl, now: number): CacheStatus {
   if (!activity) return { state: 'none' }
+  if (activity.lost) return { state: 'expired', activity }
   const total = TTL_MS[ttl]
   const remainingMs = new Date(activity.at).getTime() + total - now
   if (!(remainingMs > 0)) return { state: 'expired', activity }
