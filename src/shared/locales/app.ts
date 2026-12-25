@@ -19,8 +19,10 @@ export const en: Dictionary = {
   // Notices
   '这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。':
     'These explanations were written by a newer version of Digital Tutor. To avoid damage they are read-only for now; update the app to go on.',
-  '这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后会让模型为已讲解的每一页各写一句概述（每页一次请求），旧版本的 Digital Tutor 不能再打开它。':
-    'These explanations are in the format of an earlier version and are read-only for now. Once converted to the new format they can be continued; the file as it was is kept in the folder "old" beside the records of the slides. After converting, the model is asked to write a short summary of every explained page (one request per page), and earlier versions of Digital Tutor can no longer open them.',
+  '这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里，旧版本的 Digital Tutor 不能再打开转换后的文件。':
+    'These explanations are in the format of an earlier version and are read-only for now. Once converted to the new format they can be continued; the file as it was is kept in the folder "old" beside the records of the slides, and earlier versions of Digital Tutor can no longer open the converted file.',
+  '有 {count} 页还没有概述，可以在转换时一起补上，也可以之后再补（每页一次请求）。补概述用的模型可以在下方更换。': ' {count} pages have no summary yet. They can be written while converting, or later (one request per page). The model that writes them can be changed below.',
+  '转换并用 {model} 补齐概述': 'Convert and write summaries with {model}',
   '这份讲解的格式太旧，无法转换，只能查看。': 'The format of these explanations is too old to be converted: they can only be viewed.',
   转换: 'Convert',
   '这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，这组配置现在不能用了。在它恢复之前，问答只能按关键词查找。':
@@ -126,8 +128,10 @@ export const de: Dictionary = {
   // Notices
   '这份讲解由更新版本的 Digital Tutor 写成。为避免损坏，目前为只读；更新应用后可以继续。':
     'Diese Erklärungen stammen aus einer neueren Version von Digital Tutor. Damit nichts beschädigt wird, sind sie vorerst schreibgeschützt; nach einem Update der App geht es weiter.',
-  '这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后会让模型为已讲解的每一页各写一句概述（每页一次请求），旧版本的 Digital Tutor 不能再打开它。':
-    'Diese Erklärungen haben das Format einer früheren Version und sind vorerst schreibgeschützt. Nach der Umwandlung in das neue Format können sie fortgesetzt werden; die Datei im bisherigen Zustand bleibt im Ordner „old“ bei den Aufzeichnungen zu den Folien erhalten. Nach der Umwandlung schreibt das Modell zu jeder erklärten Seite eine kurze Zusammenfassung (eine Anfrage pro Seite); frühere Versionen von Digital Tutor können sie dann nicht mehr öffnen.',
+  '这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里，旧版本的 Digital Tutor 不能再打开转换后的文件。':
+    'Diese Erklärungen haben das Format einer früheren Version und sind vorerst schreibgeschützt. Nach der Umwandlung in das neue Format können sie fortgesetzt werden; die Datei im bisherigen Zustand bleibt im Ordner „old“ bei den Aufzeichnungen zu den Folien erhalten, und frühere Versionen von Digital Tutor können die umgewandelte Datei nicht mehr öffnen.',
+  '有 {count} 页还没有概述，可以在转换时一起补上，也可以之后再补（每页一次请求）。补概述用的模型可以在下方更换。': ' {count} Seiten haben noch keine Zusammenfassung. Sie können bei der Umwandlung geschrieben werden oder später (eine Anfrage pro Seite). Das Modell dafür lässt sich unten wechseln.',
+  '转换并用 {model} 补齐概述': 'Umwandeln und Zusammenfassungen mit {model} schreiben',
   '这份讲解的格式太旧，无法转换，只能查看。': 'Das Format dieser Erklärungen ist zu alt, um umgewandelt zu werden: Sie können nur angezeigt werden.',
   转换: 'Umwandeln',
   '这份课件的问答是用配置“{profile}”的嵌入模型 {model} 建立索引的，这组配置现在不能用了。在它恢复之前，问答只能按关键词查找。':

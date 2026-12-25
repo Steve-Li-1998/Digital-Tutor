@@ -52,7 +52,7 @@ import { DEFAULT_LAYOUT, THUMBS_RANGE, fitLayout, type Layout } from './layout'
 import { PageLinkContext } from './pageLink'
 import type { QuoteItem } from './quote'
 import { setLocale, t } from './i18n'
-import { knowProfiles } from './modelNames'
+import { knowProfiles, useModelName } from './modelNames'
 import { loadPdf, pageToJpegBase64, type Pdf } from './pdf'
 
 export function App() {
@@ -215,6 +215,8 @@ export function App() {
   const numPages = pdf?.numPages ?? 0
   // Caching goes with the profile in use: each API has its own lifetimes.
   const activeProfile = settings?.profiles.find((p) => p.id === settings.activeProfileId)
+  // The model in use as the app names it elsewhere: by the name its API gives it, where that is known.
+  const activeModelName = useModelName(activeProfile?.name, activeProfile?.model) ?? activeProfile?.model ?? ''
   const activeCache = activeProfile?.cache
   // What a request from the page being read would find cached: it differs from page to page and from model to model.
   // The segment being filled, by which a page without an explanation is told to be in it or in a later one.
@@ -806,14 +808,17 @@ export function App() {
     setTranslatingAll(null)
   }
 
-  const convert = async (): Promise<void> => {
+  /** Converts a context of an earlier format. `summarize`: the pages that have no summary get theirs right away. */
+  const convert = async (summarize: boolean): Promise<void> => {
     const result = await window.tutor.convertDocument()
     if (!result.ok) {
       setGenError(t('转换没有成功，文件没有改动：{message}', { message: result.message }))
       return
     }
     applyState(result.value)
-    // No page of an earlier format has a summary of its own: they are written now, each in a request of its own.
+    // Left for later: a question on a page with pages before it that lack theirs asks for them, and so does the next page.
+    if (!summarize) return
+    // Each in a request of its own.
     const g = gen.current
     if (g.running) return
     g.running = true
@@ -943,8 +948,14 @@ export function App() {
             ? {
                 id: `older:${record}`,
                 kind: 'state' as const,
-                text: t('这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里。转换后会让模型为已讲解的每一页各写一句概述（每页一次请求），旧版本的 Digital Tutor 不能再打开它。'),
-                actions: [{ label: t('转换'), run: () => void convert() }],
+                // What the file would hold once converted is what is shown: the pages that would lack a summary are known.
+                text: t('这份讲解是旧版本的格式，目前为只读。转换成新格式后可以继续；转换前的文件会保留在课件记录目录的 old 文件夹里，旧版本的 Digital Tutor 不能再打开转换后的文件。') + (summariesOn && doc.summaries.lacking.length > 0 ? t('有 {count} 页还没有概述，可以在转换时一起补上，也可以之后再补（每页一次请求）。补概述用的模型可以在下方更换。', { count: doc.summaries.lacking.length }) : ''),
+                actions: [
+                  { label: t('转换'), run: () => void convert(false) },
+                  ...(summariesOn && doc.summaries.lacking.length > 0 && activeModelName
+                    ? [{ label: t('转换并用 {model} 补齐概述', { model: activeModelName }), run: () => void convert(true) }]
+                    : []),
+                ],
               }
             : { id: `older:${record}`, kind: 'state' as const, text: t('这份讲解的格式太旧，无法转换，只能查看。') },
         ]
