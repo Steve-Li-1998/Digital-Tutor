@@ -1290,9 +1290,12 @@ describe('Session', () => {
       const { session } = Session.open(pdf, config(every(10)))
       const client = fakeClient(['E1', 'S1', 'E3', 'S3', 'E2', 'S2', 'E4'], seen)
       expect(session.skipPage({ page: 2, skip: true, total: 20 }).ok).toBe(true)
-      await run(session, client, [1, 3, 2, 4])
       // Pages 1 and 3 are one segment, which began before page 2: it stays, and what it sent is as it was. Page 2
       // has a segment of its own; the next page of the first finds it there as screenshot and text, after page 3.
+      await run(session, client, [1, 3, 2])
+      // The page that will join counts with those the segment holds.
+      expect(session.segmentState().pages).toBe(3)
+      await run(session, client, [4])
       expect(pagesOf(pdf)).toEqual([[1, 3, [2], 4], [2]])
       expect(seen[6].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant', 'user'])
       expect(seen[6].messages.slice(0, 4)).toEqual(seen[3].messages.slice(0, 4))

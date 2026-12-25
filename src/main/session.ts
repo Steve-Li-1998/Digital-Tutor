@@ -1308,7 +1308,8 @@ export class Session {
   segmentState(): SegmentState {
     const { summary } = this.config()
     const kept = trunkReplies(this.lines).map((reply) => reply.meta.page ?? 0).filter((page) => this.holding(page).length > 0)
-    return { enabled: summary.enabled, every: summary.every, pages: summary.enabled ? (this.openSegment()?.pages.length ?? 0) : 0, kept: summary.enabled ? kept : [] }
+    const open = summary.enabled ? this.openSegment() : null
+    return { enabled: summary.enabled, every: summary.every, pages: open ? open.pages.length + this.missingFrom(open).length : 0, kept: summary.enabled ? kept : [] }
   }
 
   /**
