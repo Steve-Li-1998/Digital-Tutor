@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { StoreHeader, StoreInfo, StoreLine } from '../shared/types'
 import {
-  STORE_VERSION, Store, UPGRADES, archiveStore, canUpgrade, chainTo, fromLegacy, legacyPathFor, loadLegacy, loadStore, newLine, partsOf, storePathFor, threadOf, trunkReplies, upgradeStore,
+  STORE_VERSION, Store, UPGRADES, archiveStore, withDatabase, canUpgrade, chainTo, fromLegacy, legacyPathFor, loadLegacy, loadStore, newLine, partsOf, storePathFor, threadOf, trunkReplies, upgradeStore,
   type StoreRecord,
 } from './store'
 import { ready } from './files'
@@ -92,6 +92,33 @@ describe('the database', () => {
     expect(loaded.lines).toEqual([line])
     expect(loaded.heads).toEqual(new Map([[1, line.id]]))
     expect(JSON.stringify(loaded.lines[0].raw)).toBe(JSON.stringify(raw))
+  })
+
+  it('gives back all a line says of itself, each in a column of its own', () => {
+    const path = tmpDb()
+    const page = newLine(null, 'trunk', 3, { role: 'user', content: [] })
+    page.meta.parts = ['time', 'summaries', 'own']
+    const step = newLine(page.id, 'trunk', 3, { role: 'assistant', content: [] })
+    step.meta = { ...step.meta, api_type: 'openai-responses', by: { profile: 'P, with a comma', model: 'm' }, sent: '2026-01-01T10:00:00.000Z', step: true }
+    const reply = newLine(step.id, 'branch', 3, { role: 'assistant', content: [] })
+    reply.meta = { ...reply.meta, api_type: 'anthropic-messages', by: { profile: 'P', model: 'm', effort: 'high' } }
+    const note = newLine(reply.id, 'branch', 3, { role: 'user', content: 'broken off' })
+    note.meta = { ...note.meta, step: true, stopped: true, failed: 'why' }
+    const none = newLine(null, 'branch', null, { role: 'user', content: 'plain' })
+    none.meta.parts = []
+    const lines = [page, step, reply, note, none]
+    new Store(path).save(info, lines, new Map())
+    expect(loadStore(path).lines).toEqual(lines)
+    // What a line does not say is not there, rather than there and empty.
+    expect(loadStore(path).lines.map((l) => Object.keys(l.meta))).toEqual([
+      ['lane', 'page', 'parts'], ['lane', 'page', 'api_type', 'by', 'sent', 'step'], ['lane', 'page', 'api_type', 'by'], ['lane', 'page', 'step', 'stopped', 'failed'], ['lane', 'page', 'parts'],
+    ])
+    // The columns can be read without the app: which page, which model, when it was asked for.
+    const rows = withDatabase(path, (db) => db.prepare('SELECT lane, page, api_type, profile, model, effort, sent, step, stopped, failed, parts FROM lines ORDER BY pos').all())
+    expect(rows[0]).toMatchObject({ lane: 'trunk', page: 3, profile: null, parts: 'time,summaries,own', step: 0 })
+    expect(rows[2]).toMatchObject({ lane: 'branch', api_type: 'anthropic-messages', profile: 'P', model: 'm', effort: 'high', sent: null })
+    expect(rows[3]).toMatchObject({ step: 1, stopped: 1, failed: 'why' })
+    expect(rows[4]).toMatchObject({ page: null, parts: '' })
   })
 
   it('is empty where there is no file, and makes none by being asked', () => {

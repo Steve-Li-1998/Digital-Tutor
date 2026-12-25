@@ -2,11 +2,15 @@ import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSyn
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { apiTypeOf, type Lane, type PartKind, type StoreHead, type StoreSkips, type StoreHeader, type StoreInfo, type StoreLine, type StoreSegment } from '../shared/types'
+import { apiTypeOf, type Lane, type PartKind, type StoreEmbedder, type StoreHead, type StoreSkips, type StoreHeader, type StoreInfo, type StoreLine, type StoreSegment, type StoreVector } from '../shared/types'
 import { fileFor, ready } from './files'
 import { LEGACY_SUMMARY_INTRO, isTimeTag } from './config'
 
-/** The context file of a PDF: `context.db` in the folder kept for it. */
+/**
+ * The database of a PDF: `context.db` in the folder kept for it. It holds the context (what the PDF's
+ * explanations say of themselves, the messages, the segments), the vectors of the questions and answers, which
+ * a search by meaning goes by, and the translation of the pages, a table for each language.
+ */
 export function storePathFor(pdfPath: string): string {
   return fileFor(pdfPath, 'context.db')
 }
@@ -50,6 +54,8 @@ CREATE TABLE IF NOT EXISTS info (
   pdf_sha256 TEXT NOT NULL,
   pdf_pages INTEGER NOT NULL,
   created_at TEXT NOT NULL,
+  declined_profile_id TEXT,
+  declined_model TEXT,
   drop_stale_outside INTEGER NOT NULL DEFAULT 0,
   skipped TEXT NOT NULL DEFAULT '[]'
 );
@@ -58,7 +64,17 @@ CREATE TABLE IF NOT EXISTS lines (
   pos INTEGER NOT NULL,
   parent TEXT,
   at TEXT NOT NULL,
-  meta TEXT NOT NULL,
+  lane TEXT NOT NULL,
+  page INTEGER,
+  api_type TEXT,
+  profile TEXT,
+  model TEXT,
+  effort TEXT,
+  sent TEXT,
+  step INTEGER NOT NULL DEFAULT 0,
+  stopped INTEGER NOT NULL DEFAULT 0,
+  failed TEXT,
+  parts TEXT,
   raw TEXT NOT NULL,
   summary TEXT
 );
@@ -76,6 +92,20 @@ CREATE TABLE IF NOT EXISTS segments (
   closed INTEGER NOT NULL DEFAULT 0,
   drop_stale_thinking INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS vector_sets (
+  key TEXT PRIMARY KEY,
+  pos INTEGER NOT NULL,
+  profile_id TEXT NOT NULL,
+  profile TEXT NOT NULL,
+  model TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vectors (
+  line TEXT NOT NULL,
+  vector_set TEXT NOT NULL,
+  vector BLOB NOT NULL,
+  scale REAL NOT NULL,
+  PRIMARY KEY (line, vector_set)
+);
 CREATE TABLE IF NOT EXISTS segment_pages (
   segment TEXT NOT NULL,
   seq INTEGER NOT NULL,
@@ -85,10 +115,59 @@ CREATE TABLE IF NOT EXISTS segment_pages (
 );
 `
 
+/** What a line says of itself, as the columns of its row, in the order `META_COLUMNS` names them. */
+const META_COLUMNS = 'lane, page, api_type, profile, model, effort, sent, step, stopped, failed, parts'
+
+function metaValues(meta: StoreLine['meta']): Array<string | number | null> {
+  return [
+    meta.lane, meta.page, meta.api_type ?? null, meta.by?.profile ?? null, meta.by?.model ?? null, meta.by?.effort ?? null, meta.sent ?? null,
+    meta.step ? 1 : 0, meta.stopped ? 1 : 0, meta.failed ?? null,
+    // What each piece of the message is, in order, by its name.
+    meta.parts ? meta.parts.join(',') : null,
+  ]
+}
+
+function metaOf(r: Record<string, unknown>): StoreLine['meta'] {
+  const text = (name: string): string | undefined => (r[name] === null || r[name] === undefined ? undefined : String(r[name]))
+  const meta: StoreLine['meta'] = { lane: String(r['lane']) as Lane, page: r['page'] === null ? null : Number(r['page']) }
+  const api = apiTypeOf(text('api_type'))
+  if (api) meta.api_type = api
+  const profile = text('profile')
+  const model = text('model')
+  const effort = text('effort')
+  if (profile !== undefined && model !== undefined) meta.by = { profile, model, ...(effort ? { effort: effort as NonNullable<StoreLine['meta']['by']>['effort'] } : {}) }
+  const sent = text('sent')
+  if (sent) meta.sent = sent
+  if (Number(r['step']) === 1) meta.step = true
+  if (Number(r['stopped']) === 1) meta.stopped = true
+  const failed = text('failed')
+  if (failed !== undefined) meta.failed = failed
+  const parts = text('parts')
+  if (parts !== undefined) meta.parts = (parts ? parts.split(',') : []) as PartKind[]
+  return meta
+}
+
+/**
+ * Opens the database at `path` for one piece of work, making it when there is none, and closes it again. The
+ * file is open only while it is read or written: in between it can be moved or copied like any other.
+ */
+export function withDatabase<T>(path: string, work: (db: DatabaseSync) => T): T {
+  const db = new DatabaseSync(ready(path))
+  try {
+    // What is deleted is deleted for good: without this its bytes would stay in the file until they are written over.
+    db.exec('PRAGMA secure_delete = ON')
+    db.exec(SCHEMA)
+    return work(db)
+  } finally {
+    db.close()
+  }
+}
+
 /** What the database holds of a line, to tell what of it has changed since. The message itself is told by being the same object. */
 interface Known {
   pos: number
   parent: string | null
+  /** What the line says of itself, as its columns have it. */
   meta: string
   summary: string | null
   raw: unknown
@@ -97,29 +176,25 @@ interface Known {
 /**
  * The context of one PDF in its database: what describes it as a whole (one row), its messages in their order,
  * and where each page's thread ends. Read once; from then on what is in memory is written over it, and only
- * what differs is touched, so that a page's screenshot is written once and never again. The file is open only
- * while it is read or written: in between it can be moved or copied like any other.
+ * what differs is touched, so that a page's screenshot is written once and never again. The vectors of the
+ * lines are not its matter: they are written as they are worked out (see below). It only sees to it that none
+ * is left of a line that is gone.
  */
 export class Store {
   private known = new Map<string, Known>()
+  /** Whether the database holds a context: it can be there for a translation alone. */
+  hasInfo = false
 
   constructor(readonly path: string) {}
 
-  /** Opens the database for one piece of work, making it when there is none. */
   private use<T>(work: (db: DatabaseSync) => T): T {
-    const db = new DatabaseSync(ready(this.path))
-    try {
-      // What is deleted is deleted for good: without this its bytes would stay in the file until they are written over.
-      db.exec('PRAGMA secure_delete = ON')
-      db.exec(SCHEMA)
-      return work(db)
-    } finally {
-      db.close()
-    }
+    return withDatabase(this.path, work)
   }
 
   load(): LoadedStore {
-    return this.use((db) => this.read(db))
+    const loaded = this.use((db) => this.read(db))
+    this.hasInfo = loaded.info !== null
+    return loaded
   }
 
   private read(db: DatabaseSync): LoadedStore {
@@ -135,15 +210,16 @@ export class Store {
       : null
     const lines: StoreLine[] = []
     this.known = new Map()
-    for (const r of db.prepare('SELECT id, pos, parent, at, meta, raw, summary FROM lines ORDER BY pos').all() as Array<Record<string, unknown>>) {
-      const meta = String(r['meta'])
+    for (const r of db.prepare(`SELECT id, pos, parent, at, ${META_COLUMNS}, raw, summary FROM lines ORDER BY pos`).all() as Array<Record<string, unknown>>) {
       const line: StoreLine = {
         id: String(r['id']),
         parent: r['parent'] === null ? null : String(r['parent']),
         at: String(r['at']),
-        meta: JSON.parse(meta) as StoreLine['meta'],
+        meta: metaOf(r),
         raw: JSON.parse(String(r['raw'])) as unknown,
       }
+      // As the columns say it: what of it changes later is told by comparing with this.
+      const meta = JSON.stringify(metaValues(line.meta))
       const summary = r['summary'] === null ? null : String(r['summary'])
       if (summary !== null) line.summary = summary
       this.known.set(line.id, { pos: Number(r['pos']), parent: line.parent, meta, summary, raw: line.raw })
@@ -171,6 +247,7 @@ export class Store {
    */
   save(info: StoreInfo, lines: readonly StoreLine[], heads: ReadonlyMap<number, string>, segments: readonly StoreSegment[] = []): void {
     this.known = this.use((db) => this.write(db, info, lines, heads, segments))
+    this.hasInfo = true
   }
 
   private write(db: DatabaseSync, info: StoreInfo, lines: readonly StoreLine[], heads: ReadonlyMap<number, string>, segments: readonly StoreSegment[]): Map<string, Known> {
@@ -184,22 +261,26 @@ export class Store {
              created_at = excluded.created_at, drop_stale_outside = excluded.drop_stale_outside, skipped = excluded.skipped`,
         )
         .run(info.version, info.pdf.sha256, info.pdf.pages, info.createdAt, info.dropStaleOutside ? 1 : 0, JSON.stringify([...info.skipped].sort((a, b) => a - b)))
-      const insert = db.prepare('INSERT INTO lines (id, pos, parent, at, meta, raw, summary) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      const update = db.prepare('UPDATE lines SET pos = ?, parent = ?, meta = ?, summary = ? WHERE id = ?')
+      const columns = META_COLUMNS.split(', ')
+      const insert = db.prepare(`INSERT INTO lines (id, pos, parent, at, ${META_COLUMNS}, raw, summary) VALUES (?, ?, ?, ?, ${columns.map(() => '?').join(', ')}, ?, ?)`)
+      const update = db.prepare(`UPDATE lines SET pos = ?, parent = ?, ${columns.map((name) => `${name} = ?`).join(', ')}, summary = ? WHERE id = ?`)
       const rewrite = db.prepare('UPDATE lines SET raw = ? WHERE id = ?')
       const remove = db.prepare('DELETE FROM lines WHERE id = ?')
       lines.forEach((line, pos) => {
-        const meta = JSON.stringify(line.meta)
+        const values = metaValues(line.meta)
+        const meta = JSON.stringify(values)
         const summary = line.summary ?? null
         const known = this.known.get(line.id)
-        if (!known) insert.run(line.id, pos, line.parent, line.at, meta, JSON.stringify(line.raw ?? null), summary)
+        if (!known) insert.run(line.id, pos, line.parent, line.at, ...values, JSON.stringify(line.raw ?? null), summary)
         else {
-          if (known.pos !== pos || known.parent !== line.parent || known.meta !== meta || known.summary !== summary) update.run(pos, line.parent, meta, summary, line.id)
+          if (known.pos !== pos || known.parent !== line.parent || known.meta !== meta || known.summary !== summary) update.run(pos, line.parent, ...values, summary, line.id)
           if (known.raw !== line.raw) rewrite.run(JSON.stringify(line.raw ?? null), line.id)
         }
         next.set(line.id, { pos, parent: line.parent, meta, summary, raw: line.raw })
       })
       for (const id of this.known.keys()) if (!next.has(id)) remove.run(id)
+      // A vector goes with the line it was made from.
+      db.exec('DELETE FROM vectors WHERE line NOT IN (SELECT id FROM lines)')
       db.exec('DELETE FROM heads')
       const head = db.prepare('INSERT INTO heads (page, leaf) VALUES (?, ?)')
       for (const [page, leaf] of heads) head.run(page, leaf)
@@ -219,6 +300,74 @@ export class Store {
     }
     return next
   }
+}
+
+// ---- vectors ----
+
+/** What a database holds of vectors: the embedding models there are sets of, the one the reader did not want, and the vectors. */
+export interface StoredVectors {
+  embedders: StoreEmbedder[]
+  declined: { profileId: string; model: string } | null
+  vectors: StoreVector[]
+}
+
+/** The vectors of a PDF's questions and answers: one row for each, by the line it was made from and the key of its set. */
+export function loadVectors(path: string): StoredVectors {
+  if (!existsSync(path)) return { embedders: [], declined: null, vectors: [] }
+  return withDatabase(path, (db) => {
+    const embedders = (db.prepare('SELECT key, profile_id, profile, model FROM vector_sets ORDER BY pos').all() as Array<Record<string, unknown>>).map(
+      (r): StoreEmbedder => ({ key: String(r['key']), profileId: String(r['profile_id']), profile: String(r['profile']), model: String(r['model']) }),
+    )
+    const row = db.prepare('SELECT declined_profile_id, declined_model FROM info WHERE id = 1').get() as Record<string, unknown> | undefined
+    const declined = row && row['declined_profile_id'] !== null && row['declined_model'] !== null ? { profileId: String(row['declined_profile_id']), model: String(row['declined_model']) } : null
+    const vectors = (db.prepare('SELECT v.line, v.vector_set, v.vector, v.scale FROM vectors v JOIN lines l ON l.id = v.line ORDER BY l.pos, v.vector_set').all() as Array<Record<string, unknown>>).map(
+      (r): StoreVector => ({ type: 'vector', of: String(r['line']), set: String(r['vector_set']), vector: Buffer.from(r['vector'] as Uint8Array).toString('base64'), scale: Number(r['scale']) }),
+    )
+    return { embedders, declined, vectors }
+  })
+}
+
+/**
+ * Notes which sets of vectors a PDF has, and the embedding model the reader did not want one of. Throws when
+ * the PDF has no context yet: there is nothing to have vectors of.
+ */
+export function saveVectorSets(path: string, embedders: readonly StoreEmbedder[], declined: { profileId: string; model: string } | null): void {
+  if (!existsSync(path)) throw new Error('These slides have no explanations yet.')
+  withDatabase(path, (db) => {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const done = db.prepare('UPDATE info SET declined_profile_id = ?, declined_model = ? WHERE id = 1').run(declined?.profileId ?? null, declined?.model ?? null)
+      if (Number(done.changes) === 0) throw new Error('These slides have no explanations yet.')
+      db.exec('DELETE FROM vector_sets')
+      const add = db.prepare('INSERT INTO vector_sets (key, pos, profile_id, profile, model) VALUES (?, ?, ?, ?, ?)')
+      embedders.forEach((e, pos) => add.run(e.key, pos, e.profileId, e.profile, e.model))
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  })
+}
+
+/** Keeps vectors, each by the line it was made from. One whose line is gone is not kept. */
+export function addVectors(path: string, records: readonly StoreVector[]): void {
+  withDatabase(path, (db) => {
+    const add = db.prepare('INSERT OR REPLACE INTO vectors (line, vector_set, vector, scale) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM lines WHERE id = ?)')
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      for (const record of records) add.run(record.of, record.set, Buffer.from(record.vector, 'base64'), record.scale, record.of)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  })
+}
+
+/** Gives up the vectors of one set. */
+export function dropVectors(path: string, set: string): void {
+  if (!existsSync(path)) return
+  withDatabase(path, (db) => void db.prepare('DELETE FROM vectors WHERE vector_set = ?').run(set))
 }
 
 /** Reads the context of a PDF. Empty when there is none. */
@@ -331,12 +480,15 @@ function upgradeRecords(records: StoreRecord[], from: number, upgrades = UPGRADE
 /**
  * Brings the context of a PDF from a file of lines to the database this app writes. The file as it was goes to
  * the folder `old` beside it, as `context.v3.jsonl`. Returns whether it was converted; throws when that does
- * not work, and the file is then as it was and there is no database.
+ * not work, and the file is then as it was and the database holds no context.
  */
 export function upgradeStore(pdfPath: string, upgrades = UPGRADES): boolean {
   const from = legacyPathFor(pdfPath)
   const to = storePathFor(pdfPath)
-  if (!existsSync(from) || existsSync(to)) return false
+  if (!existsSync(from)) return false
+  // A database can be there already, holding translations and no context. One with a context is not written over.
+  const made = !existsSync(to)
+  if (!made && loadStore(to).info) return false
   const read = recordsOf(from)
   const version = (read as unknown[]).find(isHeader)?.version
   if (version === undefined || !canUpgrade(version, upgrades)) return false
@@ -344,13 +496,11 @@ export function upgradeStore(pdfPath: string, upgrades = UPGRADES): boolean {
   if (!records.some(isHeader)) throw new Error('The upgrade lost the header.')
   const converted = fromLegacy(parseLegacy(records))
   if (!converted.info) throw new Error('The upgrade lost the header.')
-  // Made under another name first: a database that is there is a whole one.
-  const temp = `${to}.tmp`
-  rmSync(temp, { force: true })
   try {
-    new Store(temp).save(converted.info, converted.lines, converted.heads, converted.segments)
+    // In one step: the database holds all of the context or nothing of it.
+    new Store(to).save(converted.info, converted.lines, converted.heads, converted.segments)
   } catch (error) {
-    rmSync(temp, { force: true })
+    if (made) rmSync(to, { force: true })
     throw error
   }
   // Copied, not moved: at no moment is there no file in its place.
@@ -358,7 +508,6 @@ export function upgradeStore(pdfPath: string, upgrades = UPGRADES): boolean {
   mkdirSync(folder, { recursive: true })
   const kept = join(folder, `context.v${version}.jsonl`)
   copyFileSync(from, existsSync(kept) ? join(folder, `context.v${version}.${stamp()}.jsonl`) : kept, constants.COPYFILE_EXCL)
-  renameSync(temp, to)
   writeStub(pdfPath, converted.info)
   return true
 }

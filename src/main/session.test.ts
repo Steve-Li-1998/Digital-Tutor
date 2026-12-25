@@ -9,9 +9,9 @@ import { anthropicBackend, unusable, type Backend } from './backend'
 import { Session, type ApproveNotes, type Lookup, type RunConfig } from './session'
 import type { Embedder } from './embeddings'
 import { notesPathFor } from './notes'
-import { fileFor, ready } from './files'
+import { ready } from './files'
 import { Stopped } from './replies'
-import { STORE_VERSION, Store, legacyPathFor, loadStore, storePathFor } from './store'
+import { STORE_VERSION, Store, legacyPathFor, loadStore, loadVectors, storePathFor } from './store'
 
 interface SeenRequest {
   cache_control?: { type: string; ttl?: string }
@@ -176,6 +176,9 @@ describe('Session', () => {
     // As format 3 had it: a file of lines, the reply names its API by the earlier name, and no message says what its pieces are.
     const pdf = tmpPdf()
     const old = legacyContext(pdf, 3)
+    // Vectors had a file of their own then.
+    const vectors = join(dirname(legacyPathFor(pdf)), 'embeddings.jsonl')
+    writeFileSync(vectors, [{ type: 'header', version: 1, embedders: [{ key: 'e1', profileId: 'one', profile: 'One', model: 'embed-a' }] }, { type: 'vector', of: 'a1', set: 'e1', vector: 'fwA=', scale: 0.01 }].map((r) => JSON.stringify(r) + '\n').join(''))
     const opened = Session.open(pdf, config())
     expect(opened.result.state).toMatchObject({ status: 'older', convertible: true, trunk: [{ text: 'E1' }] })
     // Nothing is written to it, and nothing was converted by opening it.
@@ -192,6 +195,10 @@ describe('Session', () => {
       ['u1', null, 'trunk', undefined, ['time', 'own', 'own']],
       ['a1', 'u1', 'trunk', 'anthropic-messages', undefined],
     ])
+    // The vectors are in the database with them, and their file is kept beside the other.
+    expect(loadVectors(storePathFor(pdf))).toEqual({ embedders: [{ key: 'e1', profileId: 'one', profile: 'One', model: 'embed-a' }], declined: null, vectors: [{ type: 'vector', of: 'a1', set: 'e1', vector: 'fwA=', scale: 0.01 }] })
+    expect(existsSync(vectors)).toBe(false)
+    expect(readdirSync(join(dirname(legacyPathFor(pdf)), 'old'))).toHaveLength(2)
     await opened.session.generatePage(fakeClient(['E2'], []), page(2), noEmit)
     expect(Session.open(pdf, config()).result.state.trunk.map((p) => p.text)).toEqual(['E1', 'E2'])
   })
@@ -1569,10 +1576,11 @@ describe('Session', () => {
       current,
       open: (profileId) => open[profileId] ?? null,
     })
-    const vectorPath = (pdf: string): string => fileFor(pdf, 'embeddings.jsonl')
-    /** The lines of the file of vectors; none when there is no such file. */
-    const records = (pdf: string): Array<{ type?: string; of?: string; set?: string; embedders?: unknown; declined?: unknown }> =>
-      existsSync(vectorPath(pdf)) ? readFileSync(vectorPath(pdf), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+    /** What the database holds of vectors: first which sets there are, then every vector. */
+    const records = (pdf: string): Array<{ type?: string; of?: string; set?: string; embedders?: unknown; declined?: unknown }> => {
+      const { embedders, declined, vectors } = loadVectors(storePathFor(pdf))
+      return [{ type: 'header', embedders, declined: declined ?? undefined }, ...vectors]
+    }
     const vectorsIn = (pdf: string, set: string): number => records(pdf).filter((r) => r.type === 'vector' && r.set === set).length
 
     it('lets the model read what was asked under another page', async () => {
@@ -1602,7 +1610,7 @@ describe('Session', () => {
       expect(lastResult(seen[1]).content).toBe(
         'Found 1 place, the most relevant first. Only the beginnings are shown; to read one in full, use page, offset and length.\n\n1. Page 2, position 0, length 76\n   Q: What is momentum?\n   A: Momentum keeps part of the last step.',
       )
-      expect(existsSync(vectorPath(pdf))).toBe(false)
+      expect(records(pdf)).toEqual([{ type: 'header', embedders: [], declined: undefined }])
     })
 
     it('works out the vectors after an answer, and finds by them', async () => {
@@ -1610,11 +1618,11 @@ describe('Session', () => {
       const { session, pdf } = await asked({ lookup: lookup({ one: model(sent) }) })
       await vi.waitFor(() => expect(sent.flat()).toHaveLength(2))
       expect(sent.flat()).toEqual(['Q: What is a gradient?\n\nA: The gradient points uphill.', 'Q: What is momentum?\n\nA: Momentum keeps part of the last step.'])
-      // They stand in a file of their own, whose first line says which model they are of.
-      expect(records(pdf)[0]).toEqual({ type: 'header', version: 1, embedders: [{ key: 'e1', profileId: 'one', profile: 'One', model: 'embed-a' }] })
+      // They stand in the database, in a table of their own, which says which model they are of.
+      expect(records(pdf)[0]).toEqual({ type: 'header', embedders: [{ key: 'e1', profileId: 'one', profile: 'One', model: 'embed-a' }], declined: undefined })
       expect(records(pdf).filter((r) => r.type === 'vector').map((r) => r.set)).toEqual(['e1', 'e1'])
-      // The context file knows nothing of them.
-      expect(readFileSync(storePathFor(pdf), 'utf8')).not.toMatch(/embedder|"vector"/)
+      // No message knows anything of them.
+      expect(JSON.stringify(loadStore(storePathFor(pdf)).lines)).not.toMatch(/embedder|"vector"/)
 
       const seen: SeenRequest[] = []
       await session.ask(fakeClient([{ use: 'page_questions', input: { query: 'gradient, mostly' } }, 'A'], seen), { page: 2, questions: [q('Q')] }, noEmit)
@@ -1752,15 +1760,15 @@ describe('Session', () => {
       expect(vectorsIn(pdf, 'e1')).toBeGreaterThan(0)
     })
 
-    it('gives up the vectors of what is deleted, and leaves the context file alone for vectors', async () => {
+    it('gives up the vectors of what is deleted, and leaves the messages alone for vectors', async () => {
       const sent: string[][] = []
       const { session, pdf } = await asked({ lookup: lookup({ one: model(sent) }) })
       await vi.waitFor(() => expect(vectorsIn(pdf, 'e1')).toBe(2))
-      // Working out vectors writes nothing to the context: it holds the messages and nothing else.
+      // Working out vectors changes nothing of the context: the messages are as they were.
       await session.ask(fakeClient(['A third answer.'], []), { page: 2, questions: [q('Q3')] }, noEmit)
-      const context = readFileSync(storePathFor(pdf))
+      const context = loadStore(storePathFor(pdf))
       await vi.waitFor(() => expect(vectorsIn(pdf, 'e1')).toBe(3))
-      expect(readFileSync(storePathFor(pdf)).equals(context)).toBe(true)
+      expect(loadStore(storePathFor(pdf))).toEqual(context)
 
       const question = session.state().branches[1][0]
       expect(session.deleteQuestion({ page: 1, questionId: question.id }).ok).toBe(true)

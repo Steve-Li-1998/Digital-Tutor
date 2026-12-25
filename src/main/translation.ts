@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import type { DatabaseSync } from 'node:sqlite'
 import type { LayoutBlock, PageLayout } from '../shared/layout'
 import { FORMER_LOCALES } from '../shared/i18n'
 import { fileFor, ready } from './files'
@@ -7,35 +8,93 @@ import { layoutIn } from './mineru'
 import type { TranslationState } from '../shared/types'
 import type { Backend } from './backend'
 import { readReply } from './replies'
-import { newLine } from './store'
+import { archiveStore, newLine, storePathFor, withDatabase } from './store'
 import type { CacheSettings, Effort, ReplyUsage } from '../shared/types'
 
-// The translation of a PDF. Two files in the folder kept for the PDF hold it. One is what MinerU's analysis gave, kept as it
-// came (the archive from its service): where the text sits is read out of it
-// whenever it is needed, so nothing of the analysis is lost and a better reading needs no new analysis. The
-// other holds, page by page, what each block says in the reader's language. Neither is part of what the
-// model is sent with the explanations: a translation is asked for in a request of its own.
+// The translation of a PDF. One file in the folder kept for the PDF is what MinerU's analysis gave, kept as it
+// came (the archive from its service): where the text sits is read out of it whenever it is needed, so nothing
+// of the analysis is lost and a better reading needs no new analysis. What each block says in the reader's
+// language is in the PDF's database, page by page, in a table for each language: so going from one language to
+// another and back loses nothing. Neither is part of what the model is sent with the explanations: a
+// translation is asked for in a request of its own.
 
 /**
- * The pages of a PDF translated into one language: `translation.zh-Hans.json`, say, in the folder kept for it. Each
- * language has a file of its own, so going from one to another and back loses nothing.
+ * Where the pages translated into one language were kept before the database: `translation.zh-Hans.json`, say,
+ * in the folder kept for the PDF. Such a file is taken into the database when its language is next asked for.
  */
-export function translationPathFor(pdfPath: string, locale: string): string {
+export function legacyTranslationPathFor(pdfPath: string, locale: string): string {
   return fileFor(pdfPath, `translation.${locale}.json`)
 }
 
 /**
- * The file that holds the translation into `locale` now: the one named for it, or else one named as the
- * language was called before. Such a one is read as it is, and takes its new name when it is next written.
+ * The table that holds the pages translated into one language: `translation-zh-Hans`, say. The language is
+ * part of a name here, so it is taken only when it is made of what the codes of languages are made of.
  */
-function translationHeld(pdfPath: string, locale: string): string {
-  const path = translationPathFor(pdfPath, locale)
-  if (existsSync(path)) return path
-  for (const [former, now] of Object.entries(FORMER_LOCALES)) {
-    const old = translationPathFor(pdfPath, former)
-    if (now === locale && existsSync(old)) return old
+export function translationTable(locale: string): string {
+  if (!/^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(locale)) throw new Error(`Not the code of a language: ${locale}`)
+  return `"translation-${locale}"`
+}
+
+/**
+ * The table of a language, made when there is none. A translated page is a row that says which model translated
+ * it and what its blocks said then (`block` is empty there), and a row for every block with its translation.
+ * A page without text is the first of these alone: translated, with nothing to say.
+ */
+function ensureTable(db: DatabaseSync, locale: string): string {
+  const table = translationTable(locale)
+  db.exec(`CREATE TABLE IF NOT EXISTS ${table} (page INTEGER NOT NULL, block TEXT NOT NULL DEFAULT '', text TEXT, model TEXT, of TEXT, PRIMARY KEY (page, block))`)
+  return table
+}
+
+/** Writes a translated page in place of what the table holds of that page. Inside a step of the database's that is begun already. */
+function writePage(db: DatabaseSync, table: string, page: number, translated: TranslatedPage): void {
+  db.prepare(`DELETE FROM ${table} WHERE page = ?`).run(page)
+  db.prepare(`INSERT INTO ${table} (page, block, model, of) VALUES (?, '', ?, ?)`).run(page, translated.model, translated.of)
+  const add = db.prepare(`INSERT INTO ${table} (page, block, text) VALUES (?, ?, ?)`)
+  for (const [block, text] of Object.entries(translated.blocks)) if (block) add.run(page, block, text)
+}
+
+/** Runs `work` so that the database takes all of what it writes or nothing. */
+function inOneStep(db: DatabaseSync, work: () => void): void {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    work()
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
   }
-  return path
+}
+
+/**
+ * Takes what a file from before the database holds of a language into the database, and moves the file to the
+ * folder `old` beside it: the one named for the language, or one named as the language was called before.
+ * A page the database has already is left as it is.
+ */
+function takeLegacy(pdfPath: string, locale: string): void {
+  const names = [locale, ...Object.entries(FORMER_LOCALES).flatMap(([former, now]) => (now === locale ? [former] : []))]
+  for (const name of names) {
+    const path = legacyTranslationPathFor(pdfPath, name)
+    if (!existsSync(path)) continue
+    let pages: Record<string, TranslatedPage> = {}
+    try {
+      const file = JSON.parse(readFileSync(path, 'utf8')) as { version?: unknown; pages?: unknown }
+      if (file.version === 1 && typeof file.pages === 'object' && file.pages !== null) pages = file.pages as Record<string, TranslatedPage>
+    } catch {
+      // Damaged: nothing of it is taken.
+    }
+    withDatabase(storePathFor(pdfPath), (db) => {
+      const table = ensureTable(db, locale)
+      const there = db.prepare(`SELECT 1 FROM ${table} WHERE page = ? AND block = ''`)
+      inOneStep(db, () => {
+        for (const [page, translated] of Object.entries(pages)) {
+          if (!Number.isInteger(Number(page)) || typeof translated?.of !== 'string' || typeof translated.blocks !== 'object' || translated.blocks === null) continue
+          if (!there.get(Number(page))) writePage(db, table, Number(page), { model: String(translated.model ?? ''), of: translated.of, blocks: translated.blocks })
+        }
+      })
+    })
+    archiveStore(path)
+  }
 }
 
 /** MinerU's analysis of a PDF: `mineru.zip` in the folder kept for it, the archive as the service gave it. */
@@ -68,26 +127,27 @@ interface TranslatedPage {
   blocks: Record<string, string>
 }
 
-interface TranslationFile {
-  version: 1
-  /** By page number. */
-  pages: Record<string, TranslatedPage>
-}
-
 /** Stands for what a page's blocks say, not for where they are: only another text makes a translation stale. */
 const fingerprint = (page: PageLayout | undefined): string =>
   createHash('sha256').update(JSON.stringify((page?.blocks ?? []).map((block) => [block.id, block.kind, block.text]))).digest('hex').slice(0, 16)
 
-function read(path: string): TranslationFile {
-  if (existsSync(path)) {
-    try {
-      const file = JSON.parse(readFileSync(path, 'utf8')) as TranslationFile
-      if (file.version === 1 && typeof file.pages === 'object' && file.pages !== null) return file
-    } catch {
-      // Damaged: begun anew.
+/** The pages translated into one language, by page number. Empty when there are none. */
+function read(pdfPath: string, locale: string): Record<number, TranslatedPage> {
+  takeLegacy(pdfPath, locale)
+  const path = storePathFor(pdfPath)
+  if (!existsSync(path)) return {}
+  return withDatabase(path, (db) => {
+    const pages: Record<number, TranslatedPage> = {}
+    // Asked of a database that has no table of this language yet: none is made for the asking.
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(`translation-${locale}`)) return pages
+    // A page's own row comes before those of its blocks: `block` is empty there.
+    for (const r of db.prepare(`SELECT page, block, text, model, of FROM ${translationTable(locale)} ORDER BY page, block`).all() as Array<Record<string, unknown>>) {
+      const page = Number(r['page'])
+      if (r['block'] === '') pages[page] = { model: String(r['model'] ?? ''), of: String(r['of'] ?? ''), blocks: {} }
+      else if (pages[page]) pages[page].blocks[String(r['block'])] = String(r['text'] ?? '')
     }
-  }
-  return { version: 1, pages: {} }
+    return pages
+  })
 }
 
 /**
@@ -98,20 +158,19 @@ export function translationState(pdfPath: string, locale: string): TranslationSt
   const layout = layoutFor(pdfPath)
   if (!layout) return { layout: null, pages: {} }
   const pages: TranslationState['pages'] = {}
-  for (const [page, translated] of Object.entries(read(translationHeld(pdfPath, locale)).pages)) {
-    if (translated?.of === fingerprint(layout[Number(page) - 1])) pages[Number(page)] = translated.blocks
+  for (const [page, translated] of Object.entries(read(pdfPath, locale))) {
+    if (translated.of === fingerprint(layout[Number(page) - 1])) pages[Number(page)] = translated.blocks
   }
   return { layout, pages }
 }
 
 function savePage(pdfPath: string, locale: string, page: number, translated: TranslatedPage): void {
-  const path = translationPathFor(pdfPath, locale)
-  const held = translationHeld(pdfPath, locale)
-  // Named as the language was called before: renamed, so the PDF never has its translation in two files.
-  if (held !== path) renameSync(held, path)
-  const file = read(path)
-  file.pages[String(page)] = translated
-  writeFileSync(ready(path), JSON.stringify(file))
+  // What a file from before held of this language is in the table first: the page then takes the place of its own.
+  takeLegacy(pdfPath, locale)
+  withDatabase(storePathFor(pdfPath), (db) => {
+    const table = ensureTable(db, locale)
+    inOneStep(db, () => writePage(db, table, page, translated))
+  })
 }
 
 /** What is asked about one page: the blocks, numbered from 1 so the answer need not repeat their ids. */
@@ -154,7 +213,7 @@ export interface TranslateArgs {
   imageBase64: string
   /** The prompt to translate with, the language already written into it. */
   prompt: string
-  /** Which language's file the translation goes to: `zh`, `en`, … */
+  /** Which language's table the translation goes to: `zh-Hans`, `en`, … */
   locale: string
   model: string
   effort: Effort | null

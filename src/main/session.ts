@@ -22,7 +22,7 @@ import { urlKey } from '../shared/citations'
 import { formatHits, formatPage, sourcesIn, type SearchHit } from './sources'
 import { MAX_NOTES_READ, NotesTooLong, mergeSave, notesPathFor, readNotes, writeNotes } from './notes'
 import { appendTo, applyPatch } from './notesPatch'
-import { VECTOR_FILE, VectorFile, Vectors, byEmbeddings, embedMissing, type Embedder, type VectorPlace } from './embeddings'
+import { LEGACY_VECTOR_FILE, VectorFile, Vectors, byEmbeddings, embedMissing, importVectorFile, type Embedder, type VectorPlace } from './embeddings'
 import { fileFor } from './files'
 import { SIFT_FACTOR, askedPages, byKeywords, find, formatFound, formatRead, limitOf, sift, unitsOf, type AskOnce, type Unit } from './qa'
 import {
@@ -201,7 +201,7 @@ export class Session {
     return notesPathFor(this.pdfPath)
   }
 
-  /** The vectors of this document's questions and answers, in their file beside the context file. Read whenever the context file is. */
+  /** The vectors of this document's questions and answers, in a table of the database. Read whenever the context is. */
   private vectorFile!: VectorFile
   /** Settles when the vectors being worked out are there. */
   private indexing: Promise<unknown> = Promise.resolve()
@@ -274,11 +274,7 @@ export class Session {
 
   /** Vectors go with the lines they were made from: those whose lines were deleted are given up. */
   private pruneVectors(): void {
-    try {
-      this.vectorFile.prune(new Set(this.lines.map((line) => line.id)))
-    } catch {
-      // They stand for nothing and are never found; the next time the file is written they go.
-    }
+    this.vectorFile.prune(new Set(this.lines.map((line) => line.id)))
   }
 
   /**
@@ -342,7 +338,7 @@ export class Session {
   }
 
   private unwritten(error: unknown): { ok: false; code: 'error'; message: string } {
-    return { ok: false, code: 'error', message: t('没能写入课件的向量文件：{detail}', { detail: error instanceof Error ? error.message : String(error) }) }
+    return { ok: false, code: 'error', message: t('没能写入课件的向量：{detail}', { detail: error instanceof Error ? error.message : String(error) }) }
   }
 
   /**
@@ -466,12 +462,14 @@ export class Session {
 
   private load(): void {
     this.store = null
-    this.vectorFile = new VectorFile(fileFor(this.pdfPath, VECTOR_FILE))
+    this.vectorFile = new VectorFile(this.storePath)
     let loaded: LoadedStore = emptyStore()
     if (existsSync(this.storePath)) {
       this.store = new Store(this.storePath)
       loaded = this.store.load()
-    } else {
+    }
+    // A database can be there without a context: it holds the translation of a PDF nothing was explained of yet.
+    if (!loaded.info) {
       // From before the database: shown as it is, and written nowhere until the reader has it converted.
       const legacy = loadLegacy(legacyPathFor(this.pdfPath))
       if (legacy.header && legacy.header.version < DB_SINCE) {
@@ -505,20 +503,24 @@ export class Session {
     if (!this.info) return
     if (this.closed || this.readonly) throw new Error(t('这份讲解是只读的。'))
     this.info.skipped = [...this.skipped].sort((a, b) => a - b)
-    if (this.store) return this.store.save(this.info, this.lines, this.heads, this.segments)
-    const store = new Store(this.storePath)
-    try {
-      store.save(this.info, this.lines, this.heads, this.segments)
-    } catch (error) {
-      // Nothing is left behind of a database that could not be begun. Something else may stand in its place.
+    const began = !this.store?.hasInfo
+    if (this.store) this.store.save(this.info, this.lines, this.heads, this.segments)
+    else {
+      const store = new Store(this.storePath)
       try {
-        rmSync(this.storePath, { force: true })
-      } catch {
-        // Not a file of ours.
+        store.save(this.info, this.lines, this.heads, this.segments)
+      } catch (error) {
+        // Nothing is left behind of a database that could not be begun. Something else may stand in its place.
+        try {
+          rmSync(this.storePath, { force: true })
+        } catch {
+          // Not a file of ours.
+        }
+        throw error
       }
-      throw error
+      this.store = store
     }
-    this.store = store
+    if (!began) return
     try {
       writeStub(this.pdfPath, this.info)
     } catch {
@@ -696,7 +698,8 @@ export class Session {
    * file as it was is kept in a folder beside it. Throws when it cannot be done: the file is as it was then.
    */
   convert(): DocState {
-    if (this.status === 'older') upgradeStore(this.pdfPath)
+    // What was asked had its vectors in a file of their own then: they are taken along.
+    if (this.status === 'older' && upgradeStore(this.pdfPath)) importVectorFile(fileFor(this.pdfPath, LEGACY_VECTOR_FILE), this.storePath)
     this.load()
     return this.state()
   }
