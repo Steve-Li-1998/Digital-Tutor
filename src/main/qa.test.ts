@@ -75,7 +75,7 @@ describe('the questions and answers of a page', () => {
     const q = newLine(r2.id, 'branch', 1, { role: 'user', content: '还有呢？' })
     const part = step(newLine(q.id, 'branch', 1, said('还有一种')))
     const note = step(newLine(part.id, 'branch', 1, { role: 'user', content: '(The reader stopped the answer here.)' }))
-    note.meta.stopped = true
+    note.meta.finish = 'interrupted'
     const alone = newLine(note.id, 'branch', 1, { role: 'user', content: '没有回答的问题' })
     const lines = [...all, q, part, note, alone]
     expect(entriesOf(lines, 1).at(-2)?.text).toBe('还有一种\n\n(This answer was not finished.)')

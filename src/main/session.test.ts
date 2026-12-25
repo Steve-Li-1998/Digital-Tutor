@@ -2218,6 +2218,28 @@ describe('Session', () => {
     expect(Session.open(t.pdf, config()).result.state.branches[1].map((m) => m.text)).toEqual(['Q1', 'A1', 'Q2', 'A2', 'Q3', 'A3', 'Q4', 'A4'])
   })
 
+  it('notes with every reply how its turn ended, and with a reply that was broken off why', async () => {
+    const pdf = tmpPdf()
+    const { session } = Session.open(pdf, config(), undefined, async () => 'shot')
+    await session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
+    // The model looks at a page, the API breaks the turn off to go on with it, and then it says what it has to say.
+    await session.ask(fakeClient([{ look: 2 }, 'pause', 'A1'], []), { page: 1, questions: [q('Q1')] }, noEmit)
+    // An answer that goes wrong on the way, and one that is refused.
+    await session.ask(fakeClient(['fail'], []), { page: 1, questions: [q('Q2')] }, noEmit)
+    await session.ask(fakeClient(['refuse'], []), { page: 1, questions: [q('Q3')] }, noEmit)
+    const kept = loadStore(storePathFor(pdf)).lines.map((l) => [(l.raw as { role: string }).role, l.meta.finish, l.meta.failed !== undefined])
+    expect(kept).toEqual([
+      ['user', undefined, false], ['assistant', 'stop', false],
+      ['user', undefined, false], ['assistant', 'tool_calls', false], ['user', undefined, false], ['assistant', 'pause', false], ['assistant', 'stop', false],
+      ['user', undefined, false], ['user', 'error', true],
+      ['user', undefined, false], ['user', 'refusal', true],
+    ])
+    // The reader is shown the same: the last two answers as broken off, with what went wrong.
+    expect(Session.open(pdf, config()).result.state.branches[1].map((m) => [m.role, Boolean(m.stopped), Boolean(m.failed)])).toEqual([
+      ['user', false, false], ['assistant', false, false], ['user', false, false], ['assistant', true, true], ['user', false, false], ['assistant', true, true],
+    ])
+  })
+
   it('keeps a question when there is no key, or the document is closed', async () => {
     const t = await withThread([])
     const problem = { code: 'auth' as const, message: 'no key' }

@@ -2,7 +2,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSyn
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { apiTypeOf, type Lane, type PartKind, type StoreEmbedder, type StoreHead, type StoreSkips, type StoreHeader, type StoreInfo, type StoreLine, type StoreSegment, type StoreVector } from '../shared/types'
+import { FINISH_REASONS, apiTypeOf, type FinishReason, type Lane, type PartKind, type StoreEmbedder, type StoreHead, type StoreSkips, type StoreHeader, type StoreInfo, type StoreLine, type StoreSegment, type StoreVector } from '../shared/types'
 import { fileFor, ready } from './files'
 import { LEGACY_SUMMARY_INTRO, isTimeTag, zoneOfTag } from './config'
 
@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS lines (
   sent TEXT,
   zone TEXT,
   step INTEGER NOT NULL DEFAULT 0,
-  stopped INTEGER NOT NULL DEFAULT 0,
+  finish_reason TEXT,
   failed TEXT,
   raw TEXT NOT NULL,
   summary TEXT
@@ -125,12 +125,12 @@ CREATE TABLE IF NOT EXISTS segment_pages (
 `
 
 /** What a line says of itself, as the columns of its row, in the order `META_COLUMNS` names them. */
-const META_COLUMNS = 'lane, page, api_type, profile, model, effort, sent, zone, step, stopped, failed'
+const META_COLUMNS = 'lane, page, api_type, profile, model, effort, sent, zone, step, finish_reason, failed'
 
 function metaValues(meta: StoreLine['meta']): Array<string | number | null> {
   return [
     meta.lane, meta.page, meta.api_type ?? null, meta.by?.profile ?? null, meta.by?.model ?? null, meta.by?.effort ?? null, meta.sent ?? null, meta.zone ?? null,
-    meta.step ? 1 : 0, meta.stopped ? 1 : 0, meta.failed ?? null,
+    meta.step ? 1 : 0, meta.finish ?? null, meta.failed ?? null,
   ]
 }
 
@@ -148,7 +148,8 @@ function metaOf(r: Record<string, unknown>): StoreLine['meta'] {
   const zone = text('zone')
   if (zone) meta.zone = zone
   if (Number(r['step']) === 1) meta.step = true
-  if (Number(r['stopped']) === 1) meta.stopped = true
+  const finish = text('finish_reason')
+  if (finish && FINISH_REASONS.includes(finish as FinishReason)) meta.finish = finish as FinishReason
   const failed = text('failed')
   if (failed !== undefined) meta.failed = failed
   return meta
@@ -691,6 +692,10 @@ function parseLegacy(records: StoreRecord[]): LegacyStore {
     else if (isSkips(parsed)) skipped = new Set(parsed.pages)
     else if (isHead(parsed)) heads.set(parsed.page, parsed.leaf)
     else if (isLine(parsed)) {
+      // A reply that was broken off was marked so, with nothing but that it was: how is told by what went wrong, if anything did.
+      const meta = parsed.meta as StoreLine['meta'] & { stopped?: unknown }
+      if (meta.stopped) meta.finish = meta.failed ? 'error' : 'interrupted'
+      delete meta.stopped
       lines.push(parsed)
       // Replayed in file order: the newest message of a page's thread is its end, until a head record says otherwise.
       if (parsed.meta.lane === 'branch' && parsed.meta.page !== null) heads.set(parsed.meta.page, parsed.id)
@@ -755,6 +760,11 @@ export function partsOf(line: StoreLine): PartKind[] {
   const content = (line.raw as { content?: unknown } | null)?.content
   if (!Array.isArray(content)) return []
   return content.map((_, i) => line.meta.parts?.[i] ?? 'own')
+}
+
+/** Whether a line is the app's note that a reply was broken off there, by the reader or by an error. */
+export function brokenOff(line: StoreLine): boolean {
+  return roleOf(line) !== 'assistant' && line.meta.finish !== undefined
 }
 
 export function roleOf(line: StoreLine): string {

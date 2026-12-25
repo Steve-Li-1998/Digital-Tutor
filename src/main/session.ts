@@ -26,7 +26,7 @@ import { LEGACY_VECTOR_FILE, VectorFile, Vectors, byEmbeddings, embedMissing, im
 import { fileFor } from './files'
 import { SIFT_FACTOR, askedPages, byKeywords, find, formatFound, formatRead, limitOf, sift, unitsOf, type AskOnce, type Unit } from './qa'
 import {
-  DB_SINCE, STORE_VERSION, Store, UnversionedStore, archiveStore, canUpgrade, chainTo, emptyStore, upgradeDatabase, legacyPathFor, loadLegacy, newLine, roleOf, stepsBefore, storePathFor, threadOf, upgradeStore, writeStub,
+  DB_SINCE, STORE_VERSION, Store, UnversionedStore, archiveStore, brokenOff, canUpgrade, chainTo, emptyStore, upgradeDatabase, legacyPathFor, loadLegacy, newLine, roleOf, stepsBefore, storePathFor, threadOf, upgradeStore, writeStub,
   partsOf, trunkReplies, type LoadedStore,
 } from './store'
 
@@ -597,7 +597,7 @@ export class Session {
       const view: QaView = isQuestion(line) || isAssistant(line)
         ? { id: line.id, role: isAssistant(line) ? 'assistant' : 'user', ...this.display(line) }
         : { id: line.id, role: 'assistant', thinking: '', text: '', at: line.at }
-      if (last.meta.stopped) view.stopped = true
+      if (brokenOff(last)) view.stopped = true
       if (last.meta.failed) view.failed = last.meta.failed
       const versions = this.versionsOf(line)
       if (versions.length > 1) view.versions = { index: versions.indexOf(line) + 1, count: versions.length }
@@ -1666,7 +1666,7 @@ export class Session {
         const breakOff = (): void => {
           const note = this.line((added.at(-1) ?? user).id, lane, page, { role: 'user', content: failed ? FAILED_NOTE : STOPPED_NOTE })
           note.meta.step = true
-          note.meta.stopped = true
+          note.meta.finish = !failed ? 'interrupted' : failed.code === 'refusal' ? 'refusal' : 'error'
           if (failed) note.meta.failed = failed.message
           added.push(note)
         }
@@ -1702,6 +1702,8 @@ export class Session {
           if (turn.partial) {
             const line = written(turn.partial)
             line.meta.step = true
+            // It did not come to an end of its own.
+            line.meta.finish = turn.cause ? 'error' : 'interrupted'
             const { usage } = replyOf(line)
             if (usage) this.onUsage(model, usage)
           }
@@ -1721,6 +1723,8 @@ export class Session {
         }
         const line = written(turn.raw)
         const calls = turn.calls
+        // What the API said of how the turn ended, in one wording whichever API it is.
+        line.meta.finish = turn.refused ? 'refusal' : calls.length ? 'tool_calls' : turn.paused ? 'pause' : replyOf(line).cutOff ? 'length' : 'stop'
         if (calls.length === 0 && !turn.paused) break
         if (round >= MAX_TOOL_ROUNDS) {
           if (lane === 'branch') {

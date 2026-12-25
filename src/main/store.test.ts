@@ -107,7 +107,9 @@ describe('the database', () => {
     const reply = newLine(step.id, 'branch', 3, { role: 'assistant', content: [] })
     reply.meta = { ...reply.meta, api_type: 'anthropic-messages', by: { profile: 'P', model: 'm', effort: 'high' } }
     const note = newLine(reply.id, 'branch', 3, { role: 'user', content: 'broken off' })
-    note.meta = { ...note.meta, step: true, stopped: true, failed: 'why' }
+    note.meta = { ...note.meta, step: true, finish: 'error', failed: 'why' }
+    reply.meta.finish = 'stop'
+    step.meta.finish = 'tool_calls'
     const none = newLine(null, 'branch', null, { role: 'user', content: 'plain' })
     const lines = [page, step, reply, note, none]
     const store = new Store(path)
@@ -115,18 +117,19 @@ describe('the database', () => {
     expect(loadStore(path).lines).toEqual(lines)
     // What a line does not say is not there, rather than there and empty.
     expect(loadStore(path).lines.map((l) => Object.keys(l.meta))).toEqual([
-      ['lane', 'page'], ['lane', 'page', 'api_type', 'by', 'sent', 'zone', 'step'], ['lane', 'page', 'api_type', 'by'], ['lane', 'page', 'step', 'stopped', 'failed'], ['lane', 'page'],
+      ['lane', 'page'], ['lane', 'page', 'api_type', 'by', 'sent', 'zone', 'step', 'finish'], ['lane', 'page', 'api_type', 'by', 'finish'], ['lane', 'page', 'step', 'finish', 'failed'], ['lane', 'page'],
     ])
     // What the pieces of a message are is not kept: the database holds nothing of a message but its own.
     page.meta.parts = ['own']
     store.save(info, lines, new Map())
     expect(loadStore(path).lines[0].meta).toEqual({ lane: 'trunk', page: 3 })
     // The columns can be read without the app: which page, which model, when it was asked for.
-    const rows = withDatabase(path, (db) => db.prepare('SELECT lane, page, api_type, profile, model, effort, sent, zone, step, stopped, failed FROM lines ORDER BY pos').all())
+    const rows = withDatabase(path, (db) => db.prepare('SELECT lane, page, api_type, profile, model, effort, sent, zone, step, finish_reason, failed FROM lines ORDER BY pos').all())
     expect(rows[0]).toMatchObject({ lane: 'trunk', page: 3, profile: null, zone: null, step: 0 })
     expect(rows[1]).toMatchObject({ sent: '2026-01-01T10:00:00.000Z', zone: 'Europe/Berlin' })
     expect(rows[2]).toMatchObject({ lane: 'branch', api_type: 'anthropic-messages', profile: 'P', model: 'm', effort: 'high', sent: null })
-    expect(rows[3]).toMatchObject({ step: 1, stopped: 1, failed: 'why' })
+    expect(rows.map((r) => r['finish_reason'])).toEqual([null, 'tool_calls', 'stop', 'error', null])
+    expect(rows[3]).toMatchObject({ step: 1, failed: 'why' })
     expect(rows[4]).toMatchObject({ page: null })
   })
 

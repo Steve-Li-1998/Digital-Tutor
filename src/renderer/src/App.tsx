@@ -509,11 +509,11 @@ export function App() {
       // Stopped by the reader: not an error to report.
       if (result.code === 'stale-thinking') {
         const last = kept?.at(-1)
-        staleAnswer.current = last?.failed && last.role === 'assistant' ? { page: target, answerId: last.id } : null
+        staleAnswer.current = last?.stopped && last.role === 'assistant' ? { page: target, answerId: last.id } : null
         setStaleThinking('question')
       }
-      // An answer that failed says itself what went wrong.
-      else if (!kept?.at(-1)?.failed && result.code !== 'aborted') setAskError(result.message)
+      // Told as the request reported it, whatever is kept of the answer: what the answer says of itself is for later.
+      else if (result.code !== 'aborted') setAskError(result.message)
     }
     // Not even taken in by the main process: what was asked stays in view all the same.
     const asked = questions.map((q, i): QaView => ({ id: `unsent-${i}`, role: 'user', thinking: '', text: q.text, images: q.images }))

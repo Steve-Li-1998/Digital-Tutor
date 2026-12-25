@@ -205,11 +205,13 @@ export interface StoreLine {
      */
     step?: boolean
     /**
-     * On the app's note that the reply was broken off here, by the reader or by an error. What had been written of it stands before the
-     * note, as steps: such a reply has no end of its own.
+     * How the turn ended. On a reply, what the API said of it, in one wording whichever API it was: see
+     * `FinishReason`. On the app's note that a reply was broken off, by the reader or by an error: which of
+     * the two. What had been written of the reply stands before the note, as steps: such a reply has no end
+     * of its own. Replies from before this was noted lack it.
      */
-    stopped?: boolean
-    /** On the same note, when it was an error: what went wrong, as the reader was told. */
+    finish?: FinishReason
+    /** On the note that a reply was broken off by an error: what went wrong, as the reader was told. */
     failed?: string
     /** In a file of lines, on a system line: see `StoreInfo.dropStaleThinking`. */
     dropStaleThinking?: boolean
@@ -224,6 +226,16 @@ export interface StoreLine {
   }
   raw: unknown
 }
+
+/**
+ * How a turn of the model's ended. The first five are what the APIs say, each in its own words, put in one
+ * wording here: `stop`, it had said what it had to say; `tool_calls`, it asks for tools; `length`, it ran into
+ * the limit on its length; `refusal`, it declined; `pause`, the API broke the turn off in the middle of its own
+ * tools, to be gone on with. The last two are the app's: the request did not come to an end of its own, because
+ * the reader stopped it (`interrupted`) or something went wrong (`error`).
+ */
+export type FinishReason = 'stop' | 'tool_calls' | 'length' | 'refusal' | 'pause' | 'interrupted' | 'error'
+export const FINISH_REASONS: readonly FinishReason[] = ['stop', 'tool_calls', 'length', 'refusal', 'pause', 'interrupted', 'error']
 
 /**
  * What one piece of a message's content is. `time`: the stamp of when it was sent, which the reader is not

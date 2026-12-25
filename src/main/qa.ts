@@ -1,6 +1,6 @@
 import type { StoreLine } from '../shared/types'
 import { isAssistant, toDisplay } from './claude'
-import { roleOf } from './store'
+import { brokenOff, roleOf } from './store'
 
 // What was asked under the pages, as the model can look it up. A page's questions and answers are one text:
 // every question and every answer there is, also those another version took the place of, in the order they
@@ -52,7 +52,7 @@ export function entriesOf(lines: StoreLine[], page: number): Entry[] {
     part.set(line.id, entry)
     const text = isAssistant(line) ? toDisplay(line).text.trim() : ''
     if (text) entry.text += (entry.text ? '\n\n' : '') + text
-    if (line.meta.stopped) entry.text += `${entry.text ? '\n\n' : ''}(This answer was not finished.)`
+    if (brokenOff(line)) entry.text += `${entry.text ? '\n\n' : ''}(This answer was not finished.)`
   }
   return entries.filter((entry) => entry.text)
 }
