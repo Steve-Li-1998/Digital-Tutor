@@ -498,6 +498,10 @@ function registerIpc(): void {
         (page, change, signal) => approveNotes(pane, page, change, signal),
       )
       pane.session = opened.session
+      // A document shown before may still be writing summaries: what it has to say is not for this one.
+      opened.session.tellSummaries = (state) => {
+        if (pane.session === opened.session) send(pane, 'summaries', state)
+      }
       const paused = opensPaused(opened.result.state.trunk.length, settings.get().generation.autoStart)
       return { ok: true, value: { ...opened.result, paused } }
     } catch (error) {

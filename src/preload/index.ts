@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { LayoutProgress, NotesChange, SettingsView, StreamEvent, TutorApi, VectorNotices } from '../shared/types'
+import type { LayoutProgress, NotesChange, SettingsView, StreamEvent, SummaryState, TutorApi, VectorNotices } from '../shared/types'
 
 const api: TutorApi = {
   chooseModel: () => ipcRenderer.invoke('chooseModel'),
@@ -75,6 +75,11 @@ const api: TutorApi = {
     const handler = (_event: unknown, notices: VectorNotices): void => listener(notices)
     ipcRenderer.on('vectorNotices', handler)
     return () => ipcRenderer.removeListener('vectorNotices', handler)
+  },
+  onSummaries: (listener) => {
+    const handler = (_event: unknown, state: SummaryState): void => listener(state)
+    ipcRenderer.on('summaries', handler)
+    return () => ipcRenderer.removeListener('summaries', handler)
   },
   dropStaleThinking: () => ipcRenderer.invoke('dropStaleThinking'),
   onRenderPage: (render) => {

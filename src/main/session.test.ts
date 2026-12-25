@@ -1089,6 +1089,86 @@ describe('Session', () => {
       expect(summaries(pdf)).toEqual(['S1', undefined])
     })
 
+    it('writes the summaries once, whoever asks for them while they are being written', async () => {
+      const pdf = tmpPdf()
+      let enabled = false
+      const over = { summary: { get enabled() { return enabled }, every: 10, keep: 0 } }
+      await run(Session.open(pdf, config(over)).session, fakeClient(['E1', 'E2', 'E3'], []), [1, 2, 3])
+      enabled = true
+      const { session } = Session.open(pdf, config(over))
+      expect(session.state().summaries).toEqual({ lacking: [1, 2, 3], filling: false })
+      const told: Array<{ lacking: number[]; filling: boolean; progress?: { done: number; total: number } }> = []
+      session.tellSummaries = (state) => told.push(state)
+      const seen: SeenRequest[] = []
+      const client = fakeClient(['L1', 'L2', 'S3', 'E4'], seen)
+      // The reader twice, and the next page: one run, which all three wait for.
+      const results = await Promise.all([session.summarizePages(client, noEmit), session.summarizePages(client, noEmit), session.generatePage(client, pg(4), noEmit)])
+      expect(results.map((result) => result.ok)).toEqual([true, true, true])
+      expect(seen).toHaveLength(4)
+      expect(summaries(pdf)).toEqual(['L1', 'L2', 'S3', undefined])
+      expect(told[0]).toEqual({ lacking: [1, 2, 3], filling: true, progress: { done: 0, total: 3 } })
+      expect(told.map((state) => state.progress?.done).filter((done) => done !== undefined)).toEqual([0, 1, 2, 3])
+      expect(told.some((state) => state.filling && state.lacking.length === 1)).toBe(true)
+      expect(told.filter((state) => !state.filling).every((state) => state.lacking.length === 0)).toBe(true)
+    })
+
+    describe('a question on a page with pages before it that lack their summary', () => {
+      // Two pages explained without summaries, in a PDF of two: the first lacks its summary, the last needs none.
+      const lacking = async (): Promise<{ pdf: string; session: Session }> => {
+        const pdf = tmpPdf()
+        let enabled = false
+        const over = { summary: { get enabled() { return enabled }, every: 10, keep: 0 } }
+        const first = Session.open(pdf, config(over)).session
+        for (const n of [1, 2]) expect((await first.generatePage(fakeClient([`E${n}`], []), page(n), noEmit)).ok).toBe(true)
+        enabled = true
+        const { session } = Session.open(pdf, config(over))
+        expect(session.state().summaries).toEqual({ lacking: [1], filling: false })
+        return { pdf, session }
+      }
+
+      it('waits for the summaries being written, and is sent with them', async () => {
+        const { pdf, session } = await lacking()
+        const seen: SeenRequest[] = []
+        const filling = session.summarizePages(fakeClient(['L1'], []), noEmit)
+        const answered = await session.ask(fakeClient(['A1'], seen), { page: 2, questions: [q('Q1')] }, noEmit)
+        expect(answered).toMatchObject({ ok: true, value: [{ text: 'Q1' }, { text: 'A1' }] })
+        expect(seen).toHaveLength(1)
+        expect(JSON.stringify(seen[0].messages)).toContain('Page 1: L1')
+        expect(await filling).toEqual({ ok: true, value: true })
+        expect(summaries(pdf)).toEqual(['L1', undefined])
+        // A page before which nothing lacks a summary waits for nothing.
+        expect((await session.ask(fakeClient(['A2'], seen), { page: 1, questions: [q('Q2')] }, noEmit)).ok).toBe(true)
+      })
+
+      it('has them written itself when nobody does, keeps the question when they cannot be, and writes them again for another answer', async () => {
+        const { pdf, session } = await lacking()
+        const seen: SeenRequest[] = []
+        const failed = await session.ask(fakeClient(['fail', 'A1'], seen), { page: 2, questions: [q('Q1')] }, noEmit)
+        // Told as what went wrong with the summaries; the question stays, and says of itself why it has no answer.
+        expect(failed).toMatchObject({ ok: false, code: 'summaries', message: 'boom', thread: [{ text: 'Q1' }, { stopped: true, failed: '前面页面的概述没有补齐：boom' }] })
+        expect(seen).toHaveLength(1)
+        expect(Session.open(pdf, config({ summary: { enabled: true, every: 10, keep: 0 } })).result.state.branches[2]).toMatchObject([{ text: 'Q1' }, { stopped: true }])
+        const answerId = (failed as { thread: Array<{ id: string }> }).thread[1].id
+        // Another answer that fails the same way leaves things as they are.
+        expect(await session.regenerateAnswer(fakeClient(['fail'], seen), { page: 2, answerId }, noEmit)).toEqual({ ok: false, code: 'summaries', message: 'boom' })
+        const again = await session.regenerateAnswer(fakeClient(['L1', 'A1'], seen), { page: 2, answerId }, noEmit)
+        expect(again).toMatchObject({ ok: true, value: [{ text: 'Q1' }, { text: 'A1' }] })
+        expect(JSON.stringify(seen[3].messages)).toContain('Page 1: L1')
+        expect(session.summaryState()).toEqual({ lacking: [], filling: false })
+      })
+
+      it('is kept as stopped when the reader stops it while it waits, and the summaries go on', async () => {
+        const { pdf, session } = await lacking()
+        const hangs: Backend = { ...fakeClient([], []), send: ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Stopped(null)))) }
+        const asking = session.ask(hangs, { page: 2, questions: [q('Q1')] }, noEmit)
+        session.stopAnswer()
+        expect(await asking).toMatchObject({ ok: true, value: [{ text: 'Q1' }, { stopped: true }] })
+        expect(session.summaryState()).toEqual({ lacking: [1], filling: true, progress: { done: 0, total: 1 } })
+        await session.close()
+        expect(summaries(pdf)).toEqual([undefined, undefined])
+      })
+    })
+
     it('sends a question in the segment its page was explained in while that can be cached, and begins one for the page after that', async () => {
       const pdf = tmpPdf()
       let clock = new Date('2026-03-01T10:00:00').getTime()

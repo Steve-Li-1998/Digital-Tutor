@@ -316,6 +316,11 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .ask-waiting { display: flex; align-items: center; gap: 2px; margin-bottom: 6px; padding-left: 14px; font-size: 13px; color: var(--ink-2); }
 .ask-waiting > .icon { flex: none; color: var(--ink-3); }
 .ask-waiting-text { flex: 1; min-width: 0; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Above the box: why nothing can be asked here yet, and the button that changes it. */
+.summaries-due { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; padding-left: 14px; font-size: 13px; color: var(--ink-2); }
+.summaries-due > .icon { flex: none; color: var(--ink-3); }
+.summaries-due-text { flex: 1; min-width: 0; }
+.summaries-due > button { flex: none; }
 
 /* ---- startup failure ---- */
 .fatal { margin: 0; padding: 32px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.6 var(--mono); color: var(--danger); user-select: text; }

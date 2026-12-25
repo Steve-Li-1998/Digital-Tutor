@@ -65,6 +65,8 @@ interface Props {
   pausing: boolean
   /** The pages being summarised before the next page can be written, or null. */
   summarizing: string | null
+  /** Pages left without a summary are being caught up on: how far that is. The bar shows this meanwhile. */
+  summaryProgress: { done: number; total: number } | null
   onPause: () => void
   onResume: () => void
   /** Tries again after generation stopped on an error. */
@@ -75,6 +77,13 @@ interface Props {
   canAsk: boolean
   /** Whether a question can be written at all. */
   canWrite: boolean
+  /**
+   * Set while no question can be asked on this page because pages before it have no summary and none is being
+   * written: how many of those there are, how many pages lack one in all, and what has them written.
+   */
+  summariesDue: { before: number; all: number; fill: () => void } | null
+  /** The question being answered waits for the summaries of the pages before its own. */
+  awaitingSummaries: boolean
   /** Whether a question about a page can be asked right now. Until then it waits. */
   ready: (page: number) => boolean
   /** Which document is open. Questions waiting for another wait until that is open again. */
@@ -191,7 +200,19 @@ export function AiPanel(props: Props) {
             {t('笔记')}
           </button>
         </div>
-        {!generationDone && numPages > 0 && (
+        {props.summaryProgress ? (
+          // Summaries being caught up on take the place of what is said of generation, until they are written.
+          <div className="gen-status" role="status">
+            <Icon name="loader" size={14} spin />
+            <span className="gen-text">
+              <span className="gen-state">{t('生成概述中 · ')}</span>
+              <span className="gen-count">{t('已完成 {n} / {total}', { n: props.summaryProgress.done, total: props.summaryProgress.total })}</span>
+            </span>
+            <span className="bar">
+              <span style={{ width: `${(props.summaryProgress.done / Math.max(1, props.summaryProgress.total)) * 100}%` }} />
+            </span>
+          </div>
+        ) : !generationDone && numPages > 0 && (
           <div className={(props.paused && !props.pausing) || props.generationStopped ? 'gen-status paused' : 'gen-status'} role="status">
             {generationRunning && <Icon name="loader" size={14} spin />}
             {/* What is going on, then how far it got. The count is of finished pages, and says so; it sits by
@@ -249,6 +270,7 @@ export function AiPanel(props: Props) {
           page={page}
           qa={qa}
           live={liveHere}
+          awaitingSummaries={props.awaitingSummaries}
           canEdit={props.canEdit}
           onRegenerate={props.onRegenerate}
           onEditQuestion={props.onEditQuestion}
@@ -266,6 +288,7 @@ export function AiPanel(props: Props) {
         page={page}
         canAsk={props.canAsk}
         canWrite={props.canWrite}
+        summariesDue={props.summariesDue}
         ready={props.ready}
         docKey={props.docKey}
         waitingRef={props.waitingRef}
@@ -406,6 +429,8 @@ interface QaProps {
   page: number
   qa: QaView[]
   live: LiveQuestion | null
+  /** The answer has not begun: the summaries of the pages before this one are written first. */
+  awaitingSummaries: boolean
   canEdit: boolean
   onRegenerate: (answerId: string) => void
   onEditQuestion: (questionId: string, text: string, images: ImageAttachment[]) => void
@@ -415,7 +440,7 @@ interface QaProps {
   onSwitchVersion: (messageId: string, direction: -1 | 1) => void
 }
 
-function Qa({ page, qa, live, canEdit, onRegenerate, onEditQuestion, onDeleteQuestion, onDeleteAnswer, onSwitchVersion }: QaProps) {
+function Qa({ page, qa, live, awaitingSummaries, canEdit, onRegenerate, onEditQuestion, onDeleteQuestion, onDeleteAnswer, onSwitchVersion }: QaProps) {
   if (qa.length === 0 && !live) return null
   return (
     <section className="qa" aria-label={t('这一页的问答')}>
@@ -455,7 +480,7 @@ function Qa({ page, qa, live, canEdit, onRegenerate, onEditQuestion, onDeleteQue
               </div>
             )}
             {/* Of several questions sent together only the last is followed by the answer. */}
-            {(part === live || part.parts) && <Reply reply={part} streaming={part === live && !part.approval} unfinished />}
+            {(part === live || part.parts) && <Reply reply={part} streaming={part === live && !part.approval} unfinished waiting={awaitingSummaries ? t('正在补前面页面的概述，补齐后回答…') : undefined} />}
           </React.Fragment>
         ))}
     </section>
@@ -864,13 +889,14 @@ interface Waiting {
 }
 
 function Composer({
-  page, canAsk, canWrite, ready, docKey, waitingRef, hint, onAsk, answering, onStop, picker, cacheIndicator, cacheNote, quote,
+  page, canAsk, canWrite, summariesDue, ready, docKey, waitingRef, hint, onAsk, answering, onStop, picker, cacheIndicator, cacheNote, quote,
 }: {
   answering: boolean
   onStop: () => void
   page: number
   canAsk: boolean
   canWrite: boolean
+  summariesDue: Props['summariesDue']
   ready: Props['ready']
   docKey: string
   waitingRef: Props['waitingRef']
@@ -966,6 +992,15 @@ function Composer({
   return (
     <footer className="composer">
       {canWrite && cacheNote}
+      {summariesDue && (
+        <div className="summaries-due" role="status">
+          <Icon name="alert" size={14} />
+          <span className="summaries-due-text">{t('前面有 {count} 页还没有概述，补齐后才能提问。', { count: summariesDue.before })}</span>
+          <button className="secondary" onClick={summariesDue.fill} title={t('为缺概述的 {count} 页各发一次请求，用现在选的模型', { count: summariesDue.all })}>
+            {t('补齐概述')}
+          </button>
+        </div>
+      )}
       {here.map((item) => (
         <div className="ask-waiting" key={item.id}>
           <Icon name="clock" size={14} />

@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import type Anthropic from '@anthropic-ai/sdk'
 import type {
   Effort, ReplyUsage,
-  ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, Question, Source, StoreInfo, StoreLine, StoreSegment, StreamEvent,
+  ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, Question, Source, StoreInfo, StoreLine, StoreSegment, StreamEvent, SummaryState,
   NotesChange, PartKind, SegmentState, StoreEmbedder, SummarySettings, VectorNotices, VectorSets,
 } from '../shared/types'
 import { fitConcurrency } from '../shared/types'
@@ -12,7 +12,7 @@ import { TTL_MS } from '../shared/cache'
 import { hasNativeFetch, hasNativeSearch, type Backend } from './backend'
 import { actionOf, classifyError, errorForModel, isAssistant, isStaleThinking, keepable, questionContent, toDisplay, type FailureCode } from './claude'
 import { t } from './i18n'
-import { Stopped, replyOf } from './replies'
+import { Stopped, Unsendable, replyOf } from './replies'
 import {
   ASKED_TOOL, NOTES_CLOSED, NOTES_REFUSED, NOTES_TOO_LONG, NOTES_TOOL, TOO_MANY_TOOLS, TIME_TOOL, describeTime, localZone, timeTag,
   FAILED_NOTE, MORE_ASKED, STOPPED_NOTE, STOPPED_TOOL, MAX_TOOL_ROUNDS, SUMMARY_INTRO, isFetchTool, isSearchTool, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
@@ -160,6 +160,14 @@ export class Session {
   private answering: Promise<unknown> = Promise.resolve()
   /** The pages explained since the document was opened: one of them that lacks its summary gets it where it stands. */
   private recent = new Set<number>()
+  /** The summaries being written, while they are: there is one such run at a time, and whoever asks meanwhile gets this one. */
+  private filling: Promise<ApiResult<true>> | null = null
+  /** How many pages the summaries being written began with, when they catch up on pages left without one. Else 0. */
+  private fillTotal = 0
+  /** Called with every summary that is kept: by the questions that wait for the summaries of the pages before theirs. */
+  private readonly summaryWatchers = new Set<() => void>()
+  /** Tells the window how things stand with the summaries, whenever that changes. */
+  tellSummaries: (state: SummaryState) => void = () => {}
   /**
    * When this session last sent a request that read a segment without leaving a message there (one for a
    * summary): by the segment's id, and by its id with the page (`id:page`).
@@ -583,6 +591,7 @@ export class Session {
       skipped: [...this.skipped],
       branches,
       ...lost,
+      summaries: this.summaryState(),
     }
   }
 
@@ -1017,11 +1026,22 @@ export class Session {
       .map((line) => ({ line, full: false }))
   }
 
-  /** The explained pages that are to have a summary and have none. */
-  private unsummarized(): StoreLine[] {
-    if (!this.config().summary.enabled) return []
+  /** The explained pages that have no summary. */
+  private lacking(): StoreLine[] {
     // The last page of the PDF has nothing after it that its summary could open.
     return trunkReplies(this.lines).filter((reply) => !reply.summary && (reply.meta.page ?? 0) < this.totalPages)
+  }
+
+  /** The explained pages that are to have a summary and have none. */
+  private unsummarized(): StoreLine[] {
+    return this.config().summary.enabled ? this.lacking() : []
+  }
+
+  /** How things stand with the summaries, as the window is told. */
+  summaryState(): SummaryState {
+    const state: SummaryState = { lacking: this.lacking().map((reply) => reply.meta.page ?? 0), filling: this.filling !== null }
+    if (this.filling && this.fillTotal) state.progress = { done: Math.max(0, this.fillTotal - this.unsummarized().length), total: this.fillTotal }
+    return state
   }
 
   /** Keeps the summary of a page with its explanation. The segments that begin after the page open with it from now on. */
@@ -1031,6 +1051,8 @@ export class Session {
     line.summary = text
     this.forget(line.meta.page ?? 0)
     this.write()
+    this.tellSummaries(this.summaryState())
+    for (const look of [...this.summaryWatchers]) look()
   }
 
   /**
@@ -1038,8 +1060,27 @@ export class Session {
    * this is being done. The last page, and one explained since the document was opened, is summarised where
    * it stands in the conversation, which is in the cache then. A page left without a summary longer ago (one of
    * a context from before pages had summaries, say) is summarised apart from the others, several at a time.
+   *
+   * There is one such run at a time, whoever asks for it: the reader, the next page, a page just written, a
+   * question that needs the summaries. Asked for while one is under way, this answers with that one.
    */
-  private async fillSummaries(client: Backend, emit: Emit, shownOn: number): Promise<ApiResult<true>> {
+  private fillSummaries(client: Backend, emit: Emit, shownOn: number): Promise<ApiResult<true>> {
+    if (this.filling) return this.filling
+    const lacking = this.unsummarized()
+    if (!lacking.length) return Promise.resolve({ ok: true, value: true })
+    // The one page just explained is not something to count through.
+    const last = trunkReplies(this.lines).at(-1)
+    this.fillTotal = lacking.some((reply) => reply !== last) ? lacking.length : 0
+    const run: Promise<ApiResult<true>> = this.writeSummaries(client, emit, shownOn).finally(() => {
+      if (this.filling === run) this.filling = null
+      this.tellSummaries(this.summaryState())
+    })
+    this.filling = run
+    this.tellSummaries(this.summaryState())
+    return run
+  }
+
+  private async writeSummaries(client: Backend, emit: Emit, shownOn: number): Promise<ApiResult<true>> {
     const lacking = this.unsummarized()
     if (!lacking.length) return { ok: true, value: true }
     const last = trunkReplies(this.lines).at(-1)
@@ -1273,12 +1314,59 @@ export class Session {
    */
   async summarizePages(client: Backend, emit: Emit): Promise<ApiResult<true>> {
     if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
-    if (this.generating) return { ok: false, code: 'busy', message: t('正在生成中。') }
-    this.generating = true
     try {
       return await this.fillSummaries(client, emit, this.nextPage())
     } finally {
-      this.generating = false
+      // Also when there was nothing to write: the window learns here of a page explained since it was last told.
+      this.tellSummaries(this.summaryState())
+    }
+  }
+
+  /** Whether an explained page before `page` is to have a summary and has none. */
+  private lacksBefore(page: number): boolean {
+    return this.unsummarized().some((reply) => (reply.meta.page ?? 0) < page)
+  }
+
+  /**
+   * Waits until every explained page before `page` has its summary: what is sent for a question there may open
+   * with them. Summaries being written are waited for, and written when they are not. Null once the pages have
+   * them; else what kept them from it: the reader stopped the answer, or the summaries could not be written.
+   */
+  private async summariesBefore(client: Backend, emit: Emit, page: number): Promise<null | 'stopped' | { code: FailureCode; message: string }> {
+    const lacks = (): boolean => this.lacksBefore(page)
+    const signal = AbortSignal.any([this.aborter.signal, this.askAborter.signal])
+    while (lacks()) {
+      if (signal.aborted) return 'stopped'
+      const run = this.fillSummaries(client, emit, this.nextPage())
+      const outcome = await new Promise<ApiResult<true> | 'enough' | 'stopped'>((resolve) => {
+        // The pages after this one may take longer: they are not waited for.
+        const look = (): void => {
+          if (!lacks()) resolve('enough')
+        }
+        const stop = (): void => resolve('stopped')
+        this.summaryWatchers.add(look)
+        signal.addEventListener('abort', stop, { once: true })
+        void run
+          .then(resolve, (error: unknown) => resolve({ ok: false, ...classifyError(error) }))
+          .finally(() => {
+            this.summaryWatchers.delete(look)
+            signal.removeEventListener('abort', stop)
+          })
+      })
+      if (outcome === 'stopped') return 'stopped'
+      if (outcome !== 'enough' && !outcome.ok) return { code: outcome.code === 'auth' ? 'auth' : outcome.code === 'aborted' ? 'aborted' : 'error', message: outcome.message }
+    }
+    return null
+  }
+
+  /** A stand-in for the API that sends nothing: the request it is handed ends as `why` says, and is kept that way. */
+  private unsent(client: Backend, why: 'stopped' | { code: FailureCode; message: string }): Backend {
+    return {
+      ...client,
+      send: async () => {
+        if (why === 'stopped' || why.code === 'aborted') throw new Stopped(null)
+        throw new Unsendable(why.code === 'auth' ? 'auth' : 'error', t('前面页面的概述没有补齐：{error}', { error: why.message }))
+      },
     }
   }
 
@@ -1335,7 +1423,7 @@ export class Session {
    */
   removeExplanation(args: { page: number; following: boolean }): ApiResult<DocState> {
     if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
-    if (this.generating) return { ok: false, code: 'busy', message: t('正在生成中。') }
+    if (this.generating || this.filling) return { ok: false, code: 'busy', message: t('正在生成中。') }
     if (this.asking) return { ok: false, code: 'busy', message: t('上一个问题还在回答中。') }
     if (!this.info || !this.explanationOf(args.page)) return { ok: false, code: 'error', message: t('这一页的讲解还没有生成。') }
     const pages = trunkReplies(this.lines).map((reply) => reply.meta.page ?? 0)
@@ -1481,6 +1569,10 @@ export class Session {
       const answer = this.find(args.page, args.answerId, 'assistant')
       const question = answer && this.lines.find((l) => l.id === this.replyStart(answer).parent)
       if (!question) return { ok: false, code: 'error', message: t('找不到这个回答。') }
+      // Nothing new to keep: what the summaries did not come to is all there is to say.
+      const held = this.lacksBefore(args.page) ? await this.summariesBefore(client, emit, args.page) : null
+      if (held === 'stopped' || held?.code === 'aborted') return { ok: false, code: 'aborted', message: t('已取消') }
+      if (held) return { ok: false, code: 'summaries', message: held.message }
       const { sent, begun } = this.asked(args.page, chainTo(this.lines, question.id))
       const reply = await this.complete(client, sent, 'branch', args.page, emit, { commit: () => this.begin(begun) })
       return reply.ok ? { ok: true, value: this.thread(args.page) } : reply
@@ -1587,6 +1679,13 @@ export class Session {
       asked = this.questionLines(parent, page, questions)
     } catch (error) {
       return { ok: false, code: 'error', message: error instanceof Error ? error.message : String(error) }
+    }
+    const held = this.lacksBefore(page) ? await this.summariesBefore(client, emit, page) : null
+    if (held) {
+      // The questions are kept as they are whenever they were not answered: here with nothing sent at all.
+      const kept = await this.complete(this.unsent(client, held), { lines: [...chainTo(this.lines, parent), ...asked], dropStale: false, segment: null }, 'branch', page, emit)
+      if (kept.ok) return { ok: true, value: this.thread(page) }
+      return held === 'stopped' || held.code === 'aborted' ? kept : { ...kept, code: 'summaries', message: held.message }
     }
     const { sent, begun } = this.asked(page, [...chainTo(this.lines, parent), ...asked])
     const reply = await this.complete(client, sent, 'branch', page, emit, { commit: () => this.begin(begun) })

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type {
   Delta, Effort,
-  ApiResult, DocState, ImageAttachment, LayoutProgress, PageView, QaView, Question, SegmentState, SettingsView, TranslationState,
+  ApiResult, DocState, ImageAttachment, LayoutProgress, PageView, QaView, Question, SegmentState, SettingsView, SummaryState, TranslationState,
 } from '../../shared/types'
 import { fitConcurrency } from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply, type WaitingQuestions } from './components/AiPanel'
@@ -71,6 +71,10 @@ export function App() {
   const [liveQuestion, setLiveQuestion] = useState<LiveQuestion | null>(null)
   const [genError, setGenError] = useState<string | null>(null)
   const [askError, setAskError] = useState<string | null>(null)
+  // Which explained pages have no summary, and whether summaries are being written: told by the main process.
+  const [summaries, setSummaries] = useState<SummaryState>({ lacking: [], filling: false })
+  // What kept the summaries from being written, when the reader or a question asked for them.
+  const [summaryError, setSummaryError] = useState<string | null>(null)
   // The API refused thinking written under another system prompt or other tools, in generation or in a question; the reader decides in the notice.
   const [staleThinking, setStaleThinking] = useState<'generation' | 'question' | null>(null)
   // The answer the API refused for its thinking: written again once the reader agreed to go on without it.
@@ -253,6 +257,8 @@ export function App() {
     setLiveQuestion(null)
     setGenError(null)
     setAskError(null)
+    setSummaries(state.summaries)
+    setSummaryError(null)
     setStaleThinking(null)
   }
 
@@ -335,6 +341,18 @@ export function App() {
             prev && prev.page === event.page && event.kind !== 'summary' ? grown(prev, event) : prev,
           )
         }
+      }),
+    [],
+  )
+
+  useEffect(
+    () =>
+      window.tutor.onSummaries((state) => {
+        setSummaries(state)
+        // Tried again: what went wrong the last time is no longer what there is to say.
+        if (state.filling) setSummaryError(null)
+        // Written for a question, or at the reader's wish: no page follows that would take the place of what was shown meanwhile.
+        else if (!gen.current.running) setLiveTrunk((live) => (live && !live.text && !live.thinking ? null : live))
       }),
     [],
   )
@@ -513,6 +531,8 @@ export function App() {
         staleAnswer.current = last?.stopped && last.role === 'assistant' ? { page: target, answerId: last.id } : null
         setStaleThinking('question')
       }
+      // The summaries it waited for were not written: told as that, once, whoever else waited for them.
+      else if (result.code === 'summaries') setSummaryError(result.message)
       // Told as the request reported it, whatever is kept of the answer: what the answer says of itself is for later.
       else if (result.code !== 'aborted') setAskError(result.message)
     }
@@ -527,8 +547,25 @@ export function App() {
   const ask = (on: number, questions: Question[]): Promise<void> =>
     runThread(branches[on] ?? [], questions, (target) => window.tutor.ask({ page: target, questions }), on)
 
+  // A question on a page is sent with the summaries of the pages before it. While some of those are missing and
+  // nobody is writing them, none can be asked there: the reader has them written first.
+  const summariesOn = settings?.summary.enabled ?? false
+  const lackingBefore = (on: number): number => (summariesOn ? summaries.lacking.filter((p) => p < on).length : 0)
+  const summariesDue = (on: number): boolean => !summaries.filling && lackingBefore(on) > 0
+  const dueHere = !readonly && explained.has(page) && summariesDue(page)
+
   // Whether a question can be written for this page: it is sent at once, or as soon as what it waits for is done.
-  const canAsk = !readonly && (explained.has(page) || liveTrunk?.page === page)
+  const canAsk = !readonly && !dueHere && (explained.has(page) || liveTrunk?.page === page)
+
+  /** Has every page summarised that lacks it, at the reader's wish. Joins the summaries being written, if any are. */
+  const fillSummaries = async (): Promise<void> => {
+    const opened = docSeq.current
+    setSummaryError(null)
+    const result = await window.tutor.summarizePages()
+    if (opened !== docSeq.current || result.ok) return
+    if (result.code === 'auth') setNeedKey(true)
+    setSummaryError(result.message)
+  }
 
   const regenerate = (answerId: string): void => {
     const index = thread.findIndex((m) => m.id === answerId)
@@ -888,10 +925,12 @@ export function App() {
   const errors: Toast[] = [
     ...(staleThinking ? [{ id: `stale:${staleThinking}`, kind: 'error' as const, text: STALE, actions: [{ label: t('不带之前的思考继续'), run: () => void dropStaleThinking() }] }] : []),
     ...(needKey
-      ? [{ id: 'key', kind: 'error' as const, text: genError ?? askError ?? t('当前这组 API 配置没有可用的密钥，或密钥无效。'), actions: [{ label: t('打开设置'), run: () => setShowSettings(true) }] }]
+      ? [{ id: 'key', kind: 'error' as const, text: genError ?? askError ?? summaryError ?? t('当前这组 API 配置没有可用的密钥，或密钥无效。'), actions: [{ label: t('打开设置'), run: () => setShowSettings(true) }] }]
       : []),
     ...(genError && !needKey && staleThinking !== 'generation' ? [{ id: `generation:${genError}`, kind: 'error' as const, text: t('讲解生成已暂停：{error}', { error: genError }) }] : []),
     ...(askError && !needKey && staleThinking !== 'question' ? [{ id: `answer:${askError}`, kind: 'error' as const, text: t('回答没有完成：{error}', { error: askError }) }] : []),
+    // Generation that stopped for the same summaries has said so already.
+    ...(summaryError && !needKey && summaryError !== genError ? [{ id: `summaries:${summaryError}`, kind: 'error' as const, text: t('概述没有补齐：{error}', { error: summaryError }) }] : []),
   ]
   // What state the record of the PDF is in, where the reader should know of it or can do something about it. Told the
   // same way; put away, it is told again when the PDF is opened anew.
@@ -1022,13 +1061,15 @@ export function App() {
   const generationIdle = !generationDone && !paused && !behind && !genError && !liveTrunk
   const askHint = readonly
     ? t('只读模式，无法提问')
-    : !canAsk
-      ? t('这一页的讲解生成后才能提问')
-      : liveQuestion
-        ? t('正在回答，可以先写下一个问题…')
-        : !explained.has(page)
-          ? t('正在讲解这一页，可以先写问题…')
-          : t('就第 {page} 页提问，可以粘贴图片…', { page })
+    : dueHere
+      ? t('补齐前面页面的概述后才能提问')
+      : !canAsk
+        ? t('这一页的讲解生成后才能提问')
+        : liveQuestion
+          ? t('正在回答，可以先写下一个问题…')
+          : !explained.has(page)
+            ? t('正在讲解这一页，可以先写问题…')
+            : t('就第 {page} 页提问，可以粘贴图片…', { page })
 
   return (
     <PageLinkContext.Provider value={goto}>
@@ -1162,14 +1203,17 @@ export function App() {
           paused={paused}
           pausing={paused && liveTrunk !== null}
           summarizing={liveTrunk?.summarizing ?? null}
+          summaryProgress={summaries.filling ? (summaries.progress ?? null) : null}
           onPause={pause}
           onResume={resume}
           onRetry={retry}
           qa={branches[page] ?? []}
           liveQuestion={liveQuestion}
           canAsk={canAsk}
-          canWrite={!readonly}
-          ready={(on) => !readonly && !opening && !liveQuestion && explained.has(on)}
+          canWrite={!readonly && !dueHere}
+          summariesDue={dueHere ? { before: lackingBefore(page), all: summaries.lacking.length, fill: () => void fillSummaries() } : null}
+          awaitingSummaries={summaries.filling && liveQuestion !== null && lackingBefore(liveQuestion.page) > 0}
+          ready={(on) => !readonly && !opening && !liveQuestion && explained.has(on) && !summariesDue(on)}
           docKey={doc.pdfPath}
           waitingRef={waiting}
           askHint={askHint}

@@ -391,6 +391,20 @@ export interface DocState {
    * reader has not said yet whether a set of that one is to be made. `has`: the set searches go by now.
    */
   otherEmbedder?: { has: { profile: string; model: string }; chosen: { profile: string; model: string } }
+  summaries: SummaryState
+}
+
+/** How things stand with the summaries of a document's explained pages. */
+export interface SummaryState {
+  /** The explained pages that have no summary, in their order: all of them, whether or not summaries are in use. */
+  lacking: number[]
+  /** Summaries are being written right now. */
+  filling: boolean
+  /**
+   * While pages left without a summary earlier are being caught up on: how many pages that run began with, and
+   * how many of them have theirs by now. Not set for the summary each page gets right after it is explained.
+   */
+  progress?: { done: number; total: number }
 }
 
 /** What a window is told of its document's vectors: the two notices of `DocState`, each null when there is nothing to say. */
@@ -415,8 +429,11 @@ export type ApiResult<T> =
       /**
        * `stale-thinking`: the API refused because the thinking already in this part of the conversation was
        * written under another system prompt or other tools. The reader decides whether to go on without it (`dropStaleThinking`).
+       *
+       * `summaries`: a question waited for the summaries of the pages before its own, and they could not be
+       * written. `message` is what went wrong with them.
        */
-      code: 'auth' | 'refusal' | 'busy' | 'aborted' | 'error' | 'stale-thinking'
+      code: 'auth' | 'refusal' | 'busy' | 'aborted' | 'error' | 'stale-thinking' | 'summaries'
       message: string
       /** The page's thread, when the question was kept in it all the same, with what there is of the answer. */
       thread?: QaView[]
@@ -739,7 +756,9 @@ export interface TutorApi {
   segmentState(): Promise<SegmentState>
   /**
    * Has every explained page summarised that lacks its summary: called after each page, while what was sent
-   * for it is still in the cache. Otherwise that is done when the next page is asked for.
+   * for it is still in the cache, and when the reader asks for it. Otherwise that is done when the next page is
+   * asked for. There is one such run at a time: a call while one is under way waits for that one and answers
+   * as it does.
    */
   summarizePages(): Promise<ApiResult<true>>
   /** Each of these returns the page's question thread as it is afterwards. */
@@ -808,5 +827,7 @@ export interface TutorApi {
   onSettingsChanged(listener: (view: SettingsView) => void): () => void
   /** Told whenever what there is to say of this window's document's vectors may have changed. */
   onVectorNotices(listener: (notices: VectorNotices) => void): () => void
+  /** Told whenever a page of this window's document gained its summary, and when writing summaries begins and ends. */
+  onSummaries(listener: (state: SummaryState) => void): () => void
   onStream(listener: (event: StreamEvent) => void): () => void
 }

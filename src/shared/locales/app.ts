@@ -41,6 +41,8 @@ export const en: Dictionary = {
   '正在回答，可以先写下一个问题…': 'Answering… You can write the next question',
   '正在讲解这一页，可以先写问题…': 'Explaining this page… You can write a question',
   '这一页的讲解生成后才能提问': 'Questions can be asked once this page has been explained',
+  '补齐前面页面的概述后才能提问': 'Questions can be asked once the pages before this one have their summaries',
+  '概述没有补齐：{error}': 'The summaries could not be written: {error}',
   '第 {p} 页渲染失败：{msg}': 'Page {p} could not be rendered: {msg}',
   '笔记没有保存：{message}': 'The notes were not saved: {message}',
   '笔记在别处被修改过，已载入文件里的最新内容。你刚才的改动没有保存，点撤销可以找回。':
@@ -146,6 +148,8 @@ export const de: Dictionary = {
   '正在回答，可以先写下一个问题…': 'Antwort läuft… Die nächste Frage kann schon geschrieben werden',
   '正在讲解这一页，可以先写问题…': 'Seite wird erklärt… Eine Frage kann schon geschrieben werden',
   '这一页的讲解生成后才能提问': 'Fragen sind möglich, sobald diese Seite erklärt ist',
+  '补齐前面页面的概述后才能提问': 'Fragen sind möglich, sobald die Seiten davor ihre Zusammenfassungen haben',
+  '概述没有补齐：{error}': 'Die Zusammenfassungen konnten nicht geschrieben werden: {error}',
   '第 {p} 页渲染失败：{msg}': 'Seite {p} konnte nicht dargestellt werden: {msg}',
   '笔记没有保存：{message}': 'Die Notizen wurden nicht gespeichert: {message}',
   '笔记在别处被修改过，已载入文件里的最新内容。你刚才的改动没有保存，点撤销可以找回。':
