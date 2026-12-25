@@ -42,6 +42,10 @@ describe('cacheActivityAt', () => {
     expect(cacheActivityAt(5, trunk, {}, using, { ...open, pages: 0 })).toBeNull()
     // A page with an explanation stays where it is.
     expect(cacheActivityAt(4, trunk, {}, using, open)?.at).toBe('2026-12-13T10:31:00.000Z')
+    // What a page without one finds is the request of the page before: once that has run out, it begins a segment.
+    expect(cacheActivityAt(5, trunk, {}, using, open)?.ahead).toBe(true)
+    expect(cacheActivityAt(4, trunk, {}, using, open)?.ahead).toBeUndefined()
+    expect(cacheActivityAt(9, trunk, {}, using, { ...open, enabled: false })?.ahead).toBeUndefined()
   })
 
   it('finds on a page whose segment is gone what was asked under it, or its explanation as lost, and nothing on one explained after later ones', () => {
@@ -85,6 +89,10 @@ describe('cacheStatus', () => {
   })
   it('is expired at any time where the segment is gone', () => {
     expect(cacheStatus({ ...activity, lost: true }, '1h', t(1)).state).toBe('expired')
+  })
+  it('is "none" for a page ahead once the segment it would be written into has run out: it begins one then', () => {
+    expect(cacheStatus({ ...activity, ahead: true }, '5m', t(1)).state).toBe('warm')
+    expect(cacheStatus({ ...activity, ahead: true }, '5m', t(5))).toEqual({ state: 'none' })
   })
 })
 

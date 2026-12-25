@@ -8,8 +8,12 @@ export interface CacheUser {
   model: string
 }
 
-/** What was last sent from a page. `lost`: in a segment that is gone, so nothing of it is cached whatever the time. */
-export type CacheSeen = CacheActivity & { lost?: true }
+/**
+ * What was last sent from a page. `lost`: in a segment that is gone, so nothing of it is cached whatever the time.
+ * `ahead`: sent from the page before, for a page that has no explanation yet and would be written into the same
+ * segment. Once it has run out the page begins a segment of its own, and nothing was ever cached for that.
+ */
+export type CacheSeen = CacheActivity & { lost?: true; ahead?: true }
 
 /**
  * The last time the cache was used on the way to `page`, by the model in use: what a question asked on this
@@ -45,6 +49,7 @@ export function cacheActivityAt(
     if (!last || c.at > last.at) last = c
   }
   if (!last && gone && explained?.cache && byThis(explained, using)) return { ...explained.cache, lost: true }
+  if (last && !explained && cutUp) return { ...last, ahead: true }
   return last
 }
 
@@ -77,7 +82,9 @@ export function cacheStatus(activity: CacheSeen | null, ttl: CacheTtl, now: numb
   if (activity.lost) return { state: 'expired', activity }
   const total = TTL_MS[ttl]
   const remainingMs = new Date(activity.at).getTime() + total - now
-  if (!(remainingMs > 0)) return { state: 'expired', activity }
+  // A segment whose cache ran out takes no more pages: the page ahead begins one, as the main process would say
+  // if it were asked again now.
+  if (!(remainingMs > 0)) return activity.ahead ? { state: 'none' } : { state: 'expired', activity }
   return { state: 'warm', activity, remainingMs, fraction: Math.min(1, remainingMs / total) }
 }
 

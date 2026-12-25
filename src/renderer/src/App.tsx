@@ -220,7 +220,8 @@ export function App() {
   const activeCache = activeProfile?.cache
   // What a request from the page being read would find cached: it differs from page to page and from model to model.
   // The segment being filled, by which a page without an explanation is told to be in it or in a later one.
-  // Asked again whenever a page was written or the segment settings changed.
+  // Asked again whenever a page was written or the segment settings changed, and when another model is chosen:
+  // each model has segments of its own.
   const [segment, setSegment] = useState<SegmentState | null>(null)
   useEffect(() => {
     let current = true
@@ -230,7 +231,7 @@ export function App() {
     return () => {
       current = false
     }
-  }, [trunk, settings?.summary.enabled, settings?.summary.every])
+  }, [trunk, settings?.summary.enabled, settings?.summary.every, activeProfile?.id, activeProfile?.model])
   const lastCache = useMemo(
     () => cacheActivityAt(page, trunk, branches, activeProfile ? { profile: activeProfile.name, model: activeProfile.model } : null, segment, skipped),
     [page, trunk, branches, activeProfile?.name, activeProfile?.model, segment, skipped],
