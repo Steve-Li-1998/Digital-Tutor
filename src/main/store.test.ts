@@ -3,14 +3,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { StoreHeader, StoreInfo, StoreLine } from '../shared/types'
+import { DatabaseSync } from 'node:sqlite'
 import {
-  STORE_VERSION, Store, UPGRADES, archiveStore, withDatabase, canUpgrade, chainTo, fromLegacy, legacyPathFor, loadLegacy, loadStore, newLine, partsOf, storePathFor, threadOf, trunkReplies, upgradeStore,
+  MIGRATIONS, NewerStore, OlderStore, STORE_VERSION, Store, UPGRADES, UnversionedStore, addVectors, archiveStore, canMigrate, databaseVersion, upgradeDatabase, withDatabase, canUpgrade, chainTo, fromLegacy, legacyPathFor, loadLegacy, loadStore, newLine, partsOf, storePathFor, threadOf, trunkReplies, upgradeStore,
   type StoreRecord,
 } from './store'
 import { ready } from './files'
 
 const info: StoreInfo = {
-  version: STORE_VERSION, pdf: { sha256: 'abc', pages: 2 }, createdAt: '2026-01-01T00:00:00.000Z',
+  pdf: { sha256: 'abc', pages: 2 }, createdAt: '2026-01-01T00:00:00.000Z',
   dropStaleOutside: false, skipped: [],
 }
 
@@ -101,33 +102,37 @@ describe('the database', () => {
   it('gives back all a line says of itself, each in a column of its own', () => {
     const path = tmpDb()
     const page = newLine(null, 'trunk', 3, { role: 'user', content: [] })
-    page.meta.parts = ['time', 'summaries', 'own']
     const step = newLine(page.id, 'trunk', 3, { role: 'assistant', content: [] })
-    step.meta = { ...step.meta, api_type: 'openai-responses', by: { profile: 'P, with a comma', model: 'm' }, sent: '2026-01-01T10:00:00.000Z', step: true }
+    step.meta = { ...step.meta, api_type: 'openai-responses', by: { profile: 'P, with a comma', model: 'm' }, sent: '2026-01-01T10:00:00.000Z', zone: 'Europe/Berlin', step: true }
     const reply = newLine(step.id, 'branch', 3, { role: 'assistant', content: [] })
     reply.meta = { ...reply.meta, api_type: 'anthropic-messages', by: { profile: 'P', model: 'm', effort: 'high' } }
     const note = newLine(reply.id, 'branch', 3, { role: 'user', content: 'broken off' })
     note.meta = { ...note.meta, step: true, stopped: true, failed: 'why' }
     const none = newLine(null, 'branch', null, { role: 'user', content: 'plain' })
-    none.meta.parts = []
     const lines = [page, step, reply, note, none]
-    new Store(path).save(info, lines, new Map())
+    const store = new Store(path)
+    store.save(info, lines, new Map())
     expect(loadStore(path).lines).toEqual(lines)
     // What a line does not say is not there, rather than there and empty.
     expect(loadStore(path).lines.map((l) => Object.keys(l.meta))).toEqual([
-      ['lane', 'page', 'parts'], ['lane', 'page', 'api_type', 'by', 'sent', 'step'], ['lane', 'page', 'api_type', 'by'], ['lane', 'page', 'step', 'stopped', 'failed'], ['lane', 'page', 'parts'],
+      ['lane', 'page'], ['lane', 'page', 'api_type', 'by', 'sent', 'zone', 'step'], ['lane', 'page', 'api_type', 'by'], ['lane', 'page', 'step', 'stopped', 'failed'], ['lane', 'page'],
     ])
+    // What the pieces of a message are is not kept: the database holds nothing of a message but its own.
+    page.meta.parts = ['own']
+    store.save(info, lines, new Map())
+    expect(loadStore(path).lines[0].meta).toEqual({ lane: 'trunk', page: 3 })
     // The columns can be read without the app: which page, which model, when it was asked for.
-    const rows = withDatabase(path, (db) => db.prepare('SELECT lane, page, api_type, profile, model, effort, sent, step, stopped, failed, parts FROM lines ORDER BY pos').all())
-    expect(rows[0]).toMatchObject({ lane: 'trunk', page: 3, profile: null, parts: 'time,summaries,own', step: 0 })
+    const rows = withDatabase(path, (db) => db.prepare('SELECT lane, page, api_type, profile, model, effort, sent, zone, step, stopped, failed FROM lines ORDER BY pos').all())
+    expect(rows[0]).toMatchObject({ lane: 'trunk', page: 3, profile: null, zone: null, step: 0 })
+    expect(rows[1]).toMatchObject({ sent: '2026-01-01T10:00:00.000Z', zone: 'Europe/Berlin' })
     expect(rows[2]).toMatchObject({ lane: 'branch', api_type: 'anthropic-messages', profile: 'P', model: 'm', effort: 'high', sent: null })
     expect(rows[3]).toMatchObject({ step: 1, stopped: 1, failed: 'why' })
-    expect(rows[4]).toMatchObject({ page: null, parts: '' })
+    expect(rows[4]).toMatchObject({ page: null })
   })
 
   it('is empty where there is no file, and makes none by being asked', () => {
     const path = tmpDb()
-    expect(loadStore(path)).toEqual({ info: null, lines: [], heads: new Map(), segments: [] })
+    expect(loadStore(path)).toEqual({ version: 0, info: null, lines: [], heads: new Map(), segments: [] })
     expect(existsSync(path)).toBe(false)
   })
 
@@ -145,7 +150,7 @@ describe('the database', () => {
     const next = [s.u1, s.a1, u, a, s.u2, s.a2]
     const segment = { id: 's', created: '2026-01-01T00:00:00.000Z', profile: 'P', model: 'm', closed: false, dropStaleThinking: false, pages: [{ line: s.u2.id, full: true }] }
     store.save({ ...info, skipped: [2] }, next, new Map(), [segment])
-    expect(store.load()).toEqual({ info: { ...info, skipped: [2] }, lines: next, heads: new Map(), segments: [segment] })
+    expect(store.load()).toEqual({ version: STORE_VERSION, info: { ...info, skipped: [2] }, lines: next, heads: new Map(), segments: [segment] })
     // A segment that is not handed over any more is gone, with the pages it listed.
     store.save({ ...info, skipped: [2] }, next, new Map())
     expect(store.load().segments).toEqual([])
@@ -175,7 +180,7 @@ describe('the database', () => {
     store.save(info, s.all, new Map())
     // The same id twice: the second cannot be written.
     expect(() => store.save({ ...info, skipped: [9] }, [...s.all.slice(0, 2), { ...s.q1, id: 'new' }, { ...s.r1, id: 'new' }], new Map())).toThrow()
-    expect(store.load()).toEqual({ info, lines: s.all, heads: new Map(), segments: [] })
+    expect(store.load()).toEqual({ version: STORE_VERSION, info, lines: s.all, heads: new Map(), segments: [] })
     // And goes on as if it had not been tried.
     store.save(info, s.all.slice(0, 4), new Map())
     expect(loadStore(path).lines).toEqual(s.all.slice(0, 4))
@@ -191,6 +196,117 @@ describe('the database', () => {
     expect(backup && dirname(backup)).toBe(join(dirname(path), 'old'))
     expect(backup).toMatch(/context\.[^\\/]+\.db$/)
     expect(archiveStore(path)).toBeNull()
+  })
+})
+
+describe('the format of a database', () => {
+  /** A database as an app of an earlier format left it: with a table that format had and this one has not. */
+  const earlier = (version: number): { path: string; s: ReturnType<typeof sample> } => {
+    const path = tmpDb()
+    const s = sample()
+    new Store(path).save({ ...info, skipped: [3] }, s.all, new Map([[1, s.r1.id]]))
+    const db = new DatabaseSync(path)
+    db.exec(`CREATE TABLE old_notes (text TEXT); INSERT INTO old_notes VALUES ('kept from before'); PRAGMA user_version = ${version}`)
+    db.close()
+    return { path, s }
+  }
+  /** Steps as later formats would bring them: each moves what the format before kept elsewhere, and says that it ran. */
+  const steps = {
+    6: (db: DatabaseSync) => db.exec("ALTER TABLE old_notes RENAME TO notes_5; INSERT INTO notes_5 VALUES ('step 6')"),
+    7: (db: DatabaseSync) => db.exec("UPDATE info SET skipped = '[9]'; INSERT INTO notes_5 VALUES ('step 7')"),
+  }
+  const tables = (path: string): string[] => {
+    const db = new DatabaseSync(path)
+    try {
+      return (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as Array<{ name: string }>).map((r) => r.name)
+    } finally {
+      db.close()
+    }
+  }
+
+  it('is said in the head of the file, for all of its tables, whether or not anything was explained yet', () => {
+    const path = tmpDb()
+    expect(databaseVersion(path)).toBe(0)
+    // A table of something else than a context is enough to make the database: it has its format from then on.
+    withDatabase(path, (db) => db.exec('CREATE TABLE "translation-de" (page INTEGER)'))
+    expect(databaseVersion(path)).toBe(STORE_VERSION)
+    expect(loadStore(path)).toEqual({ version: STORE_VERSION, info: null, lines: [], heads: new Map(), segments: [] })
+    expect(tables(path)).not.toContain('version')
+    expect(withDatabase(path, (db) => (db.prepare('PRAGMA table_info(info)').all() as Array<{ name: string }>).map((c) => c.name))).not.toContain('version')
+  })
+
+  it('is refused when the database names none: one left by a build from before formats were numbered', () => {
+    const { path } = earlier(0)
+    expect(() => loadStore(path)).toThrow(UnversionedStore)
+    expect(() => new Store(path).save(info, [], new Map())).toThrow(UnversionedStore)
+  })
+
+  it('lets a database of a later format be read, and never written', () => {
+    const { path, s } = earlier(STORE_VERSION + 1)
+    const before = readFileSync(path)
+    expect(loadStore(path)).toMatchObject({ version: STORE_VERSION + 1, info: { skipped: [3] }, lines: s.all })
+    expect(() => new Store(path).save(info, [], new Map())).toThrow(NewerStore)
+    expect(() => addVectors(path, [])).toThrow(NewerStore)
+    expect(readFileSync(path).equals(before)).toBe(true)
+    expect(canMigrate(STORE_VERSION + 1)).toBe(false)
+  })
+
+  it('reads a database of an earlier format as it would be once converted, and leaves it as it is', () => {
+    const { path, s } = earlier(6)
+    const before = readFileSync(path)
+    const read = withDatabase(path, (db) => ({
+      notes: (db.prepare('SELECT text FROM notes_5').all() as Array<{ text: string }>).map((r) => r.text),
+      skipped: (db.prepare('SELECT skipped FROM info').get() as { skipped: string }).skipped,
+      lines: (db.prepare('SELECT id FROM lines ORDER BY pos').all() as Array<{ id: string }>).map((r) => r.id),
+    }), { read: true, target: 8, migrations: steps })
+    expect(read).toEqual({ notes: ['kept from before', 'step 6', 'step 7'], skipped: '[9]', lines: s.all.map((l) => l.id) })
+    // The database itself was not touched, and nothing is left beside it of the copy that was read.
+    expect(readFileSync(path).equals(before)).toBe(true)
+    expect(readdirSync(dirname(path))).toEqual(['context.db'])
+    // It is not written before it is converted.
+    expect(() => withDatabase(path, () => 0, { target: 8, migrations: steps })).toThrow(OlderStore)
+  })
+
+  it('converts a database step by step when asked to, and keeps it as it was in a folder beside it', () => {
+    const { path } = earlier(6)
+    const before = readFileSync(path)
+    expect(canMigrate(6, 8, steps)).toBe(true)
+    expect(upgradeDatabase(path, 8, steps)).toBe(true)
+    expect(databaseVersion(path)).toBe(8)
+    expect(tables(path)).toContain('notes_5')
+    expect(tables(path)).not.toContain('old_notes')
+    expect(loadStore(path).info?.skipped).toEqual([9])
+    expect(readdirSync(join(dirname(path), 'old'))).toEqual(['context.v6.db'])
+    expect(readFileSync(join(dirname(path), 'old', 'context.v6.db')).equals(before)).toBe(true)
+    // Done once; and one kept from an earlier time is not written over.
+    expect(upgradeDatabase(path, 8, steps)).toBe(false)
+    const again = earlier(7)
+    ready(join(dirname(again.path), 'old', 'context.v7.db'))
+    writeFileSync(join(dirname(again.path), 'old', 'context.v7.db'), 'kept before')
+    expect(upgradeDatabase(again.path, 8, { 7: () => {} })).toBe(true)
+    expect(readdirSync(join(dirname(again.path), 'old'))).toHaveLength(2)
+  })
+
+  it('changes nothing when a step fails or is missing', () => {
+    const failing = { 6: steps[6], 7: (): void => { throw new Error('broken') } }
+    const { path } = earlier(6)
+    const before = readFileSync(path)
+    expect(() => upgradeDatabase(path, 8, failing)).toThrow('broken')
+    // The first step was taken back with the second: the database is of the format it had, table for table.
+    expect(databaseVersion(path)).toBe(6)
+    expect(tables(path)).toContain('old_notes')
+    expect(tables(path)).not.toContain('notes_5')
+    expect(() => withDatabase(path, () => 0, { read: true, target: 8, migrations: failing })).toThrow('broken')
+    expect(readdirSync(dirname(path)).sort()).toEqual(['context.db', 'old'])
+    // Without a step from every format on the way it is not converted at all, and nothing is kept for it.
+    const other = earlier(6)
+    expect(canMigrate(6, 8, { 6: steps[6] })).toBe(false)
+    expect(upgradeDatabase(other.path, 8, { 6: steps[6] })).toBe(false)
+    expect(readdirSync(dirname(other.path))).toEqual(['context.db'])
+    expect(readFileSync(path).length).toBe(before.length)
+    // This app has no step yet: 6 is the first format of a database.
+    expect(Object.keys(MIGRATIONS)).toEqual([])
+    expect(canMigrate(STORE_VERSION)).toBe(false)
   })
 })
 
@@ -304,7 +420,7 @@ describe('tree queries', () => {
 
 describe('fromLegacy', () => {
   it('makes one chain of the pages, and leaves out what only opened and closed the segments', () => {
-    const stamp = { type: 'text', text: '<current_time>t</current_time>' }
+    const stamp = { type: 'text', text: '<current_time>2026-01-01 Thursday 10:00 UTC+01:00 Europe/Berlin</current_time>' }
     const page = (parent: string | null, n: number, pieces?: StoreLine['meta']['parts']): [StoreLine, StoreLine] => {
       const user = newLine(parent, 'trunk', n, { role: 'user', content: pieces ? [stamp, { type: 'text', text: 'summaries' }, { type: 'text', text: `p${n}` }] : [stamp, { type: 'text', text: `p${n}` }] })
       user.meta.parts = pieces ?? ['time', 'own']
@@ -326,18 +442,22 @@ describe('fromLegacy', () => {
     const [u3, a3] = page(c2.id, 3, ['time', 'summaries', 'own'])
     const legacy = { header: { ...header, version: 5 }, lines: [sys1, u1, a1, u2, a2, q, r, asked, summary, sys2, c1, c2, u3, a3], heads: new Map([[1, r.id], [2, summary.id]]), skipped: new Set([7, 4]) }
 
-    const { info: made, lines, heads } = fromLegacy(legacy)
+    const { info: made, lines, heads, version } = fromLegacy(legacy)
+    expect(version).toBe(STORE_VERSION)
     // What the file said of the request parameters of its time is not taken along: nothing ever read it.
-    expect(made).toEqual({ version: STORE_VERSION, pdf: header.pdf, createdAt: header.createdAt, dropStaleOutside: false, skipped: [4, 7] })
+    expect(made).toEqual({ pdf: header.pdf, createdAt: header.createdAt, dropStaleOutside: false, skipped: [4, 7] })
     expect(fromLegacy(legacy).segments).toEqual([])
     expect(lines.map((l) => l.id)).toEqual([u1, a1, u2, a2, q, r, u3, a3].map((l) => l.id))
     // Every page follows the explanation of the one before it.
     expect(lines.filter((l) => l.meta.lane === 'trunk').map((l) => l.parent)).toEqual([null, u1.id, a1.id, u2.id, a2.id, u3.id])
     expect(chainTo(lines, a3.id).map((l) => l.id)).toEqual([u1, a1, u2, a2, u3, a3].map((l) => l.id))
-    // What the page was sent with ahead of itself is no part of it.
+    // What the page was sent with ahead of itself is no part of it: neither the summaries nor the stamp of its time.
     const third = lines.find((l) => l.id === u3.id)
-    expect(third?.raw).toEqual({ role: 'user', content: [stamp, { type: 'text', text: 'p3' }] })
-    expect(third?.meta.parts).toEqual(['time', 'own'])
+    expect(third?.raw).toEqual({ role: 'user', content: [{ type: 'text', text: 'p3' }] })
+    expect(lines.every((l) => l.meta.parts === undefined)).toBe(true)
+    // The zone the stamp named is noted on the reply, from which the stamp is worked out again. A message that
+    // had no stamp says nothing of a zone.
+    expect(lines.map((l) => [l.id, l.meta.zone])).toEqual([[u1.id, undefined], [a1.id, 'Europe/Berlin'], [u2.id, undefined], [a2.id, 'Europe/Berlin'], [q.id, undefined], [r.id, undefined], [u3.id, undefined], [a3.id, 'Europe/Berlin']])
     expect(lines.every((l) => l.summary === undefined)).toBe(true)
     expect(heads).toEqual(new Map([[1, r.id]]))
     // The file of lines as it was read is not changed by it.
@@ -363,7 +483,8 @@ describe('upgradeStore', () => {
     const { pdf, path, text, s } = sampleFile(3)
     expect(upgradeStore(pdf)).toBe(true)
     const loaded = loadStore(storePathFor(pdf))
-    expect(loaded.info).toMatchObject({ version: STORE_VERSION, pdf: header.pdf })
+    expect(loaded.version).toBe(STORE_VERSION)
+    expect(loaded.info).toMatchObject({ pdf: header.pdf })
     expect(loaded.segments).toEqual([])
     expect(loaded.lines.map((l) => l.id)).toEqual(s.all.slice(1).map((l) => l.id))
     expect(loaded.lines[0].parent).toBeNull()

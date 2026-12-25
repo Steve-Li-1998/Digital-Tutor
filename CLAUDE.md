@@ -17,6 +17,34 @@ When the Electron version is raised:
 - Should the module be removed or changed beyond repair, `store.ts` is the only file that touches it: the
   `Store` class can be put on another SQLite binding without changing what the rest of the app sees.
 
+## Changing what the database holds
+
+The database says its format in the number SQLite keeps for the app in the head of the file
+(`PRAGMA user_version`), which is `STORE_VERSION` in `src/main/store.ts`. It holds for all tables at once: the
+context, the vectors, and the translation tables, which are named for their languages.
+
+Whenever a table changes (a column added, removed or renamed, a table added or dropped), or what a column means
+changes though its name does not, do both in the same commit:
+
+1. Raise `STORE_VERSION` by one, and say in the comment above it what the new format is.
+2. Add the step to `MIGRATIONS` under the number of the format before: the statements that bring a database of
+   that format to the new one. The tables named for languages have to be found by their names
+   (`translation-…` in `sqlite_master`).
+
+Opening a database only makes tables that are missing; it never changes one that is there. So a change without
+these two leaves every database made before it unreadable, with nothing to tell the app why. This happened
+several times while format 6 was being worked out, before it was released, and the databases of that time
+(they name no format) are refused outright.
+
+What the app then does by itself: a database of an earlier format is read-only until the reader has it
+converted, and the file as it was is kept in the folder `old` first; until then it is shown as it would be once
+converted, read from a copy. One of a later format is read-only. `src/main/store.test.ts` tries all of this
+with made-up formats and steps; when the first real step is added, add a test of that step with a database as
+the format before left it.
+
+Contexts from before the database (`context.jsonl`, formats 3 to 5) go through `UPGRADES` and `fromLegacy`
+instead. `fromLegacy` writes the format the app has now, so it has to follow every change as well.
+
 ## What does not scale to very long PDFs
 
 The design fits PDFs of up to a few hundred pages, which is what it is used for (the longest so far have just

@@ -2,17 +2,12 @@ import type { LocaleSetting } from './i18n'
 // Types shared by the main process, the preload bridge and the renderer.
 
 /**
- * What a context database (`context.db`) says of itself as a whole: its format, the PDF it belongs to, and what
- * holds for all of its messages at once. Which API profile and model wrote a reply is recorded on that reply,
- * since both can change along the way.
+ * What a context says of itself as a whole, in the one row the database has for that: the PDF it belongs to,
+ * and what holds for all of its messages at once. Which API profile and model wrote a reply is recorded on that
+ * reply, since both can change along the way. Which format the database has is said by the file itself, for
+ * all of its tables at once: see `STORE_VERSION`.
  */
 export interface StoreInfo {
-  /**
-   * The format, see `STORE_VERSION`. 6: a database. The trunk is one chain of pages, each explanation has a
-   * summary of its own, the segments say which pages each of them holds, and what opens a segment is worked
-   * out for every request and kept nowhere.
-   */
-  version: number
   pdf: { sha256: string; pages: number }
   createdAt: string
   /**
@@ -198,6 +193,13 @@ export interface StoreLine {
      */
     sent?: string
     /**
+     * On a reply: the time zone the reader was in when its request was sent, by its name (`Europe/Berlin`).
+     * The message a reply answers tells the model when it was sent, in local time. That is no part of what is
+     * kept of the message: it is worked out from `sent` and this whenever the message is sent, so it reads
+     * the same wherever the PDF is opened later.
+     */
+    zone?: string
+    /**
      * Part of a reply that is not its end: the model asking to look at a page,
      * or the page handed back to it. The reply ends at the next line without this.
      */
@@ -214,10 +216,9 @@ export interface StoreLine {
     /** In a file of lines, on a system line: which segment it starts, counting from 1. Absent means the first. */
     segment?: number
     /**
-     * On a message the app wrote whose content is a list: what each piece of it is, in order. The pieces go to
-     * the model as they are, and the API only knows text from images, so what the app needs to tell apart is
-     * said here. A piece it says nothing of is the message's own. Files of a format before 5 lack it until
-     * they are converted; reading one works it out for the time being.
+     * On a message the app wrote whose content is a list: what each piece of it is, in order. Only in a file
+     * of lines, where a message held the stamp of its time and the summaries that opened its segment, and on
+     * messages made for one request. The database keeps none: what it holds of a message is the message's own.
      */
     parts?: PartKind[]
   }

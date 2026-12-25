@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { apiTypeOf, type Lane, type PartKind, type StoreEmbedder, type StoreHead, type StoreSkips, type StoreHeader, type StoreInfo, type StoreLine, type StoreSegment, type StoreVector } from '../shared/types'
 import { fileFor, ready } from './files'
-import { LEGACY_SUMMARY_INTRO, isTimeTag } from './config'
+import { LEGACY_SUMMARY_INTRO, isTimeTag, zoneOfTag } from './config'
 
 /**
  * The database of a PDF: `context.db` in the folder kept for it. It holds the context (what the PDF's
@@ -24,6 +24,8 @@ export function legacyPathFor(pdfPath: string): string {
 }
 
 export interface LoadedStore {
+  /** The format of the database the context was read from. 0 where there is none. */
+  version: number
   info: StoreInfo | null
   lines: StoreLine[]
   /** For each page with questions: the id its thread currently ends at. */
@@ -33,12 +35,21 @@ export interface LoadedStore {
 }
 
 /** A context with nothing in it. */
-export const emptyStore = (): LoadedStore => ({ info: null, lines: [], heads: new Map(), segments: [] })
+export const emptyStore = (): LoadedStore => ({ version: 0, info: null, lines: [], heads: new Map(), segments: [] })
 
 /**
- * The format this app writes. Raised only when an app that knows the format before would misread a file or
- * lose something of it: such an app opens the file read-only. With every raise goes an entry in `UPGRADES`,
- * or, from 5 to 6, `fromLegacy`.
+ * The format this app writes. Raised whenever a table of the database changes, or what a column means, and
+ * whenever an app that knows the format before would misread a file or lose something of it: such an app opens
+ * the file read-only. With every raise goes a step that brings what there is to the new format: an entry in
+ * `MIGRATIONS` for a database, as there was one in `UPGRADES` for every format of a file of lines, and
+ * `fromLegacy` from the last of those to the first database.
+ *
+ * 6: a database. The trunk is one chain of pages, each explanation has a summary of its own, the segments say
+ * which pages each of them holds, and what opens a segment is worked out for every request and kept nowhere.
+ * The vectors and the translations are in tables of the same database.
+ *
+ * A database says its format in the number SQLite keeps for the app in the head of the file (`user_version`):
+ * it holds for all tables at once, and is there whether or not anything was explained yet.
  */
 export const STORE_VERSION = 6
 
@@ -50,7 +61,6 @@ export const DB_SINCE = 6
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS info (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  version INTEGER NOT NULL,
   pdf_sha256 TEXT NOT NULL,
   pdf_pages INTEGER NOT NULL,
   created_at TEXT NOT NULL,
@@ -71,10 +81,10 @@ CREATE TABLE IF NOT EXISTS lines (
   model TEXT,
   effort TEXT,
   sent TEXT,
+  zone TEXT,
   step INTEGER NOT NULL DEFAULT 0,
   stopped INTEGER NOT NULL DEFAULT 0,
   failed TEXT,
-  parts TEXT,
   raw TEXT NOT NULL,
   summary TEXT
 );
@@ -115,14 +125,12 @@ CREATE TABLE IF NOT EXISTS segment_pages (
 `
 
 /** What a line says of itself, as the columns of its row, in the order `META_COLUMNS` names them. */
-const META_COLUMNS = 'lane, page, api_type, profile, model, effort, sent, step, stopped, failed, parts'
+const META_COLUMNS = 'lane, page, api_type, profile, model, effort, sent, zone, step, stopped, failed'
 
 function metaValues(meta: StoreLine['meta']): Array<string | number | null> {
   return [
-    meta.lane, meta.page, meta.api_type ?? null, meta.by?.profile ?? null, meta.by?.model ?? null, meta.by?.effort ?? null, meta.sent ?? null,
+    meta.lane, meta.page, meta.api_type ?? null, meta.by?.profile ?? null, meta.by?.model ?? null, meta.by?.effort ?? null, meta.sent ?? null, meta.zone ?? null,
     meta.step ? 1 : 0, meta.stopped ? 1 : 0, meta.failed ?? null,
-    // What each piece of the message is, in order, by its name.
-    meta.parts ? meta.parts.join(',') : null,
   ]
 }
 
@@ -137,29 +145,124 @@ function metaOf(r: Record<string, unknown>): StoreLine['meta'] {
   if (profile !== undefined && model !== undefined) meta.by = { profile, model, ...(effort ? { effort: effort as NonNullable<StoreLine['meta']['by']>['effort'] } : {}) }
   const sent = text('sent')
   if (sent) meta.sent = sent
+  const zone = text('zone')
+  if (zone) meta.zone = zone
   if (Number(r['step']) === 1) meta.step = true
   if (Number(r['stopped']) === 1) meta.stopped = true
   const failed = text('failed')
   if (failed !== undefined) meta.failed = failed
-  const parts = text('parts')
-  if (parts !== undefined) meta.parts = (parts ? parts.split(',') : []) as PartKind[]
   return meta
 }
 
 /**
- * Opens the database at `path` for one piece of work, making it when there is none, and closes it again. The
- * file is open only while it is read or written: in between it can be moved or copied like any other.
+ * How a database gets from one format to the next: the entry under 6 brings one of format 6 to format 7, with
+ * the statements that change its tables and what they hold. Run inside one step of the database's, so a
+ * database is of the one format or the other and never between. None yet: 6 is the first format of a database.
  */
-export function withDatabase<T>(path: string, work: (db: DatabaseSync) => T): T {
-  const db = new DatabaseSync(ready(path))
+export const MIGRATIONS: Readonly<Record<number, (db: DatabaseSync) => void>> = {}
+
+/** The database is of a later format than this app writes: it is only read, as far as that works, and never written. */
+export class NewerStore extends Error {}
+/** The database is of an earlier format: it is read as it would be once converted, and written only after it was. */
+export class OlderStore extends Error {}
+/** The database holds tables and names no format: left by a build from before formats were numbered. */
+export class UnversionedStore extends Error {}
+
+const versionOf = (db: DatabaseSync): number => Number((db.prepare('PRAGMA user_version').get() as { user_version?: unknown } | undefined)?.user_version ?? 0)
+const hasTables = (db: DatabaseSync): boolean => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get() !== undefined
+
+/** The format of the database at `path`. 0 when there is none, or one that holds nothing yet. */
+export function databaseVersion(path: string): number {
+  if (!existsSync(path)) return 0
+  const db = new DatabaseSync(path)
   try {
-    // What is deleted is deleted for good: without this its bytes would stay in the file until they are written over.
-    db.exec('PRAGMA secure_delete = ON')
-    db.exec(SCHEMA)
-    return work(db)
+    return versionOf(db)
   } finally {
     db.close()
   }
+}
+
+/** Brings an open database from format `from` to `target`, in one step. Throws when a step is missing; nothing has changed then. */
+function migrate(db: DatabaseSync, from: number, target: number, migrations: typeof MIGRATIONS): void {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    for (let version = from; version < target; version++) {
+      const step = migrations[version]
+      if (!step) throw new Error(`No step from format ${version}.`)
+      step(db)
+    }
+    db.exec(`PRAGMA user_version = ${Math.trunc(target)}`)
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+/**
+ * Opens the database at `path` for one piece of work, and closes it again: the file is open only while it is
+ * read or written, and in between it can be moved or copied like any other. A database that is not there is
+ * made, with the tables of the format this app writes.
+ *
+ * `read`: nothing is written. A database of a later format is read as far as its tables are still what this
+ * app knows. One of an earlier format is read as it would be once converted: a copy is brought to the format
+ * of this app and read in its place, and the database itself is not touched. Without `read`, either of the two
+ * is refused: `NewerStore`, `OlderStore`.
+ */
+export function withDatabase<T>(path: string, work: (db: DatabaseSync) => T, { read = false, target = STORE_VERSION, migrations = MIGRATIONS } = {}): T {
+  let db = new DatabaseSync(ready(path))
+  let copy: string | null = null
+  try {
+    // What is deleted is deleted for good: without this its bytes would stay in the file until they are written over.
+    db.exec('PRAGMA secure_delete = ON')
+    const version = versionOf(db)
+    if (!hasTables(db)) {
+      db.exec(SCHEMA)
+      db.exec(`PRAGMA user_version = ${Math.trunc(target)}`)
+    } else if (version === 0) throw new UnversionedStore('This database names no format.')
+    else if (version === target) db.exec(SCHEMA)
+    else if (!read) throw version > target ? new NewerStore(`This database is of format ${version}.`) : new OlderStore(`This database is of format ${version}.`)
+    else if (version < target) {
+      db.close()
+      copy = `${path}.reading-${randomUUID()}`
+      copyFileSync(path, copy)
+      db = new DatabaseSync(copy)
+      migrate(db, version, target, migrations)
+    }
+    return work(db)
+  } finally {
+    if (db.isOpen) db.close()
+    if (copy) rmSync(copy, { force: true })
+  }
+}
+
+/** Whether a database of format `from` can be brought to the format this app writes: there is a step from every format on the way. */
+export function canMigrate(from: number, target: number = STORE_VERSION, migrations = MIGRATIONS): boolean {
+  if (from < DB_SINCE || from >= target) return false
+  for (let version = from; version < target; version++) if (!migrations[version]) return false
+  return true
+}
+
+/**
+ * Brings the database of a PDF from an earlier format to the one this app writes, when the reader asks for it.
+ * The database as it was is kept in the folder `old` beside it, as `context.v6.db`. Returns whether it was
+ * converted; throws when that does not work, and the database is then as it was.
+ */
+export function upgradeDatabase(path: string, target: number = STORE_VERSION, migrations = MIGRATIONS): boolean {
+  const version = databaseVersion(path)
+  if (!canMigrate(version, target, migrations)) return false
+  const folder = join(dirname(path), OLD_FOLDER)
+  mkdirSync(folder, { recursive: true })
+  const kept = join(folder, `context.v${version}.db`)
+  copyFileSync(path, existsSync(kept) ? join(folder, `context.v${version}.${stamp()}.db`) : kept, constants.COPYFILE_EXCL)
+  const db = new DatabaseSync(path)
+  try {
+    db.exec('PRAGMA secure_delete = ON')
+    migrate(db, version, target, migrations)
+  } finally {
+    db.close()
+  }
+  return true
 }
 
 /** What the database holds of a line, to tell what of it has changed since. The message itself is told by being the same object. */
@@ -186,21 +289,21 @@ export class Store {
 
   constructor(readonly path: string) {}
 
-  private use<T>(work: (db: DatabaseSync) => T): T {
-    return withDatabase(this.path, work)
-  }
+  /** The format of the database, as it was when it was last read or written. */
+  version = 0
+
 
   load(): LoadedStore {
-    const loaded = this.use((db) => this.read(db))
+    this.version = databaseVersion(this.path)
+    const loaded = { ...withDatabase(this.path, (db) => this.read(db), { read: true }), version: this.version }
     this.hasInfo = loaded.info !== null
     return loaded
   }
 
-  private read(db: DatabaseSync): LoadedStore {
+  private read(db: DatabaseSync): Omit<LoadedStore, 'version'> {
     const row = db.prepare('SELECT * FROM info WHERE id = 1').get() as Record<string, unknown> | undefined
     const info: StoreInfo | null = row
       ? {
-          version: Number(row['version']),
           pdf: { sha256: String(row['pdf_sha256']), pages: Number(row['pdf_pages']) },
           createdAt: String(row['created_at']),
           dropStaleOutside: Number(row['drop_stale_outside']) === 1,
@@ -245,7 +348,8 @@ export class Store {
    * written anew.
    */
   save(info: StoreInfo, lines: readonly StoreLine[], heads: ReadonlyMap<number, string>, segments: readonly StoreSegment[] = []): void {
-    this.known = this.use((db) => this.write(db, info, lines, heads, segments))
+    this.known = withDatabase(this.path, (db) => this.write(db, info, lines, heads, segments))
+    this.version = STORE_VERSION
     this.hasInfo = true
   }
 
@@ -255,11 +359,11 @@ export class Store {
     try {
       db
         .prepare(
-          `INSERT INTO info (id, version, pdf_sha256, pdf_pages, created_at, drop_stale_outside, skipped) VALUES (1, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (id) DO UPDATE SET version = excluded.version, pdf_sha256 = excluded.pdf_sha256, pdf_pages = excluded.pdf_pages,
+          `INSERT INTO info (id, pdf_sha256, pdf_pages, created_at, drop_stale_outside, skipped) VALUES (1, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET pdf_sha256 = excluded.pdf_sha256, pdf_pages = excluded.pdf_pages,
              created_at = excluded.created_at, drop_stale_outside = excluded.drop_stale_outside, skipped = excluded.skipped`,
         )
-        .run(info.version, info.pdf.sha256, info.pdf.pages, info.createdAt, info.dropStaleOutside ? 1 : 0, JSON.stringify([...info.skipped].sort((a, b) => a - b)))
+        .run(info.pdf.sha256, info.pdf.pages, info.createdAt, info.dropStaleOutside ? 1 : 0, JSON.stringify([...info.skipped].sort((a, b) => a - b)))
       const columns = META_COLUMNS.split(', ')
       const insert = db.prepare(`INSERT INTO lines (id, pos, parent, at, ${META_COLUMNS}, raw, summary) VALUES (?, ?, ?, ?, ${columns.map(() => '?').join(', ')}, ?, ?)`)
       const update = db.prepare(`UPDATE lines SET pos = ?, parent = ?, ${columns.map((name) => `${name} = ?`).join(', ')}, summary = ? WHERE id = ?`)
@@ -324,7 +428,7 @@ export function loadVectors(path: string): StoredVectors {
       (r): StoreVector => ({ type: 'vector', of: String(r['line']), set: String(r['vector_set']), vector: Buffer.from(r['vector'] as Uint8Array).toString('base64'), scale: Number(r['scale']) }),
     )
     return { embedders, declined, vectors }
-  })
+  }, { read: true })
 }
 
 /**
@@ -383,7 +487,7 @@ export function loadStore(path: string): LoadedStore {
  */
 export function writeStub(pdfPath: string, info: StoreInfo): void {
   // With everything a header had then, so that such an app reads it as one.
-  const stub = { type: 'header', version: info.version, request: {}, pdf: info.pdf, createdAt: info.createdAt, movedTo: basename(storePathFor(pdfPath)) }
+  const stub = { type: 'header', version: STORE_VERSION, request: {}, pdf: info.pdf, createdAt: info.createdAt, movedTo: basename(storePathFor(pdfPath)) }
   writeFileSync(ready(legacyPathFor(pdfPath)), JSON.stringify(stub) + '\n', 'utf8')
 }
 
@@ -447,9 +551,10 @@ export const UPGRADES: Readonly<Record<number, (records: StoreRecord[]) => Store
     }),
 }
 
-/** Whether a file of format `from` can be brought to the one this app writes. */
+/** Whether a context of format `from` can be brought to the one this app writes: a file of lines, or a database of an earlier format. */
 export function canUpgrade(from: number, upgrades = UPGRADES): boolean {
-  if (from < 3 || from >= DB_SINCE) return false
+  if (from >= DB_SINCE) return canMigrate(from)
+  if (from < 3) return false
   for (let version = from; version < DB_SINCE - 1; version++) if (!upgrades[version]) return false
   return true
 }
@@ -517,13 +622,17 @@ export function upgradeStore(pdfPath: string, upgrades = UPGRADES): boolean {
  * page to the last, and what opens a segment is worked out for each request: so the lines that marked a
  * segment's start, the pages repeated there and the summaries of whole segments go, the summaries a segment's
  * first page was sent with are taken off it, and every page follows the one before it. No page has a summary
- * of its own yet, and there is no segment: both come with the next page that is explained.
+ * of its own yet, and there is no segment: both come with the next page that is explained. A message held the
+ * stamp of its time there; that is taken off too, and the zone it names is noted on the reply to the message,
+ * from which the stamp is worked out again when the message is sent.
  */
 export function fromLegacy(legacy: LegacyStore): LoadedStore {
   if (!legacy.header) return emptyStore()
   const kept = new Set<string>()
   const lines: StoreLine[] = []
   let last: StoreLine | null = null
+  // The zone the message being answered was stamped in, until the reader's next message.
+  let zone: string | null = null
   for (const line of legacy.lines) {
     if (line.meta.lane !== 'trunk' && line.meta.lane !== 'branch') continue
     // What hung off something that is gone has nothing to follow.
@@ -532,11 +641,16 @@ export function fromLegacy(legacy: LegacyStore): LoadedStore {
     const next: StoreLine = { ...line, meta }
     if (line.meta.lane === 'trunk' && !(line.parent && kept.has(line.parent))) next.parent = last?.id ?? null
     const content = (next.raw as { content?: unknown } | null)?.content
-    if (Array.isArray(content) && meta.parts?.includes('summaries')) {
+    if (roleOf(next) === 'user' && !meta.step) zone = null
+    if (Array.isArray(content) && meta.parts) {
       const parts = partsOf(next)
-      next.raw = { ...(next.raw as object), content: content.filter((_, i) => parts[i] !== 'summaries') }
-      next.meta.parts = parts.filter((kind) => kind !== 'summaries')
+      const stamp = (content as Array<{ text?: unknown }>).find((_, i) => parts[i] === 'time')
+      if (typeof stamp?.text === 'string') zone = zoneOfTag(stamp.text)
+      // Only what the message itself holds is kept.
+      next.raw = { ...(next.raw as object), content: content.filter((_, i) => parts[i] === 'own') }
     }
+    delete next.meta.parts
+    if (roleOf(next) === 'assistant' && zone) next.meta.zone = zone
     kept.add(next.id)
     lines.push(next)
     if (next.meta.lane === 'trunk' && roleOf(next) === 'assistant' && !next.meta.step) last = next
@@ -544,7 +658,8 @@ export function fromLegacy(legacy: LegacyStore): LoadedStore {
   const heads = new Map([...legacy.heads].filter(([, leaf]) => kept.has(leaf)))
   const { version: _version, type: _type, provider: _provider, request: _request, ...header } = legacy.header
   return {
-    info: { ...header, version: STORE_VERSION, dropStaleOutside: false, skipped: [...legacy.skipped].sort((a, b) => a - b) },
+    version: STORE_VERSION,
+    info: { ...header, dropStaleOutside: false, skipped: [...legacy.skipped].sort((a, b) => a - b) },
     lines,
     heads,
     segments: [],

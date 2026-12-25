@@ -102,13 +102,13 @@ describe('the translation of a PDF', () => {
       { page: 3, block: '3-3', text: '矩阵 $S(t)$ 是反对称的', model: null, of: null },
     ])
     // The database holds no context for it: the PDF is one nothing was explained of yet.
-    expect(loadStore(storePathFor(path))).toEqual({ info: null, lines: [], heads: new Map(), segments: [] })
+    expect(loadStore(storePathFor(path))).toEqual({ version: STORE_VERSION, info: null, lines: [], heads: new Map(), segments: [] })
   })
   it('stands beside a context in the same database, and neither is touched when the other is written', async () => {
     const path = pdf()
     saveAnalysis(path, analysis())
     const store = new Store(storePathFor(path))
-    const info = { version: STORE_VERSION, pdf: { sha256: 'abc', pages: 3 }, createdAt: '2026-01-01T00:00:00.000Z', dropStaleOutside: false, skipped: [] }
+    const info = { pdf: { sha256: 'abc', pages: 3 }, createdAt: '2026-01-01T00:00:00.000Z', dropStaleOutside: false, skipped: [] }
     store.save(info, [], new Map())
     await translatePage(answering('{"1":"雅可比"}'), args(path, 2), failed)
     store.save({ ...info, skipped: [2] }, [], new Map())

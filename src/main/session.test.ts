@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import type { ImageAttachment, NotesChange, Question, StreamEvent } from '../shared/types'
 import { anthropicBackend, unusable, type Backend } from './backend'
@@ -169,7 +170,7 @@ describe('Session', () => {
   it('says which format the context has, and only reads one of an earlier format until the reader has it converted', async () => {
     const made = tmpPdf()
     await Session.open(made, config()).session.generatePage(fakeClient(['E1'], []), page(1), noEmit)
-    expect(loadStore(storePathFor(made)).info?.version).toBe(STORE_VERSION)
+    expect(loadStore(storePathFor(made)).version).toBe(STORE_VERSION)
     // Where the app kept the context before, a file says that it is elsewhere: an app from then leaves it alone.
     expect(JSON.parse(readFileSync(legacyPathFor(made), 'utf8'))).toMatchObject({ type: 'header', version: STORE_VERSION })
 
@@ -189,12 +190,14 @@ describe('Session', () => {
     expect(opened.session.convert()).toMatchObject({ status: 'ok', trunk: [{ text: 'E1', model: 'model-a' }] })
     expect(readFileSync(join(dirname(legacyPathFor(pdf)), 'old', 'context.v3.jsonl'), 'utf8')).toBe(old)
     const stored = loadStore(storePathFor(pdf))
-    expect(stored.info).toMatchObject({ version: STORE_VERSION })
+    expect(stored.version).toBe(STORE_VERSION)
     expect(stored.segments).toEqual([])
-    expect(stored.lines.map((l) => [l.id, l.parent, l.meta.lane, l.meta.api_type, l.meta.parts])).toEqual([
-      ['u1', null, 'trunk', undefined, ['time', 'own', 'own']],
-      ['a1', 'u1', 'trunk', 'anthropic-messages', undefined],
+    expect(stored.lines.map((l) => [l.id, l.parent, l.meta.lane, l.meta.api_type, l.meta.zone])).toEqual([
+      ['u1', null, 'trunk', undefined, undefined],
+      ['a1', 'u1', 'trunk', 'anthropic-messages', 'Europe/Berlin'],
     ])
+    // The stamp of its time is no part of what is kept of the page's message: it is worked out when the message is sent.
+    expect((stored.lines[0].raw as { content: Array<{ type: string }> }).content.map((b) => b.type)).toEqual(['image', 'text'])
     // The vectors are in the database with them, and their file is kept beside the other.
     expect(loadVectors(storePathFor(pdf))).toEqual({ embedders: [{ key: 'e1', profileId: 'one', profile: 'One', model: 'embed-a' }], declined: null, vectors: [{ type: 'vector', of: 'a1', set: 'e1', vector: 'fwA=', scale: 0.01 }] })
     expect(existsSync(vectors)).toBe(false)
@@ -234,7 +237,8 @@ describe('Session', () => {
 
     const stored = loadStore(storePathFor(pdf))
     // It describes the context, not who wrote it: that is on each reply.
-    expect(stored.info).toMatchObject({ version: STORE_VERSION, pdf: { pages: 2 }, dropStaleOutside: false, skipped: [] })
+    expect(stored.version).toBe(STORE_VERSION)
+    expect(stored.info).toEqual({ pdf: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/), pages: 2 }, createdAt: expect.any(String), dropStaleOutside: false, skipped: [] })
     // The PDF is not cut into segments here: there is none.
     expect(stored.segments).toEqual([])
     // The context as a whole names no API: each reply says its own.
@@ -1888,6 +1892,57 @@ describe('Session', () => {
       expect(readFileSync(notesPathFor(pdf), 'utf8')).toBe('原来的内容\n')
     })
 
+    it('works the stamp out from when the request was sent and where, and keeps nothing of it with the message', async () => {
+      const pdf = tmpPdf()
+      let clock = Date.UTC(2026, 11, 13, 16, 5, 30)
+      const open = () => Session.open(pdf, config({ now: () => new Date(clock) })).session
+      const seen: SeenRequest[] = []
+      const session = open()
+      await session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
+      clock += 60 * 60_000
+      await session.ask(fakeClient(['A1'], seen), { page: 1, questions: [q('Q1')] }, noEmit)
+      // The messages hold what the reader and the app put there, and no stamp.
+      const stored = loadStore(storePathFor(pdf)).lines
+      expect(stored.filter((l) => (l.raw as { role: string }).role === 'user').map((l) => (l.raw as { content: unknown }).content)).toEqual([
+        [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'img1' } }, { type: 'text', text: 'page 1 of 2' }],
+        'Q1',
+      ])
+      expect(fileText(pdf)).not.toContain('current_time')
+      // The replies note when their request was sent and in which zone: that is what the stamp is made of.
+      const replies = stored.filter((l) => l.meta.sent)
+      expect(replies.map((l) => l.meta.sent)).toEqual(['2026-12-13T16:05:30.000Z', '2026-12-13T17:05:30.000Z'])
+      expect(new Set(replies.map((l) => l.meta.zone))).toEqual(new Set([Intl.DateTimeFormat().resolvedOptions().timeZone]))
+      // Sent again, a message reads as it read before.
+      expect(seen[1].stamps[0]).toBe(seen[0].stamps[0])
+
+      // The reader was somewhere else when the page was explained: the stamp says the time there, whatever
+      // zone this computer is in, so the page reads the same wherever the PDF is opened.
+      const store = new Store(storePathFor(pdf))
+      const held = store.load()
+      for (const line of held.lines) if (line.meta.zone) line.meta.zone = line.meta.page === 1 && line.meta.lane === 'trunk' ? 'Asia/Tokyo' : 'America/New_York'
+      store.save(held.info!, held.lines, held.heads, held.segments)
+      const again = open()
+      clock += 24 * 60 * 60_000
+      await again.ask(fakeClient(['A2'], seen), { page: 1, questions: [q('Q2')] }, noEmit)
+      expect(seen[2].stamps.slice(0, 2)).toEqual([
+        '<current_time>2026-12-14 Monday 01:05 UTC+09:00 Asia/Tokyo</current_time>',
+        '<current_time>2026-12-13 Sunday 12:05 UTC-05:00 America/New_York</current_time>',
+      ])
+
+      // Another answer to the first question: no message of the reader's is new, but it is asked now, and the
+      // question says so. What follows on that answer finds the question as it was sent for it.
+      clock += 60 * 60_000
+      const first = again.state().branches[1]
+      const seenBefore = seen.length
+      await again.regenerateAnswer(fakeClient(['A1b'], seen), { page: 1, answerId: first[1].id }, noEmit)
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      const now = (ms: number): string => `<current_time>${new Intl.DateTimeFormat('sv-SE', { timeZone: zone, dateStyle: 'short' }).format(ms)}`
+      expect(seen[seenBefore].stamps.at(-1)?.startsWith(now(clock))).toBe(true)
+      expect(seen[seenBefore].stamps.at(-1)).not.toBe(seen[2].stamps[1])
+      await again.ask(fakeClient(['A3'], seen), { page: 1, questions: [q('Q3')] }, noEmit)
+      expect(seen.at(-1)?.stamps.slice(0, 2)).toEqual(seen[seenBefore].stamps)
+    })
+
     it('stamps every page and question with the time it was sent, without showing it', async () => {
       const pdf = tmpPdf()
       let clock = new Date(2026, 11, 13, 17, 5)
@@ -2303,9 +2358,10 @@ describe('Session', () => {
     const first = Session.open(pdf, config()).session
     await first.generatePage(fakeClient(['E1'], []), page(1), noEmit)
     await first.ask(fakeClient(['A1'], []), { page: 1, questions: [q('Q1')] }, noEmit)
-    const store = new Store(file)
-    const made = store.load()
-    store.save({ ...made.info!, version: STORE_VERSION + 1 }, made.lines, made.heads)
+    // The file says its format in its head, for all of its tables.
+    const db = new DatabaseSync(file)
+    db.exec(`PRAGMA user_version = ${STORE_VERSION + 1}`)
+    db.close()
     const later = readFileSync(file)
 
     const { session, result } = Session.open(pdf, config())

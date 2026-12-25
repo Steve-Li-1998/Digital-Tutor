@@ -169,16 +169,33 @@ export function describeTime(now: Date, zone: string = Intl.DateTimeFormat().res
 
 const TIME_TAG = /^<current_time>.*<\/current_time>$/
 
+/** The time zone of this computer, by its name: `Europe/Berlin`, say. */
+export const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
+
 /**
- * The stamp put at the start of every message the reader sends: when it was sent, in local time. A time
- * looked up once would stay in the conversation and go stale; this way every message has its own.
+ * The stamp put at the start of every message the reader sends: when it was sent, in the local time of `zone`.
+ * A time looked up once would stay in the conversation and go stale; this way every message has its own. It
+ * is worked out from the moment and the name of the zone alone, so the same two give the same stamp on any
+ * computer, whatever zone that is set to: a message is sent again as it was sent before.
  */
-export function timeTag(now: Date, zone: string = Intl.DateTimeFormat().resolvedOptions().timeZone): string {
+export function timeTag(now: Date, zone: string = localZone()): string {
   const two = (n: number): string => String(n).padStart(2, '0')
-  const minutes = -now.getTimezoneOffset()
-  const offset = `UTC${minutes < 0 ? '-' : '+'}${two(Math.floor(Math.abs(minutes) / 60))}:${two(Math.abs(minutes) % 60)}`
-  const date = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
-  return `<current_time>${date} ${WEEKDAYS[now.getDay()]} ${two(now.getHours())}:${two(now.getMinutes())} ${offset} ${zone}</current_time>`
+  let there: Record<string, string>
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'longOffset' }).formatToParts(now)
+    there = Object.fromEntries(parts.map((part) => [part.type, part.value]))
+  } catch {
+    // Not the name of a zone this computer knows: said in the zone it is in.
+    return timeTag(now, localZone())
+  }
+  // `GMT+01:00`, or `GMT` alone where there is no difference.
+  const offset = /([+-]\d{2}:\d{2})/.exec(there['timeZoneName'] ?? '')?.[1] ?? '+00:00'
+  return `<current_time>${there['year']}-${there['month']}-${there['day']} ${there['weekday']} ${two(Number(there['hour']) % 24)}:${there['minute']} UTC${offset} ${zone}</current_time>`
+}
+
+/** The zone a stamp names, for a stamp from before the zone was noted apart from it. Null when it is no stamp. */
+export function zoneOfTag(text: string): string | null {
+  return /^<current_time>.* (\S+)<\/current_time>$/.exec(text)?.[1] ?? null
 }
 
 /** Whether a piece of message text is the time stamp, which the interface does not show. */

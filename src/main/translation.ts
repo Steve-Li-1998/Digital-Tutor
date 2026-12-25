@@ -147,7 +147,7 @@ function read(pdfPath: string, locale: string): Record<number, TranslatedPage> {
       else if (pages[page]) pages[page].blocks[String(r['block'])] = String(r['text'] ?? '')
     }
     return pages
-  })
+  }, { read: true })
 }
 
 /**

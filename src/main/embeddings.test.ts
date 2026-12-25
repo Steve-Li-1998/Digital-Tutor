@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { StoreInfo, StoreVector } from '../shared/types'
 import { VectorFile, Vectors, byEmbeddings, embedMissing, importVectorFile, readVectorFile, vectorRecord, type Embedder, type VectorPlace } from './embeddings'
-import { STORE_VERSION, Store, loadStore, loadVectors, newLine } from './store'
+import { Store, loadStore, loadVectors, newLine } from './store'
 import { find, type Unit } from './qa'
 
 const never = new AbortController().signal
@@ -58,7 +58,7 @@ describe('the vectors of a document', () => {
 })
 
 describe('the vectors a document\'s database holds', () => {
-  const info: StoreInfo = { version: STORE_VERSION, pdf: { sha256: 'abc', pages: 2 }, createdAt: '2026-01-01T00:00:00.000Z', dropStaleOutside: false, skipped: [] }
+  const info: StoreInfo = { pdf: { sha256: 'abc', pages: 2 }, createdAt: '2026-01-01T00:00:00.000Z', dropStaleOutside: false, skipped: [] }
   const line = (id: string) => ({ ...newLine(null, 'branch', 1, { role: 'user', content: id }), id })
   /** A database with a context and the lines `a`, `b` and `c`. */
   const tmp = (): { path: string; store: Store; lines: ReturnType<typeof line>[] } => {
@@ -169,7 +169,7 @@ describe('a file of vectors from before the database', () => {
   it('is taken into the database, and kept in a folder beside it', () => {
     const path = file(header([one]) + [vectorRecord('a', 'e1', [1, 0]), vectorRecord('gone', 'e1', [0, 1])].map((r) => JSON.stringify(r) + '\n').join(''))
     const database = join(dirname(path), 'context.db')
-    const info: StoreInfo = { version: STORE_VERSION, pdf: { sha256: 'abc', pages: 2 }, createdAt: '2026-01-01T00:00:00.000Z', dropStaleOutside: false, skipped: [] }
+    const info: StoreInfo = { pdf: { sha256: 'abc', pages: 2 }, createdAt: '2026-01-01T00:00:00.000Z', dropStaleOutside: false, skipped: [] }
     new Store(database).save(info, [{ ...newLine(null, 'branch', 1, { role: 'user', content: 'a' }), id: 'a' }], new Map())
     importVectorFile(path, database)
     const taken = new VectorFile(database)

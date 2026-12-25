@@ -14,7 +14,7 @@ import { actionOf, classifyError, errorForModel, isAssistant, isStaleThinking, k
 import { t } from './i18n'
 import { Stopped, replyOf } from './replies'
 import {
-  ASKED_TOOL, NOTES_CLOSED, NOTES_REFUSED, NOTES_TOO_LONG, NOTES_TOOL, TOO_MANY_TOOLS, TIME_TOOL, describeTime, timeTag,
+  ASKED_TOOL, NOTES_CLOSED, NOTES_REFUSED, NOTES_TOO_LONG, NOTES_TOOL, TOO_MANY_TOOLS, TIME_TOOL, describeTime, localZone, timeTag,
   FAILED_NOTE, MORE_ASKED, STOPPED_NOTE, STOPPED_TOOL, MAX_TOOL_ROUNDS, SUMMARY_INTRO, isFetchTool, isSearchTool, VIEW_PAGE_TOOL, carriedNote, DEFAULT_LANGUAGE, fillSystemPrompt, fillPagePrompt, fillSummaryPrompt, toolsFor,
   LONE_SUMMARY_SYSTEM, loneSummaryPrompt,
 } from './config'
@@ -26,7 +26,7 @@ import { LEGACY_VECTOR_FILE, VectorFile, Vectors, byEmbeddings, embedMissing, im
 import { fileFor } from './files'
 import { SIFT_FACTOR, askedPages, byKeywords, find, formatFound, formatRead, limitOf, sift, unitsOf, type AskOnce, type Unit } from './qa'
 import {
-  DB_SINCE, STORE_VERSION, Store, archiveStore, canUpgrade, chainTo, emptyStore, legacyPathFor, loadLegacy, newLine, roleOf, stepsBefore, storePathFor, threadOf, upgradeStore, writeStub,
+  DB_SINCE, STORE_VERSION, Store, UnversionedStore, archiveStore, canUpgrade, chainTo, emptyStore, upgradeDatabase, legacyPathFor, loadLegacy, newLine, roleOf, stepsBefore, storePathFor, threadOf, upgradeStore, writeStub,
   partsOf, trunkReplies, type LoadedStore,
 } from './store'
 
@@ -139,6 +139,8 @@ function usesTool(chain: StoreLine[], tool: string): boolean {
 export class Session {
   /** What the context says of itself as a whole. Null while there is none yet. */
   private info: StoreInfo | null = null
+  /** The format of what was read: of the database, or of a file of lines from before it. 0 where there is neither. */
+  private version = 0
   /** The database, once there is one. A context of a format before it is only read, and has none. */
   private store: Store | null = null
   private closed = false
@@ -466,15 +468,20 @@ export class Session {
     let loaded: LoadedStore = emptyStore()
     if (existsSync(this.storePath)) {
       this.store = new Store(this.storePath)
-      loaded = this.store.load()
+      try {
+        loaded = this.store.load()
+      } catch (error) {
+        if (error instanceof UnversionedStore) throw new Error(t('这份课件的记录数据库是开发中的测试版本留下的，这个版本读不了。请删除它后重新打开：{path}', { path: this.storePath }))
+        throw error
+      }
     }
     // A database can be there without a context: it holds the translation of a PDF nothing was explained of yet.
     if (!loaded.info) {
       // From before the database: shown as it is, and written nowhere until the reader has it converted.
       const legacy = loadLegacy(legacyPathFor(this.pdfPath))
       if (legacy.header && legacy.header.version < DB_SINCE) {
-        const { type: _type, provider: _provider, request: _request, ...header } = legacy.header
-        loaded = { info: { ...header, dropStaleOutside: false, skipped: [...legacy.skipped] }, lines: legacy.lines, heads: legacy.heads, segments: [] }
+        const { type: _type, provider: _provider, request: _request, version, ...header } = legacy.header
+        loaded = { version, info: { ...header, dropStaleOutside: false, skipped: [...legacy.skipped] }, lines: legacy.lines, heads: legacy.heads, segments: [] }
       }
     }
     this.take(loaded)
@@ -483,10 +490,13 @@ export class Session {
     this.recent = new Set()
     this.touched = new Map()
     this.refused = null
+    this.version = loaded.version
     const info = this.info
-    if (!info) this.status = 'new'
-    else if (info.version > STORE_VERSION) this.status = 'newer'
-    else if (info.version < STORE_VERSION) this.status = 'older'
+    // A database of another format is not written, whether or not anything was explained in it yet.
+    if (this.version > STORE_VERSION) this.status = 'newer'
+    else if (this.version >= DB_SINCE && this.version < STORE_VERSION) this.status = 'older'
+    else if (!info) this.status = 'new'
+    else if (this.version < STORE_VERSION) this.status = 'older'
     else if (info.pdf.sha256 !== this.sha256) this.status = 'pdf-changed'
     else this.status = 'ok'
   }
@@ -567,7 +577,7 @@ export class Session {
       name: basename(this.pdfPath),
       storePath: this.storePath,
       status: this.status,
-      ...(this.status === 'older' ? { convertible: canUpgrade(this.info?.version ?? 0) } : {}),
+      ...(this.status === 'older' ? { convertible: canUpgrade(this.version) } : {}),
       model: this.config().model,
       trunk,
       skipped: [...this.skipped],
@@ -700,8 +710,10 @@ export class Session {
    * file as it was is kept in a folder beside it. Throws when it cannot be done: the file is as it was then.
    */
   convert(): DocState {
-    // What was asked had its vectors in a file of their own then: they are taken along.
-    if (this.status === 'older' && upgradeStore(this.pdfPath)) importVectorFile(fileFor(this.pdfPath, LEGACY_VECTOR_FILE), this.storePath)
+    // A database of an earlier format is brought to this one where it stands.
+    if (this.status === 'older' && this.version >= DB_SINCE) upgradeDatabase(this.storePath)
+    // A file of lines becomes a database. What was asked had its vectors in a file of their own then: they are taken along.
+    else if (this.status === 'older' && upgradeStore(this.pdfPath)) importVectorFile(fileFor(this.pdfPath, LEGACY_VECTOR_FILE), this.storePath)
     this.load()
     return this.state()
   }
@@ -723,7 +735,6 @@ export class Session {
   /** What a context that has nothing in it yet says of itself. Written with the first thing there is to keep. */
   private newInfo(pages: number): StoreInfo {
     return {
-      version: STORE_VERSION,
       pdf: { sha256: this.sha256, pages },
       createdAt: new Date().toISOString(),
       dropStaleOutside: false,
@@ -843,10 +854,40 @@ export class Session {
     return open && open.pages.length < summary.every && this.cached(open) ? open : null
   }
 
+  /**
+   * The messages as they go to the model: a page's message and a question say, ahead of what they hold, when
+   * they were sent, in the local time of where the reader was. That is no part of what is kept of them. It is
+   * worked out here from what the reply to the message notes: when its request was sent, and in which time
+   * zone. So a message reads the same every time it is sent, wherever that is, which is what the cache and the
+   * thinking that follows it go by. A message that is being sent for the first time, or for another answer,
+   * has no reply yet: it is stamped with `now`, which the reply then notes. One that never got a reply, because
+   * the reader wrote on before there was one, goes by when it was written.
+   */
+  private stamped(lines: StoreLine[], now: string): StoreLine[] {
+    return lines.map((line, i) => {
+      if (roleOf(line) !== 'user' || line.meta.step || (line.meta.lane !== 'trunk' && line.meta.lane !== 'branch')) return line
+      let reply: StoreLine | undefined
+      let open = true
+      for (const next of lines.slice(i + 1)) {
+        if (isAssistant(next)) reply = next
+        // Another message of the reader's came first: this one has no reply of its own.
+        if (isAssistant(next) || !next.meta.step) {
+          open = false
+          break
+        }
+      }
+      const zone = reply?.meta.zone ?? lines.slice(i + 1).find((l) => isAssistant(l) && l.meta.zone)?.meta.zone ?? localZone()
+      const at = reply ? (reply.meta.sent ?? line.at) : open ? now : line.at
+      const content = (line.raw as Content).content
+      const own = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
+      return { ...line, raw: { ...(line.raw as object), content: [{ type: 'text', text: timeTag(new Date(at), zone) }, ...own] } }
+    })
+  }
+
   /** A page of the trunk as it is repeated where it was not explained: as it was sent, answered by the text of its explanation. */
   private repeated(reply: StoreLine): StoreLine[] {
     const text = toDisplay(reply).text
-    const blocks = pieces(this.askedWith(reply))
+    const blocks = pieces(this.stamped([this.askedWith(reply), reply], reply.at)[0])
     if (!blocks.length || !text) return []
     const user = newLine(null, 'carried', reply.meta.page, { role: 'user', content: [] })
     setPieces(user, blocks)
@@ -1354,16 +1395,16 @@ export class Session {
       const summarized = await this.fillSummaries(client, emit, args.page)
       if (!summarized.ok) return summarized
       const { pagePrompt, language } = this.config()
-      const content: Array<{ block: Anthropic.ContentBlockParam; kind: PartKind }> = [
-        { block: { type: 'text', text: timeTag(this.now()) }, kind: 'time' },
-        { block: { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: args.imageBase64 } }, kind: 'own' },
-        { block: { type: 'text', text: fillPagePrompt(pagePrompt, args.page, args.total, language) }, kind: 'own' },
+      // What is kept of the page's message: the screenshot and the prompt. When it was sent is said ahead of them
+      // each time it is sent (see `stamped`).
+      const content: Anthropic.ContentBlockParam[] = [
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: args.imageBase64 } },
+        { type: 'text', text: fillPagePrompt(pagePrompt, args.page, args.total, language) },
       ]
       const replies = trunkReplies(this.lines)
       // The trunk is one chain: a page follows the explanation of the page before it.
       const before = replies.filter((reply) => (reply.meta.page ?? 0) < args.page).at(-1)
-      const user = this.line(before?.id ?? null, 'trunk', args.page, { role: 'user', content: [] })
-      setPieces(user, content)
+      const user = this.line(before?.id ?? null, 'trunk', args.page, { role: 'user', content })
       const cutUp = this.config().summary.enabled
       if (missing) {
         const after = replies.find((reply) => (reply.meta.page ?? 0) > args.page)
@@ -1521,14 +1562,9 @@ export class Session {
     return threadOf(this.lines, this.heads.get(page)).find((l) => l.id === id && isQuestion(l) === (role === 'user'))
   }
 
-  /** A question as it is sent and stored. Throws when an image is not one the API accepts. */
+  /** A question as it is kept. When it was asked is said ahead of it each time it is sent (see `stamped`). Throws when an image is not one the API accepts. */
   private questionLine(parent: string, page: number, { text, images }: Question): StoreLine {
-    const asked = questionContent(text, images)
-    // Every question says when it was asked: see `timeTag`.
-    const content = [{ type: 'text' as const, text: timeTag(this.now()) }, ...(typeof asked === 'string' ? [{ type: 'text' as const, text: asked }] : asked)]
-    const line = this.line(parent, 'branch', page, { role: 'user', content })
-    line.meta.parts = content.map((_, i) => (i === 0 ? 'time' : 'own'))
-    return line
+    return this.line(parent, 'branch', page, { role: 'user', content: questionContent(text, images) })
   }
 
   /** Questions that follow on one another, each a message of its own, the first after `parent`. */
@@ -1635,17 +1671,19 @@ export class Session {
           added.push(note)
         }
         const sentAt = this.now().toISOString()
+        const zone = localZone()
         const written = (raw: unknown): StoreLine => {
           const line = this.line((added.at(-1) ?? user).id, lane, page, raw)
           // The reply has the shape of the API that wrote it, and says which, and when it was asked for.
           line.meta.api_type = client.api
           line.meta.by = effort ? { profile, model, effort } : { profile, model }
           line.meta.sent = sentAt
+          line.meta.zone = zone
           added.push(line)
           return line
         }
         const turn = await client.send({
-          model, effort, cache, chain: sending, tools, native, dropStaleThinking: dropStale, signal,
+          model, effort, cache, chain: this.stamped(sending, sentAt), tools, native, dropStaleThinking: dropStale, signal,
           onDelta: (d) => {
             if (lane !== 'summary') emit({ lane, page, ...d })
           },
