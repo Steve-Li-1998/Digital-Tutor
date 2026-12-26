@@ -6,7 +6,8 @@ import Anthropic from '@anthropic-ai/sdk'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import type { ImageAttachment, NotesChange, Question, StreamEvent } from '../shared/types'
-import { anthropicBackend, unusable, type Backend } from './backend'
+import { anthropicBackend, unusable, type Backend, type CountArgs } from './backend'
+import { toRequest } from './claude'
 import { Session, type ApproveNotes, type Lookup, type RunConfig } from './session'
 import type { Embedder } from './embeddings'
 import { notesPathFor } from './notes'
@@ -837,6 +838,93 @@ describe('Session', () => {
       for (const n of [1, 2]) expect((await session.generatePage(client, page(n), noEmit)).ok).toBe(true)
       expect(await session.summarizePages(client, noEmit)).toEqual({ ok: true, value: true })
       expect(seen).toHaveLength(3)
+    })
+
+    it('asks the API how much the next question on a page would send once nothing of the page is cached, and changes nothing by it', async () => {
+      const pdf = tmpPdf()
+      let clock = Date.parse('2026-12-01T10:00:00Z')
+      const { session } = Session.open(pdf, config({ ...every(2), now: () => new Date(clock) }))
+      const client = fakeClient(['E1', 'S1', 'E2', 'S2', 'E3'], [])
+      await run(session, client, [1, 2, 3])
+      const counted: CountArgs[] = []
+      const counting: Backend = { ...client, count: async (args) => (counted.push(args), 4321) }
+      clock += 10 * 60_000
+      const before = [segmentsOf(pdf), session.segmentState()]
+      expect(await session.rewriteTokens(counting, 3)).toBe(4321)
+      // What a question would send: a segment begun for the page, which opens with the summaries of the pages
+      // before it and holds the page as it was written, and a question at its end.
+      const { system, messages } = toRequest(counted[0].chain)
+      expect(system).toBe('SYSTEM')
+      expect(messages.map((m) => m.role)).toEqual(['user', 'user', 'assistant', 'user'])
+      expect(texts(messages[0].content)[0]).toContain('Page 2: S2')
+      expect(JSON.stringify(messages)).not.toMatch(/img1|img2|E1|E2/)
+      expect(JSON.stringify(messages[1])).toContain('img3')
+      expect(texts(messages[3].content).at(-1)).toBe('?')
+      expect(counted[0]).toMatchObject({ model: 'model-a', effort: 'medium', cache: { enabled: true, ttl: '5m' }, dropStaleThinking: false })
+      expect(counted[0].tools[0].name).toBe('view_page')
+      // The same request is asked of once, and no segment is kept of it.
+      expect(await session.rewriteTokens(counting, 3)).toBe(4321)
+      expect(counted).toHaveLength(1)
+      expect([segmentsOf(pdf), session.segmentState()]).toEqual(before)
+      // The next page cannot be drawn here, and one beyond it is not explained before it: nothing to count.
+      expect(await session.rewriteTokens(counting, 4)).toBeNull()
+      expect(await session.rewriteTokens(counting, 5)).toBeNull()
+      // No number from an API that cannot be asked or gives none.
+      expect(await session.rewriteTokens({ ...client, count: undefined }, 3)).toBeNull()
+      expect(await session.rewriteTokens({ ...client, count: async () => null }, 2)).toBeNull()
+      expect(counted).toHaveLength(1)
+      // Without segments a question sends everything up to its page: that is not asked the size of.
+      const whole = Session.open(tmpPdf(), config()).session
+      await run(whole, fakeClient(['E1'], []), [1])
+      expect(await whole.rewriteTokens(counting, 1)).toBeNull()
+      // Nor with caching off, where nothing is written.
+      const uncached = Session.open(tmpPdf(), config({ ...every(2), cache: { enabled: false, ttl: '5m' } })).session
+      await run(uncached, fakeClient(['E1'], []), [1])
+      expect(await uncached.rewriteTokens(counting, 1)).toBeNull()
+      expect(counted).toHaveLength(1)
+    })
+
+    it('asks how much the request for a page would send that has no explanation yet, when the page can be explained now', async () => {
+      const pdf = tmpPdf()
+      const { session } = Session.open(pdf, config(every(2)), undefined, async (n) => `drawn${n}`)
+      const client = fakeClient(['E1', 'S1', 'E2', 'S2', 'E4', 'S4'], [])
+      const counted: CountArgs[] = []
+      const counting: Backend = { ...client, count: async (args) => (counted.push(args), 99) }
+      const sentFor = async (n: number) => {
+        expect(await session.rewriteTokens(counting, n)).toBe(99)
+        return toRequest(counted.at(-1)!.chain).messages
+      }
+      // The first page of all: nothing but the page.
+      let messages = await sentFor(1)
+      expect(messages.map((m) => m.role)).toEqual(['user'])
+      expect(JSON.stringify(messages)).toContain('drawn1')
+      expect(texts(messages[0].content).at(-1)).toBe('page 1 of 0')
+      // Every page has its summary written right after it, as the window asks for.
+      const explain = async (n: number): Promise<void> => {
+        await run(session, client, [n])
+        expect(await session.rewriteTokens(counting, n + 1)).toBeNull()
+        expect((await session.summarizePages(client, noEmit)).ok).toBe(true)
+      }
+      await explain(1)
+      // The next page goes into the segment being written: what that holds, then the page.
+      messages = await sentFor(2)
+      expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
+      expect(JSON.stringify(messages[2])).toContain('drawn2')
+      await explain(2)
+      // The segment is full: the next page begins one, which opens with the summaries.
+      messages = await sentFor(3)
+      expect(messages.map((m) => m.role)).toEqual(['user', 'user'])
+      expect(texts(messages[0].content)[0]).toContain('Page 2: S2')
+      expect(JSON.stringify(messages)).not.toMatch(/img1|img2|E1|E2/)
+      // A page left out between others begins a segment of its own, and one beyond the next is not asked of.
+      expect(session.skipPage({ page: 3, skip: true, total: 20 }).ok).toBe(true)
+      await run(session, client, [4])
+      const before = [segmentsOf(pdf), session.segmentState()]
+      messages = await sentFor(3)
+      expect(messages.map((m) => m.role)).toEqual(['user', 'user'])
+      expect(JSON.stringify(messages)).not.toMatch(/img4|E4/)
+      expect(await session.rewriteTokens(counting, 6)).toBeNull()
+      expect([segmentsOf(pdf), session.segmentState()]).toEqual(before)
     })
 
     it('begins a new segment from the summaries when the one being written is full', async () => {

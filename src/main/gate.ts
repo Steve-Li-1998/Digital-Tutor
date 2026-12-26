@@ -1,4 +1,4 @@
-import type { Backend } from './backend'
+import type { Backend, CountArgs } from './backend'
 import { Stopped } from './replies'
 
 /**
@@ -55,16 +55,19 @@ export class Gate {
 
 /**
  * A backend whose requests all go through `gate`: those that write (an explanation, an answer, a summary, a
- * translation) and those that turn text into vectors. Listing the models is not held back, since nothing
- * waits on it but the settings.
+ * translation), those that turn text into vectors and those that ask how many tokens a request holds. Listing
+ * the models is not held back, since nothing waits on it but the settings.
  */
 export function gated(backend: Backend, gate: Gate): Backend {
   const embed = backend.embed?.bind(backend)
+  const count = backend.count?.bind(backend)
   return {
     api: backend.api,
     // A request stopped before it was sent has brought nothing, as one stopped before the API answered.
     send: (args) => gate.run(() => backend.send(args), args.signal, () => new Stopped(null)),
     models: (kind) => backend.models(kind),
     ...(embed ? { embed: (model: string, texts: string[], signal: AbortSignal) => gate.run(() => embed(model, texts, signal), signal) } : {}),
+    // One given up while it waits has no number to give, like any that came to nothing.
+    ...(count ? { count: (args: CountArgs) => gate.run(() => count(args), args.signal).catch(() => null) } : {}),
   }
 }

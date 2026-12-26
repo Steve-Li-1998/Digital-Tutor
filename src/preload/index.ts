@@ -33,6 +33,7 @@ const api: TutorApi = {
   removeVectors: (key) => ipcRenderer.invoke('removeVectors', key),
   generatePage: (args) => ipcRenderer.invoke('generatePage', args),
   segmentState: () => ipcRenderer.invoke('segmentState'),
+  rewriteTokens: (page) => ipcRenderer.invoke('rewriteTokens', page),
   summarizePages: () => ipcRenderer.invoke('summarizePages'),
   ask: (args) => ipcRenderer.invoke('ask', args),
   regenerateAnswer: (args) => ipcRenderer.invoke('regenerateAnswer', args),

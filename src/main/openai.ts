@@ -326,28 +326,42 @@ export function toResponseInput(chain: StoreLine[], model: string): { instructio
   return { instructions, input }
 }
 
-/** Streams one reply through the Responses API and resolves with the response as it came back. */
-export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<{ raw: unknown; reply: Reply }> {
+/** What a request to the Responses API holds that the model reads. A count of its tokens is asked for with the same. */
+function responseBody(client: OpenAI, args: Pick<OpenAiArgs, 'model' | 'effort' | 'chain' | 'tools' | 'native'>) {
   const { instructions, input } = toResponseInput(args.chain, args.model)
   // OpenAI marks what its search found by itself. Others that offer the same search may not (Kimi): the model is told how.
   const toldToCite = args.native?.search === true && !isOpenAi(client)
+  return {
+    model: args.model,
+    instructions: toldToCite ? [instructions, CITATIONS].filter(Boolean).join('\n\n') : instructions,
+    input,
+    tools: [
+      ...args.tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown>, strict: false })),
+      // OpenAI's own search runs on its side and comes back as part of the reply.
+      ...(args.native?.search ? [{ type: 'web_search' as const }] : []),
+    ],
+    // With an effort the model reasons: a summary of the reasoning is shown. Models that do not reason refuse the field.
+    ...(args.effort ? { reasoning: { effort: args.effort, summary: 'auto' as const } } : {}),
+  }
+}
+
+/** How many tokens the request for a reply would send, as the API counts them. */
+export async function countResponse(client: OpenAI, args: Omit<OpenAiArgs, 'onDelta'>): Promise<number> {
+  // Asked once, and given up on rather than tried again: nothing waits on the number.
+  const counted = await client.responses.inputTokens.count(responseBody(client, args) as never, { signal: args.signal, maxRetries: 0 })
+  return counted.input_tokens
+}
+
+/** Streams one reply through the Responses API and resolves with the response as it came back. */
+export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<{ raw: unknown; reply: Reply }> {
   const create = (searchSources: boolean) => client.responses.create(
     {
-      model: args.model,
-      instructions: toldToCite ? [instructions, CITATIONS].filter(Boolean).join('\n\n') : instructions,
-      input,
-      tools: [
-        ...args.tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown>, strict: false })),
-        // OpenAI's own search runs on its side and comes back as part of the reply.
-        ...(args.native?.search ? [{ type: 'web_search' as const }] : []),
-      ],
+      ...responseBody(client, args),
       stream: true,
       // Nothing is kept on OpenAI's side: the conversation lives in the context file and is sent each time.
       store: false,
       ...responseCacheOptions(args.cache),
-      // With an effort the model reasons: a summary of the reasoning is shown, and the reasoning itself comes
-      // back sealed so that it can be handed to the model again. Models that do not reason refuse these fields.
-      ...(args.effort ? { reasoning: { effort: args.effort, summary: 'auto' as const } } : {}),
+      // The reasoning itself comes back sealed so that it can be handed to the model again.
       ...(args.effort || searchSources
         ? { include: [...(args.effort ? ['reasoning.encrypted_content' as const] : []), ...(searchSources ? ['web_search_call.action.sources' as const] : [])] }
         : {}),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { StoreLine } from '../shared/types'
 import { classifyError } from './claude'
-import { embedTexts, interactionRequest, listModels, makeGemini, streamInteraction, toInteractionInput, type GeminiArgs } from './gemini'
+import { embedTexts, interactionRequest, listModels, makeGemini, streamInteraction, toCountContents, toInteractionInput, type GeminiArgs } from './gemini'
 import { Stopped, readReply } from './replies'
 
 let seq = 0
@@ -115,6 +115,21 @@ describe('toInteractionInput', () => {
 
 const args = (over: Partial<GeminiArgs> = {}): GeminiArgs => ({
   model: 'gemini-x', effort: null, cache: { enabled: true, ttl: '5m' }, chain: conversation(), tools: [], signal: new AbortController().signal, onDelta: () => {}, ...over,
+})
+
+describe('toCountContents', () => {
+  it('lays out all the model would read as messages: the system prompt and tools ahead, calls and thoughts as text', () => {
+    const contents = toCountContents(args({ tools: [{ name: 'view_page', description: 'd', input_schema: { type: 'object' } }] }))
+    expect(contents.map((c) => c.role)).toEqual(['user', 'model', 'user', 'model', 'user'])
+    const [first, called, handed, answer, question] = contents.map((c) => c.parts)
+    expect((first[0] as { text: string }).text).toMatch(/^SYSTEM\n\n\[\{"type":"function","name":"view_page"/)
+    // The page follows in the same message: its picture, and what is written beside it.
+    expect(first.slice(1)).toEqual([{ text: 'now' }, { inlineData: { mimeType: 'image/jpeg', data: 'AAAA' } }, { text: '第 1 页' }])
+    expect(called).toEqual([{ text: 'pondering' }, { text: '{"name":"view_page","arguments":{"page":2}}' }])
+    expect(handed).toEqual([{ inlineData: { mimeType: 'image/jpeg', data: 'AAAA' } }, { text: '第 2 页的截图。' }])
+    expect(answer).toEqual([{ text: 'pondering' }, { text: '讲解' }])
+    expect(question).toEqual([{ text: '一个问题' }])
+  })
 })
 
 describe('interactionRequest', () => {

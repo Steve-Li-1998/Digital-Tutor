@@ -755,6 +755,11 @@ export interface TutorApi {
   /** How far the segment being written has got. */
   segmentState(): Promise<SegmentState>
   /**
+   * How many tokens the next question on a page would send, as the API of the profile in use counts them. Null
+   * where that is not to be had: the API cannot be asked, the PDF is not cut into segments, or the request failed.
+   */
+  rewriteTokens(page: number): Promise<number | null>
+  /**
    * Has every explained page summarised that lacks its summary: called after each page, while what was sent
    * for it is still in the cache, and when the reader asks for it. Otherwise that is done when the next page is
    * asked for. There is one such run at a time: a call while one is under way waits for that one and answers

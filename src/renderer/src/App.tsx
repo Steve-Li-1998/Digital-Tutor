@@ -36,7 +36,7 @@ function grown<T extends LiveReply>(reply: T, more: Delta): T {
   else parts.push({ text: delta })
   return { ...reply, [kind]: reply[kind] + delta, parts }
 }
-import { cacheActivityAt } from './cacheStatus'
+import { cacheActivityAt, cacheStatus } from './cacheStatus'
 import { CacheIndicator, CacheNote } from './components/CacheIndicator'
 import { generationTarget, pageAfter } from './generation'
 import { Icon } from './components/Icon'
@@ -236,6 +236,34 @@ export function App() {
     () => cacheActivityAt(page, trunk, branches, activeProfile ? { profile: activeProfile.name, model: activeProfile.model } : null, segment, skipped),
     [page, trunk, branches, activeProfile?.name, activeProfile?.model, segment, skipped],
   )
+  // Whether nothing is cached for the page: not yet, or no more. It comes to that by itself when the time runs out.
+  const [cacheGone, setCacheGone] = useState(false)
+  useEffect(() => {
+    const status = activeCache?.enabled ? cacheStatus(lastCache, activeCache.ttl, Date.now()) : null
+    setCacheGone(status !== null && status.state !== 'warm')
+    if (status?.state !== 'warm') return
+    const timer = window.setTimeout(() => setCacheGone(true), status.remainingMs + 100)
+    return () => window.clearTimeout(timer)
+  }, [lastCache, activeCache?.enabled, activeCache?.ttl])
+  // What the next request from the page then has to write, as the API counts it. Asked for where the PDF is cut
+  // into segments (without them the last request tells), once the page has been stayed on for a moment, and
+  // again when what would be sent changes. Null where there is no telling: no size is named then.
+  const [rewriteTokens, setRewriteTokens] = useState<number | null>(null)
+  const asked = branches[page]
+  useEffect(() => {
+    setRewriteTokens(null)
+    if (!cacheGone || !segment?.enabled || readonly) return
+    let current = true
+    const timer = window.setTimeout(() => {
+      void window.tutor.rewriteTokens(page).then((tokens) => {
+        if (current) setRewriteTokens(tokens)
+      })
+    }, 600)
+    return () => {
+      current = false
+      window.clearTimeout(timer)
+    }
+  }, [cacheGone, page, trunk, asked, segment, activeProfile?.id, activeProfile?.model, readonly])
 
   // What the generation loop reads, which must not wait for the next drawing.
   const skippedNow = useRef<ReadonlySet<number>>(new Set())
@@ -1251,8 +1279,8 @@ export function App() {
           quote={quote}
           onQuote={quoteSelection}
           picker={settings && <ModelPicker settings={settings} onSelect={selectModel} onEffort={selectEffort} />}
-          cacheIndicator={activeCache && <CacheIndicator settings={activeCache} last={lastCache} whole={!segment?.enabled} />}
-          cacheNote={activeCache && <CacheNote settings={activeCache} last={lastCache} whole={!segment?.enabled} />}
+          cacheIndicator={activeCache && <CacheIndicator settings={activeCache} last={lastCache} whole={!segment?.enabled} tokens={rewriteTokens} />}
+          cacheNote={activeCache && <CacheNote settings={activeCache} last={lastCache} whole={!segment?.enabled} tokens={rewriteTokens} />}
         />
       </main>
       {settingsLayer}

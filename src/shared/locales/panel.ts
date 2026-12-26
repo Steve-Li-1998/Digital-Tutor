@@ -180,8 +180,11 @@ export const en: Dictionary = {
     'The last request from here read {read} tokens from the cache and wrote {write}, {total} in all.',
   '提示词缓存已开启，当前模型在这一页的位置还没有缓存。':
     'Prompt caching is on; the model in use has nothing cached at this page yet.',
+  '提示词缓存已开启，当前模型在这一页的位置还没有缓存，从这里发出请求需要写入约 {tokens} tokens。':
+    'Prompt caching is on; the model in use has nothing cached at this page yet. A request from here has to write about {tokens} tokens.',
   '缓存有效，约 {time}后过期。{tokens}': 'The cache is alive and expires in about {time}. {tokens}',
   '缓存已失效，下次提问需要重新写入。{tokens}': 'Nothing is cached here any more: the next question has to write it again. {tokens}',
+  '缓存已失效，下次提问需要重新写入约 {tokens} tokens。': 'Nothing is cached here any more: the next question has to write about {tokens} tokens again.',
   '{minutes} 分 {seconds} 秒': '{minutes} min {seconds} s',
   '{days} 天 {hours} 小时': '{days}d {hours}h',
   '{hours} 小时 {minutes} 分': '{hours}h {minutes}m',
@@ -190,6 +193,8 @@ export const en: Dictionary = {
     'The prompt cache of this page is no longer valid (idle {time}); the next question has to write it again.',
   '这一页的提示词缓存已失效（前面的页面有变动），下次提问需要重新写入。':
     'The prompt cache of this page is no longer valid (a page before it changed); the next question has to write it again.',
+  '这一页的提示词缓存已失效（前面的页面有变动），下次提问需要重新写入约 {tokens} tokens。':
+    'The prompt cache of this page is no longer valid (a page before it changed); the next question has to write about {tokens} tokens again.',
   '这一页的提示词缓存已失效（已空闲 {time}），下次提问需要重新写入约 {tokens} tokens。':
     'The prompt cache of this page is no longer valid (idle {time}); the next question has to write about {tokens} tokens again.',
   '{seconds} 秒': '{seconds} s',
@@ -392,8 +397,11 @@ export const de: Dictionary = {
     'Die letzte Anfrage von hier hat {read} Tokens aus dem Cache gelesen und {write} geschrieben, zusammen {total}.',
   '提示词缓存已开启，当前模型在这一页的位置还没有缓存。':
     'Prompt-Caching ist aktiv; das verwendete Modell hat an dieser Seite noch nichts zwischengespeichert.',
+  '提示词缓存已开启，当前模型在这一页的位置还没有缓存，从这里发出请求需要写入约 {tokens} tokens。':
+    'Prompt-Caching ist aktiv; das verwendete Modell hat an dieser Seite noch nichts zwischengespeichert. Eine Anfrage von hier muss etwa {tokens} Tokens schreiben.',
   '缓存有效，约 {time}后过期。{tokens}': 'Der Cache ist gültig und läuft in etwa {time} ab. {tokens}',
   '缓存已失效，下次提问需要重新写入。{tokens}': 'Hier ist nichts mehr im Cache: Die nächste Frage muss ihn neu schreiben. {tokens}',
+  '缓存已失效，下次提问需要重新写入约 {tokens} tokens。': 'Hier ist nichts mehr im Cache: Die nächste Frage muss etwa {tokens} Tokens neu schreiben.',
   '{minutes} 分 {seconds} 秒': '{minutes} Min. {seconds} Sek.',
   '{days} 天 {hours} 小时': '{days} T. {hours} Std.',
   '{hours} 小时 {minutes} 分': '{hours} Std. {minutes} Min.',
@@ -402,6 +410,8 @@ export const de: Dictionary = {
     'Der Prompt-Cache dieser Seite ist nicht mehr gültig (seit {time} ungenutzt); die nächste Frage muss ihn neu schreiben.',
   '这一页的提示词缓存已失效（前面的页面有变动），下次提问需要重新写入。':
     'Der Prompt-Cache dieser Seite ist nicht mehr gültig (eine Seite davor hat sich geändert); die nächste Frage muss ihn neu schreiben.',
+  '这一页的提示词缓存已失效（前面的页面有变动），下次提问需要重新写入约 {tokens} tokens。':
+    'Der Prompt-Cache dieser Seite ist nicht mehr gültig (eine Seite davor hat sich geändert); die nächste Frage muss etwa {tokens} Tokens neu schreiben.',
   '这一页的提示词缓存已失效（已空闲 {time}），下次提问需要重新写入约 {tokens} tokens。':
     'Der Prompt-Cache dieser Seite ist nicht mehr gültig (seit {time} ungenutzt); die nächste Frage muss etwa {tokens} Tokens neu schreiben.',
   '{seconds} 秒': '{seconds} Sek.',

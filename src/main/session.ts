@@ -9,7 +9,7 @@ import type {
 } from '../shared/types'
 import { fitConcurrency } from '../shared/types'
 import { TTL_MS } from '../shared/cache'
-import { hasNativeFetch, hasNativeSearch, type Backend } from './backend'
+import { hasNativeFetch, hasNativeSearch, type Backend, type NativeWeb } from './backend'
 import { actionOf, classifyError, errorForModel, isAssistant, isStaleThinking, keepable, questionContent, toDisplay, type FailureCode } from './claude'
 import { t } from './i18n'
 import { Stopped, Unsendable, replyOf } from './replies'
@@ -173,6 +173,8 @@ export class Session {
    * summary): by the segment's id, and by its id with the page (`id:page`).
    */
   private touched = new Map<string, number>()
+  /** What the API counted for a request it was asked the size of, by a digest of that request (see `rewriteTokens`). */
+  private readonly counted = new Map<string, number>()
   private readonly aborter = new AbortController()
   /**
    * The API refused a request over stale thinking, and the reader has not decided yet: one of a segment, by
@@ -1299,6 +1301,73 @@ export class Session {
     }
   }
 
+  /**
+   * The tools a request with the messages `sending` offers. The API's own web tools take the place of the
+   * app's, which have the same names. An API without a reader of its own keeps the app's; one without a search
+   * of its own has none.
+   */
+  private offered(client: Backend, sending: StoreLine[]): { native: NativeWeb; tools: ReturnType<typeof toolsFor> } {
+    const { web } = this.config()
+    const native = { search: web.native === true && hasNativeSearch(client.api), fetch: web.native === true && web.fetch !== null && hasNativeFetch(client.api) }
+    return { native, tools: toolsFor({ search: web.search !== null && !web.native, fetch: web.fetch !== null && !native.fetch, clock: usesTool(sending, TIME_TOOL) }) }
+  }
+
+  /**
+   * How many tokens the next request from `page` would send, as the API counts them: about what it has to write
+   * to the cache when nothing is cached for the page, or nothing any more. On an explained page that request is
+   * a question; on one that is not, the request for its explanation, as long as the page can be explained now
+   * (the next one, or one left out between others). Asked of the API where it can be asked (see `Backend.count`),
+   * and null wherever that comes to nothing, which whoever asks has to be content with.
+   * Only where the PDF is cut into segments: there such a request begins a segment, which is small, or goes on
+   * with one. Without them it sends everything up to the page, and what the last request read and wrote says
+   * how much that is. Nothing is changed by asking: what is made up here is not kept.
+   */
+  async rewriteTokens(client: Backend, page: number): Promise<number | null> {
+    const { profile, model, effort, cache, summary } = this.config()
+    // Where summaries are missing they are written first, and the request would open with more than it does now.
+    if (!client.count || this.readonly || !cache.enabled || !summary.enabled || this.lacksBefore(page)) return null
+    const explanation = this.explanationOf(page)
+    const sent = explanation ? this.questionOn(page, explanation) : await this.requestFor(page)
+    if (!sent) return null
+    const lines = sent.lines
+    const { native, tools } = this.offered(client, lines)
+    // The same request is asked of once: the reader comes back to a page more often than it changes.
+    const key = createHash('sha1').update(JSON.stringify([client.api, profile, model, effort, cache, native, tools.map((tool) => tool.name), sent.dropStale, lines.map((l) => l.raw)])).digest('hex')
+    const known = this.counted.get(key)
+    if (known !== undefined) return known
+    const tokens = await client.count({ model, effort, cache, chain: this.stamped(lines, this.now().toISOString()), tools, native, dropStaleThinking: sent.dropStale, signal: this.aborter.signal })
+    if (tokens !== null) this.counted.set(key, tokens)
+    return tokens
+  }
+
+  /** What a question on an explained page would send, with a question of one sign standing for the one to come. */
+  private questionOn(page: number, explanation: StoreLine): Sent {
+    const head = this.heads.get(page) ?? explanation.id
+    const thread = chainTo(this.lines, head).filter((l) => l.meta.lane !== 'trunk')
+    return this.within(this.segmentFor(page) ?? this.alone(page), this.pageLines(page)[0].id, [...thread, newLine(head, 'branch', page, { role: 'user', content: '?' })])
+  }
+
+  /**
+   * What the request for the explanation of `page` would send, were it made now (see `generatePage`). Null for a
+   * page that cannot be explained now: one being written, or one beyond the next, which is explained after the
+   * pages before it and goes where they leave things. And where the page cannot be drawn.
+   */
+  private async requestFor(page: number): Promise<Sent | null> {
+    const missing = page >= 1 && page < this.reach()
+    if (this.writing === page || (page !== this.nextPage() && !missing)) return null
+    const data = await this.renderPage(page).catch(() => null)
+    // It may have been explained, or begun, while it was drawn.
+    if (!data || this.explanationOf(page) || this.writing === page) return null
+    const { pagePrompt, language } = this.config()
+    const user = newLine(null, 'trunk', page, {
+      role: 'user',
+      content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } }, { type: 'text', text: fillPagePrompt(pagePrompt, page, this.totalPages, language) }],
+    })
+    // One left out between others begins a segment of its own. So does the next page where no segment takes it.
+    const open = missing ? null : this.openSegment()
+    return open ? this.within(open, undefined, [user]) : { lines: [this.systemLine(), ...this.opening(page), user], dropStale: false, segment: null }
+  }
+
   segmentState(): SegmentState {
     const { summary } = this.config()
     const kept = trunkReplies(this.lines).map((reply) => reply.meta.page ?? 0).filter((page) => this.holding(page).length > 0)
@@ -1754,10 +1823,7 @@ export class Session {
       for (let round = 0; ; round++) {
         // Worked out for every request: a tool the model has just called must be defined in the next one.
         const sending = [...chain, ...added]
-        // The API's own web tools take the place of the app's, which have the same names. An API without a
-        // reader of its own keeps the app's; one without a search of its own has none.
-        const native = { search: web.native === true && hasNativeSearch(client.api), fetch: web.native === true && web.fetch !== null && hasNativeFetch(client.api) }
-        const tools = toolsFor({ search: web.search !== null && !web.native, fetch: web.fetch !== null && !native.fetch, clock: usesTool(sending, TIME_TOOL) })
+        const { native, tools } = this.offered(client, sending)
         const breakOff = (): void => {
           const note = this.line((added.at(-1) ?? user).id, lane, page, { role: 'user', content: failed ? FAILED_NOTE : STOPPED_NOTE })
           note.meta.step = true

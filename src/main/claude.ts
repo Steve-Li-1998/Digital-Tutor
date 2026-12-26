@@ -273,6 +273,47 @@ export function keepable(content: unknown, later: unknown = []): unknown[] {
 const ended = (error: unknown): unknown =>
   error instanceof Anthropic.AnthropicError && !(error instanceof Anthropic.APIError) ? new Error(t('接口的回复没有正常结束。')) : error
 
+/** What a request for a reply says besides how long the reply may be. A count of its tokens is asked for with the same. */
+function requestBody(model: string, effort: Effort | null, cache: CacheSettings, request: ClaudeRequest, tools: unknown[]) {
+  return {
+    model,
+    thinking: REQUEST.thinking,
+    // Without an effort the model uses its own default.
+    ...(effort ? { output_config: { effort } } : {}),
+    // Caches the growing prefix so each next page / question re-reads it cheaply.
+    ...(cache.enabled ? { cache_control: { type: 'ephemeral' as const, ttl: cache.ttl === '1h' ? ('1h' as const) : ('5m' as const) } } : {}),
+    tools: tools as Anthropic.ToolUnion[],
+    system: request.system,
+    messages: request.messages,
+  }
+}
+
+/** With this the API leaves thinking blocks out that no longer match their conversation, instead of refusing the request. */
+const DROP_STALE = { ...REQUEST.thinking, block_binding: { prefix_mismatch_behavior: 'drop_block' as const } }
+
+/** How many tokens the request for a reply would send, as the API counts them. Nothing is written and nothing billed. */
+export async function countReply(
+  client: Anthropic,
+  model: string,
+  effort: Effort | null,
+  cache: CacheSettings,
+  request: ClaudeRequest,
+  tools: unknown[],
+  dropStaleThinking: boolean,
+  signal: AbortSignal,
+): Promise<number> {
+  const body = requestBody(model, effort, cache, request, tools)
+  // Asked once, and given up on rather than tried again: nothing waits on the number.
+  const options = { signal, maxRetries: 0 }
+  const counted = dropStaleThinking
+    ? await client.beta.messages.countTokens(
+        { ...body, betas: [THINKING_BINDING_BETA], tools: tools as Anthropic.Beta.BetaToolUnion[], thinking: DROP_STALE, messages: body.messages as Anthropic.Beta.BetaMessageParam[] } as never,
+        options,
+      )
+    : await client.messages.countTokens(body as never, options)
+  return counted.input_tokens
+}
+
 /** Streams one reply and resolves with the complete API message. Rejects with `Stopped` when it is broken off. */
 export async function streamReply(
   client: Anthropic,
@@ -291,25 +332,14 @@ export async function streamReply(
   signal: AbortSignal,
   onDelta: (delta: Delta) => void,
 ): Promise<Anthropic.Message> {
-  const body = {
-      model,
-      max_tokens: REQUEST.max_tokens,
-      thinking: REQUEST.thinking,
-      // Without an effort the model uses its own default.
-      ...(effort ? { output_config: { effort } } : {}),
-      // Caches the growing prefix so each next page / question re-reads it cheaply.
-      ...(cache.enabled ? { cache_control: { type: 'ephemeral' as const, ttl: cache.ttl === '1h' ? ('1h' as const) : ('5m' as const) } } : {}),
-      tools: tools as Anthropic.ToolUnion[],
-      system: request.system,
-      messages: request.messages,
-  }
+  const body = { ...requestBody(model, effort, cache, request, tools), max_tokens: REQUEST.max_tokens }
   const stream = dropStaleThinking
     ? client.beta.messages.stream(
         {
           ...body,
           betas: [THINKING_BINDING_BETA],
           tools: tools as Anthropic.Beta.BetaToolUnion[],
-          thinking: { ...REQUEST.thinking, block_binding: { prefix_mismatch_behavior: 'drop_block' } },
+          thinking: DROP_STALE,
           messages: body.messages as Anthropic.Beta.BetaMessageParam[],
         },
         { signal },

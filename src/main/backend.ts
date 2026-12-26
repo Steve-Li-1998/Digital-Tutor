@@ -1,10 +1,10 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type OpenAI from 'openai'
 import type { ApiType, CacheSettings, Delta, Effort, ModelInfo, ReplyUsage, StoreLine } from '../shared/types'
-import { makeClient, streamReply, toRequest, type ToolDefinition } from './claude'
-import { makeOpenAI, streamChat, streamResponse } from './openai'
+import { countReply, makeClient, streamReply, toRequest, type ToolDefinition } from './claude'
+import { countResponse, makeOpenAI, streamChat, streamResponse } from './openai'
 import type { GoogleGenAI } from '@google/genai'
-import { embedTexts, listModels, makeGemini, streamInteraction } from './gemini'
+import { countInteraction, embedTexts, listModels, makeGemini, streamInteraction } from './gemini'
 import { Unsendable, readReply, type Call } from './replies'
 
 /** One request for a reply to the conversation in `chain`. */
@@ -23,6 +23,9 @@ export interface SendArgs {
   signal: AbortSignal
   onDelta: (delta: Delta) => void
 }
+
+/** A request as it would be sent, to be asked the size of: nothing comes back of it but a number. */
+export type CountArgs = Omit<SendArgs, 'onDelta'>
 
 export interface NativeWeb {
   search: boolean
@@ -69,6 +72,34 @@ export interface Backend {
   models(kind?: 'text' | 'embedding'): Promise<ModelInfo[]>
   /** Turns texts into vectors with an embedding model, one for each, in their order. Left out: the API has no such models. */
   embed?(model: string, texts: string[], signal: AbortSignal): Promise<number[][]>
+  /**
+   * How many tokens a request would send, as the API itself counts them, without the request being made. Null
+   * whenever that comes to nothing: the endpoint does not know the question, or could not be reached. Left out:
+   * the API has no such question, or the profile gives no address to ask it at.
+   */
+  count?(args: CountArgs): Promise<number | null>
+}
+
+/** How long an API is waited on to say how many tokens a request holds. */
+const COUNT_TIMEOUT_MS = 20_000
+
+/**
+ * Asks for a count and answers null where none is to be had. A model whose endpoint does not know the
+ * question (many that speak an API lack it) is not asked again for as long as the backend lives.
+ */
+function counter(ask: (args: CountArgs) => Promise<number | undefined>): (args: CountArgs) => Promise<number | null> {
+  const without = new Set<string>()
+  return async (args) => {
+    if (without.has(args.model)) return null
+    try {
+      const tokens = await ask({ ...args, signal: AbortSignal.any([args.signal, AbortSignal.timeout(COUNT_TIMEOUT_MS)]) })
+      return typeof tokens === 'number' && tokens > 0 ? Math.round(tokens) : null
+    } catch (error) {
+      const status = (error as { status?: unknown } | null)?.status
+      if (status === 404 || status === 405 || status === 501) without.add(args.model)
+      return null
+    }
+  }
 }
 
 const turn = (api: ApiType, raw: unknown): Turn => {
@@ -88,6 +119,7 @@ export function anthropicBackend(client: Anthropic): Backend {
       for await (const model of client.models.list()) models.push({ id: model.id, name: model.display_name || model.id })
       return models
     },
+    count: counter((args) => countReply(client, args.model, args.effort, args.cache, toRequest(args.chain, args.native), [...args.tools, ...anthropicWebTools(args.native)], args.dropStaleThinking, args.signal)),
   }
 }
 
@@ -112,6 +144,8 @@ export function openAiBackend(client: OpenAI, api: 'openai-chat-completions' | '
       const response = await client.embeddings.create({ model, input: texts, encoding_format: 'float' }, { signal })
       return [...response.data].sort((a, b) => a.index - b.index).map((item) => item.embedding)
     },
+    // Chat Completions has no way to ask.
+    ...(api === 'openai-responses' ? { count: counter((args) => countResponse(client, args)) } : {}),
   }
 }
 
@@ -124,14 +158,21 @@ export function geminiBackend(client: GoogleGenAI): Backend {
     },
     models: (kind) => listModels(client, kind),
     embed: (model, texts, signal) => embedTexts(client, model, texts, signal),
+    count: counter((args) => countInteraction(client, args)),
   }
 }
 
 /** The backend for one API profile. */
 export function makeBackend(profile: { apiType: ApiType; urlMode: 'base' | 'full'; url: string }, apiKey: string | null): Backend {
-  if (profile.apiType === 'gemini-interactions') return geminiBackend(makeGemini(profile, apiKey))
-  if (profile.apiType === 'openai-chat-completions' || profile.apiType === 'openai-responses') return openAiBackend(makeOpenAI(profile, apiKey), profile.apiType)
-  return anthropicBackend(makeClient(profile, apiKey))
+  const backend =
+    profile.apiType === 'gemini-interactions' ? geminiBackend(makeGemini(profile, apiKey))
+    : profile.apiType === 'openai-chat-completions' || profile.apiType === 'openai-responses' ? openAiBackend(makeOpenAI(profile, apiKey), profile.apiType)
+    : anthropicBackend(makeClient(profile, apiKey))
+  // With a full address every request goes to that one place, which is where replies are asked for: a count
+  // sent there would be read as a request for a reply, and there is no telling where else to ask.
+  if (!profile.url.trim() || profile.urlMode !== 'full') return backend
+  const { count: _count, ...rest } = backend
+  return rest
 }
 
 /** Stands in for a backend that cannot be used. Every request fails with `problem`, so a question is kept like any other that failed. */

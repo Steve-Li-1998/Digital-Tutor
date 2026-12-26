@@ -588,6 +588,17 @@ function registerIpc(): void {
     return paneOf(e)?.session?.segmentState() ?? { enabled, every, pages: 0, kept: [] }
   })
 
+  ipcMain.handle('rewriteTokens', async (e, page: number): Promise<number | null> => {
+    const pane = paneOf(e)
+    if (!pane?.session || !Number.isInteger(page)) return null
+    try {
+      // Only a number that may be had or not: a profile without a model is not given one for it, nor complained of.
+      return profileOf(pane).model ? await pane.session.rewriteTokens(getClient(pane), page) : null
+    } catch {
+      return null
+    }
+  })
+
   ipcMain.handle('summarizePages', async (e): Promise<ApiResult<true>> => {
     const pane = paneOf(e)
     if (!pane?.session) return noSession()

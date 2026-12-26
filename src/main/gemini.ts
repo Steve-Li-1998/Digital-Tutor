@@ -105,7 +105,7 @@ export interface GeminiArgs {
 }
 
 /** The body of the request for one reply. */
-export function interactionRequest(args: GeminiArgs): Record<string, unknown> {
+export function interactionRequest(args: Pick<GeminiArgs, 'model' | 'effort' | 'cache' | 'chain' | 'tools' | 'native'>): Record<string, unknown> {
   const { system, input } = toInteractionInput(args.chain)
   const tools = [
     ...args.tools.map((tool) => ({ type: 'function', name: tool.name, description: tool.description, parameters: tool.input_schema })),
@@ -123,6 +123,46 @@ export function interactionRequest(args: GeminiArgs): Record<string, unknown> {
     // Gemini caches by itself, and may charge for what it writes: a request that will not be built on writes nothing.
     ...(args.cache.enabled ? {} : { cache_control: { mode: 'off' } }),
   }
+}
+
+type Counted = { role: 'user' | 'model'; parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> }
+
+/**
+ * A request as Google counts tokens: it has no way to ask of an interaction, only of a list of messages, and
+ * takes neither a system prompt nor tools beside them. So all the model would read is laid out as messages:
+ * the system prompt and the tools as text ahead of the rest, a call as the text of what it asks, a thought as
+ * its summary. The number that comes of it is near what the request holds, not exactly that.
+ */
+export function toCountContents(args: Pick<GeminiArgs, 'model' | 'effort' | 'cache' | 'chain' | 'tools' | 'native'>): Counted[] {
+  const request = interactionRequest(args) as { system_instruction?: string; input: Step[]; tools?: unknown[] }
+  const contents: Counted[] = []
+  const add = (role: Counted['role'], parts: Counted['parts']): void => {
+    if (!parts.length) return
+    const last = contents.at(-1)
+    if (last?.role === role) last.parts.push(...parts)
+    else contents.push({ role, parts: [...parts] })
+  }
+  const partsOf = (content: unknown): Counted['parts'] =>
+    (Array.isArray(content) ? (content as Array<{ type?: string; text?: unknown; data?: unknown; mime_type?: unknown }>) : []).flatMap((part): Counted['parts'] => {
+      if (part.type === 'image' && typeof part.data === 'string') return [{ inlineData: { mimeType: String(part.mime_type ?? 'image/jpeg'), data: part.data } }]
+      return part.type === 'text' && typeof part.text === 'string' && part.text ? [{ text: part.text }] : []
+    })
+  const ahead = [request.system_instruction ?? '', request.tools?.length ? JSON.stringify(request.tools) : ''].filter(Boolean).join('\n\n')
+  if (ahead) add('user', [{ text: ahead }])
+  for (const step of request.input) {
+    if (step.type === 'user_input') add('user', partsOf(step['content']))
+    else if (step.type === 'model_output') add('model', partsOf(step['content']))
+    else if (step.type === 'thought') add('model', partsOf(step['summary']))
+    else if (step.type === 'function_call') add('model', [{ text: JSON.stringify({ name: step['name'], arguments: step['arguments'] }) }])
+    else if (step.type === 'function_result') add('user', typeof step['result'] === 'string' ? (step['result'] ? [{ text: step['result'] }] : []) : partsOf(step['result']))
+  }
+  return contents
+}
+
+/** About how many tokens the request for a reply would send (see `toCountContents`). */
+export async function countInteraction(client: GoogleGenAI, args: Omit<GeminiArgs, 'onDelta'>): Promise<number | undefined> {
+  const counted = await client.models.countTokens({ model: args.model, contents: toCountContents(args), config: { abortSignal: args.signal } })
+  return counted.totalTokens
 }
 
 /** An error of the SDK as the app tells of one: the HTTP status, and what the API said. Anything else stays what it is. */
