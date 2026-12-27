@@ -12,7 +12,7 @@ PDF courseware on the left, AI explanation on the right. Digital Tutor is a desk
 - **Notes**: every PDF has a Markdown notes file. Edit it yourself, or have the model organise it: each change the model makes is shown to you and written only once you approve it. Page links in the notes jump to the page.
 - **Translating the slides**: [MinerU](https://mineru.net) reads the layout of the pages, and the translated text is laid over the original where it stood. Switch back to the original at any time. Use MinerU's online service, or run it on your own computer.
 - **Web access** (optional): the model's own search, or Tavily or Brave, and the model can read web pages. Answers cite their sources.
-- **Several providers**: the Anthropic Messages, OpenAI Chat Completions, OpenAI Responses and Gemini Interactions APIs. Keep several profiles, each with its own endpoint, so compatible gateways work too. Prompt caching is supported; token usage is counted, and the cost of an answer is shown where the endpoint reports it.
+- **Several providers**: the Anthropic Messages, OpenAI Chat Completions, OpenAI Responses and Gemini Interactions APIs. Keep several profiles, each with its own endpoint, so compatible gateways work too. Or sign in with your ChatGPT account and use your paid ChatGPT subscription in place of an API key. Prompt caching is supported; token usage is counted, and the cost of an answer is shown where the endpoint reports it.
 - **Interface languages**: English, Deutsch and 简体中文. The language of the explanations is set apart from the interface's.
 - **Your own prompts**: the system prompt, the prompt sent with each page and the translation prompt can all be changed in the settings.
 
@@ -20,11 +20,11 @@ PDF courseware on the left, AI explanation on the right. Digital Tutor is a desk
 
 Download the Windows installer (`.exe`) from [Releases](https://github.com/Steve-Li-1998/Digital-Tutor/releases). Only Windows x64 is available for now.
 
-On first start, enter the API you use and its key in the settings, and you are ready.
+On first start, enter the API you use and its key in the settings, and you are ready. To use a ChatGPT subscription, choose “OpenAI (ChatGPT subscription)” as the API type and sign in there: no key is needed, and a free ChatGPT account cannot be used this way.
 
 ## Where your data is kept
 
-- **API keys**: in the operating system's credential store, never in a file.
+- **API keys, and the tokens of a ChatGPT sign-in**: in the operating system's credential store, never in a file.
 - **Settings and usage records**: in the app's user data folder (`settings.json`, `usage.jsonl`).
 - **Explanations and notes of each PDF**: in a `.tutor/<name of the PDF>/` folder beside the PDF. For `C:/course/Lecture 3.pdf` that is `C:/course/.tutor/Lecture 3/`. The notes are a plain `notes.md` that any editor opens.
 

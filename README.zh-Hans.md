@@ -12,7 +12,7 @@
 - **笔记**：每份课件配一个 Markdown 笔记文件。你可以自己编辑，也可以让模型来整理。模型对笔记的每一处修改都要先经过你批准才会写入。笔记里的页码链接点一下就能跳到对应的页。
 - **课件翻译**：借助 [MinerU](https://mineru.net) 识别页面版面，把页面上的文字翻译后叠在原来的位置上，随时可以切回原文。MinerU 可以用官方的在线服务，也可以装在自己电脑上运行。
 - **联网**（可选）：可以用模型自带的搜索，也可以接 Tavily 或 Brave 搜索，还能让模型读取网页。回答里会注明出处。
-- **多家模型**：支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini Interactions 这几种接口。可以保存多组配置，自定义接口地址，适合各类兼容网关。支持提示缓存，会统计 token 用量；接口返回了费用时，也会显示这次回答的花费。
+- **多家模型**：支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini Interactions 这几种接口。可以保存多组配置，自定义接口地址，适合各类兼容网关。也可以用自己的 ChatGPT 账号登录，直接使用 ChatGPT 付费订阅的额度，不需要 API Key。支持提示缓存，会统计 token 用量；接口返回了费用时，也会显示这次回答的花费。
 - **界面语言**：简体中文、English、Deutsch。讲解用的语言可以单独设置。
 - **提示词可改**：系统提示词、每页的提示词和翻译提示词都可以在设置里修改。
 
@@ -20,11 +20,11 @@
 
 在 [Releases](https://github.com/Steve-Li-1998/Digital-Tutor/releases) 页面下载 Windows 安装包（`.exe`）。目前只提供 Windows x64 版本。
 
-第一次打开时，在设置里填好要用的接口和 API Key 就可以开始了。
+第一次打开时，在设置里填好要用的接口和 API Key 就可以开始了。要用 ChatGPT 订阅，把接口类型选成“OpenAI（ChatGPT 订阅）”，在那里登录即可：不需要 API Key，免费的 ChatGPT 账号不能这样用。
 
 ## 数据放在哪里
 
-- **API Key**：存在操作系统的凭据管理器里，不会写进任何文件。
+- **API Key 和 ChatGPT 登录的令牌**：存在操作系统的凭据管理器里，不会写进任何文件。
 - **设置和用量记录**：存在应用的用户数据目录里（`settings.json`、`usage.jsonl`）。
 - **每份课件的讲解记录和笔记**：放在课件旁边的 `.tutor/<课件名>/` 文件夹里，例如 `C:/course/Lecture 3.pdf` 对应 `C:/course/.tutor/Lecture 3/`。其中笔记是普通的 `notes.md`，用任何编辑器都能打开。
 
