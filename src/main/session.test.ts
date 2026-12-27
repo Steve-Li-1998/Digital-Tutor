@@ -963,6 +963,32 @@ describe('Session', () => {
       expect(again.state().trunk.map((p) => [p.page, p.text])).toEqual([[1, 'E1'], [2, 'E2'], [3, 'E3'], [4, 'E4']])
     })
 
+    it('names the segment in every request of it, for an API that keeps its cache by such a name', async () => {
+      const named: Array<string | undefined> = []
+      const naming = (script: string[]): Backend => {
+        const inner = fakeClient(script, [])
+        return { ...inner, send: (args) => (named.push(args.session), inner.send(args)) }
+      }
+      const { session } = Session.open(tmpPdf(), config(every(2)))
+      await run(session, naming(['E1', 'S1', 'E2', 'S2', 'E3', 'S3']), [1, 2, 3])
+      // Two pages and their summaries in the first segment, the third page and its summary in the next.
+      expect(named.every((name) => /^[0-9a-f-]{36}$/.test(name ?? ''))).toBe(true)
+      expect(new Set(named.slice(0, 4)).size).toBe(1)
+      expect(new Set(named.slice(4)).size).toBe(1)
+      expect(named[4]).not.toBe(named[0])
+
+      // A PDF that is not cut into segments is one conversation, with one name that follows from the PDF and the model.
+      named.length = 0
+      const pdf = tmpPdf()
+      const whole = config({ summary: { enabled: false, every: 30, keep: 0 } })
+      await run(Session.open(pdf, whole).session, naming(['E1', 'E2']), [1, 2])
+      await run(Session.open(pdf, whole).session, naming(['E3']), [3])
+      await run(Session.open(pdf, config({ summary: { enabled: false, every: 30, keep: 0 }, model: 'model-b' })).session, naming(['E4']), [4])
+      expect(named[0]).toMatch(/^[0-9a-f-]{36}$/)
+      expect(new Set(named.slice(0, 3)).size).toBe(1)
+      expect(named[3]).not.toBe(named[0])
+    })
+
     it('repeats the last pages before a segment in full at its start', async () => {
       const pdf = tmpPdf()
       const seen: SeenRequest[] = []

@@ -252,6 +252,24 @@ export const en: Dictionary = {
   '清除 {model} 的统计': 'Clear statistics for {model}',
   清除所选模型的统计: 'Clear statistics for the selected model',
   清除全部模型的统计: 'Clear statistics for all models',
+
+  // A profile that is signed in to ChatGPT
+  'Anthropic（Messages）': 'Anthropic (Messages)',
+  'OpenAI（ChatGPT 订阅）': 'OpenAI (ChatGPT subscription)',
+  '用自己的 ChatGPT 账号登录，请求计入 ChatGPT 付费订阅的额度，不需要 API key。走的是 OpenAI 的 Responses 接口；免费账号不能用。':
+    'Sign in with your own ChatGPT account: requests count against the usage of your paid ChatGPT subscription, and no API key is needed. It uses OpenAI\'s Responses API. Free accounts cannot use it.',
+  'ChatGPT 账号': 'ChatGPT account',
+  '保存设置后生效。不保存就离开设置，这次登录会被撤销。': 'Takes effect once the settings are saved. If you leave the settings without saving, this sign-in is revoked.',
+  '已登录：{account}': 'Signed in: {account}',
+  已登录: 'Signed in',
+  管理用量: 'Manage usage',
+  退出登录: 'Sign out',
+  '正在等待浏览器里的登录…': 'Waiting for the sign-in in the browser…',
+  '用 ChatGPT 登录': 'Sign in with ChatGPT',
+  '登录在浏览器里完成，授权页会问是否允许 Digital Tutor 使用你的套餐额度。令牌保存在系统凭据管理器里，不会写入设置文件。用量和上限在 ChatGPT 的设置里查看和调整。':
+    'You sign in in the browser, where a consent page asks whether Digital Tutor may use your plan. The tokens are kept in the system credential manager and are not written to the settings file. Usage and limits are shown and changed in the ChatGPT settings.',
+  '缓存由服务端自动完成，不能关闭，也不能改保留时间。程序按 30 分钟来分段和计时；实际保留多久，OpenAI 没有说明。':
+    'The server caches by itself: it cannot be switched off, and its retention time cannot be changed. The app goes by 30 minutes for its segments and its clock; how long the cache really lasts, OpenAI does not say.',
 }
 
 export const de: Dictionary = {
@@ -506,4 +524,22 @@ export const de: Dictionary = {
   '清除 {model} 的统计': 'Statistik für {model} löschen',
   清除所选模型的统计: 'Statistik des gewählten Modells löschen',
   清除全部模型的统计: 'Statistik aller Modelle löschen',
+
+  // A profile that is signed in to ChatGPT
+  'Anthropic（Messages）': 'Anthropic (Messages)',
+  'OpenAI（ChatGPT 订阅）': 'OpenAI (ChatGPT-Abo)',
+  '用自己的 ChatGPT 账号登录，请求计入 ChatGPT 付费订阅的额度，不需要 API key。走的是 OpenAI 的 Responses 接口；免费账号不能用。':
+    'Anmeldung mit dem eigenen ChatGPT-Konto: Anfragen zählen zur Nutzung Ihres bezahlten ChatGPT-Abos, ein API-Schlüssel ist nicht nötig. Verwendet wird die Responses-API von OpenAI. Kostenlose Konten können sie nicht nutzen.',
+  'ChatGPT 账号': 'ChatGPT-Konto',
+  '保存设置后生效。不保存就离开设置，这次登录会被撤销。': 'Gilt, sobald die Einstellungen gespeichert sind. Wenn Sie die Einstellungen ohne Speichern verlassen, wird diese Anmeldung widerrufen.',
+  '已登录：{account}': 'Angemeldet: {account}',
+  已登录: 'Angemeldet',
+  管理用量: 'Nutzung verwalten',
+  退出登录: 'Abmelden',
+  '正在等待浏览器里的登录…': 'Warte auf die Anmeldung im Browser…',
+  '用 ChatGPT 登录': 'Mit ChatGPT anmelden',
+  '登录在浏览器里完成，授权页会问是否允许 Digital Tutor 使用你的套餐额度。令牌保存在系统凭据管理器里，不会写入设置文件。用量和上限在 ChatGPT 的设置里查看和调整。':
+    'Die Anmeldung erfolgt im Browser; dort fragt eine Zustimmungsseite, ob Digital Tutor Ihr Abo nutzen darf. Die Token werden in der Anmeldeinformationsverwaltung des Systems gespeichert und nicht in die Einstellungsdatei geschrieben. Nutzung und Limits werden in den ChatGPT-Einstellungen angezeigt und geändert.',
+  '缓存由服务端自动完成，不能关闭，也不能改保留时间。程序按 30 分钟来分段和计时；实际保留多久，OpenAI 没有说明。':
+    'Der Server speichert von selbst zwischen: Das lässt sich nicht abschalten, und die Aufbewahrungsdauer lässt sich nicht ändern. Die App rechnet für ihre Abschnitte und ihre Uhr mit 30 Minuten; wie lange der Zwischenspeicher wirklich hält, gibt OpenAI nicht an.',
 }

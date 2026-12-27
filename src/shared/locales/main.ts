@@ -98,6 +98,31 @@ export const en: Dictionary = {
   '用户提示词不能为空。': 'The user prompt must not be empty.',
   '设置已经在另一个窗口修改过。请重新载入设置后再修改，以免覆盖那边的改动。':
     'The settings have been changed in another window. Reload them before making changes, so that the changes made there are not overwritten.',
+
+  // Signing in to ChatGPT
+  '无法确认 ChatGPT 的登录地址，请稍后再试。': 'The address of the ChatGPT sign-in could not be confirmed. Please try again later.',
+  'ChatGPT 返回的令牌无法读取，请重新登录。': 'The tokens ChatGPT returned could not be read. Please sign in again.',
+  '无法确认 ChatGPT 返回的身份，请重新登录。': 'The identity ChatGPT returned could not be confirmed. Please sign in again.',
+  '暂时无法验证 ChatGPT 返回的身份，请稍后再试。': 'The identity ChatGPT returned cannot be verified at the moment. Please try again later.',
+  '这次登录没有得到使用 ChatGPT 套餐额度的许可。请重新登录，并在授权页同意使用套餐额度。':
+    'This sign-in did not get permission to use the ChatGPT plan. Please sign in again and agree to the use of your plan on the consent page.',
+  'ChatGPT 返回的令牌不完整，请重新登录。': 'The tokens ChatGPT returned are incomplete. Please sign in again.',
+  '已回到 Digital Tutor，可以关闭这个页面。': 'You are back in Digital Tutor and can close this page.',
+  '已取消登录。': 'The sign-in was cancelled.',
+  '等了 10 分钟，浏览器里的登录没有完成。': 'The sign-in in the browser was not completed within 10 minutes.',
+  '本机接收登录结果的端口出了问题，请重试。': 'The local port that receives the result of the sign-in failed. Please try again.',
+  '本机没有可用的端口接收登录结果，请重试。': 'There is no free local port to receive the result of the sign-in. Please try again.',
+  '没有在授权页同意，登录没有完成。': 'The consent page was not agreed to, so the sign-in was not completed.',
+  'ChatGPT 没有完成登录：{reason}': 'ChatGPT did not complete the sign-in: {reason}',
+  'ChatGPT 没有完成应用的登记，请重新登录。': 'ChatGPT did not complete the registration of the app. Please sign in again.',
+  'ChatGPT 没有发放令牌（{reason}）。没有付费订阅的账号不能在其他应用里使用套餐额度。':
+    'ChatGPT issued no tokens ({reason}). An account without a paid subscription cannot use its plan in other apps.',
+  '这次登录的是另一个 ChatGPT 账号。要换账号，请先退出登录。': 'This sign-in was to another ChatGPT account. To change accounts, sign out first.',
+  'ChatGPT 的登录已失效，请在设置里重新登录。': 'The ChatGPT sign-in is no longer valid. Please sign in again in the settings.',
+  'ChatGPT 套餐给这个应用的用量已经用完。可以在 {url} 查看和调整。': 'The usage your ChatGPT plan allows this app is used up. You can see and change it at {url}.',
+  '这个 ChatGPT 账号不能在其他应用里使用套餐额度。': 'This ChatGPT account cannot use its plan in other apps.',
+  'ChatGPT 的套餐额度暂时无法使用，请稍后再试。': 'The ChatGPT plan cannot be used at the moment. Please try again later.',
+  '这组配置还没有登录 ChatGPT。请在设置里登录。': 'This profile is not signed in to ChatGPT yet. Please sign in in the settings.',
 }
 
 export const de: Dictionary = {
@@ -198,4 +223,29 @@ export const de: Dictionary = {
   '用户提示词不能为空。': 'Der Benutzer-Prompt darf nicht leer sein.',
   '设置已经在另一个窗口修改过。请重新载入设置后再修改，以免覆盖那边的改动。':
     'Die Einstellungen wurden in einem anderen Fenster geändert. Bitte laden Sie sie neu, bevor Sie etwas ändern, damit die dortigen Änderungen nicht überschrieben werden.',
+
+  // Signing in to ChatGPT
+  '无法确认 ChatGPT 的登录地址，请稍后再试。': 'Die Adresse der ChatGPT-Anmeldung konnte nicht bestätigt werden. Bitte versuchen Sie es später erneut.',
+  'ChatGPT 返回的令牌无法读取，请重新登录。': 'Die von ChatGPT gelieferten Token konnten nicht gelesen werden. Bitte melden Sie sich erneut an.',
+  '无法确认 ChatGPT 返回的身份，请重新登录。': 'Die von ChatGPT gelieferte Identität konnte nicht bestätigt werden. Bitte melden Sie sich erneut an.',
+  '暂时无法验证 ChatGPT 返回的身份，请稍后再试。': 'Die von ChatGPT gelieferte Identität kann derzeit nicht geprüft werden. Bitte versuchen Sie es später erneut.',
+  '这次登录没有得到使用 ChatGPT 套餐额度的许可。请重新登录，并在授权页同意使用套餐额度。':
+    'Diese Anmeldung hat keine Erlaubnis erhalten, das ChatGPT-Abo zu nutzen. Bitte melden Sie sich erneut an und stimmen Sie auf der Zustimmungsseite der Nutzung Ihres Abos zu.',
+  'ChatGPT 返回的令牌不完整，请重新登录。': 'Die von ChatGPT gelieferten Token sind unvollständig. Bitte melden Sie sich erneut an.',
+  '已回到 Digital Tutor，可以关闭这个页面。': 'Sie sind zurück in Digital Tutor und können diese Seite schließen.',
+  '已取消登录。': 'Die Anmeldung wurde abgebrochen.',
+  '等了 10 分钟，浏览器里的登录没有完成。': 'Die Anmeldung im Browser wurde nicht innerhalb von 10 Minuten abgeschlossen.',
+  '本机接收登录结果的端口出了问题，请重试。': 'Der lokale Port, der das Ergebnis der Anmeldung empfängt, ist ausgefallen. Bitte versuchen Sie es erneut.',
+  '本机没有可用的端口接收登录结果，请重试。': 'Es gibt keinen freien lokalen Port, um das Ergebnis der Anmeldung zu empfangen. Bitte versuchen Sie es erneut.',
+  '没有在授权页同意，登录没有完成。': 'Auf der Zustimmungsseite wurde nicht zugestimmt, die Anmeldung wurde daher nicht abgeschlossen.',
+  'ChatGPT 没有完成登录：{reason}': 'ChatGPT hat die Anmeldung nicht abgeschlossen: {reason}',
+  'ChatGPT 没有完成应用的登记，请重新登录。': 'ChatGPT hat die Registrierung der App nicht abgeschlossen. Bitte melden Sie sich erneut an.',
+  'ChatGPT 没有发放令牌（{reason}）。没有付费订阅的账号不能在其他应用里使用套餐额度。':
+    'ChatGPT hat keine Token ausgestellt ({reason}). Ein Konto ohne bezahltes Abo kann sein Abo nicht in anderen Apps nutzen.',
+  '这次登录的是另一个 ChatGPT 账号。要换账号，请先退出登录。': 'Diese Anmeldung galt einem anderen ChatGPT-Konto. Um das Konto zu wechseln, melden Sie sich zuerst ab.',
+  'ChatGPT 的登录已失效，请在设置里重新登录。': 'Die ChatGPT-Anmeldung ist nicht mehr gültig. Bitte melden Sie sich in den Einstellungen erneut an.',
+  'ChatGPT 套餐给这个应用的用量已经用完。可以在 {url} 查看和调整。': 'Die Nutzung, die Ihr ChatGPT-Abo dieser App erlaubt, ist aufgebraucht. Unter {url} können Sie sie einsehen und ändern.',
+  '这个 ChatGPT 账号不能在其他应用里使用套餐额度。': 'Dieses ChatGPT-Konto kann sein Abo nicht in anderen Apps nutzen.',
+  'ChatGPT 的套餐额度暂时无法使用，请稍后再试。': 'Das ChatGPT-Abo kann derzeit nicht genutzt werden. Bitte versuchen Sie es später erneut.',
+  '这组配置还没有登录 ChatGPT。请在设置里登录。': 'Dieses Profil ist noch nicht bei ChatGPT angemeldet. Bitte melden Sie sich in den Einstellungen an.',
 }

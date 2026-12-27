@@ -471,9 +471,19 @@ export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'ma
 /**
  * The wire format an endpoint speaks, named by the provider that defined it and by which of its APIs it is.
  * Chat Completions is what most other providers speak too.
+ *
+ * `openai-chatgpt` is a way to reach OpenAI more than a format of its own: the reader signs in to their ChatGPT
+ * account and requests are counted against their plan. What comes back is the Responses API's, and is stored
+ * as that (`wireOf`): no reply says it came this way.
  */
-export type ApiType = 'anthropic-messages' | 'openai-chat-completions' | 'openai-responses' | 'gemini-interactions'
-export const API_TYPES: readonly ApiType[] = ['anthropic-messages', 'openai-chat-completions', 'openai-responses', 'gemini-interactions']
+export type ApiType = 'anthropic-messages' | 'openai-chat-completions' | 'openai-responses' | 'gemini-interactions' | 'openai-chatgpt'
+export const API_TYPES: readonly ApiType[] = ['anthropic-messages', 'openai-chat-completions', 'openai-responses', 'gemini-interactions', 'openai-chatgpt']
+
+/** Whether a profile of this type is used by signing in, and so has no address and no key of its own. */
+export const signsIn = (api: ApiType): boolean => api === 'openai-chatgpt'
+
+/** The format the replies of a profile of this type have, which is what a stored reply says of itself. */
+export const wireOf = (api: ApiType): Exclude<ApiType, 'openai-chatgpt'> => (api === 'openai-chatgpt' ? 'openai-responses' : api)
 
 /** What two of them were called before every name said which API it is: in settings, and in context files up to format 3. */
 const EARLIER_API_NAMES: Record<string, ApiType> = { anthropic: 'anthropic-messages', openai: 'openai-chat-completions' }
@@ -508,7 +518,10 @@ export interface ApiProfile {
    * whatever this says. How many an endpoint takes differs from provider to provider, so it belongs to the profile.
    */
   concurrency: number
+  /** Whether a key is saved for it. Of a profile that is used by signing in: whether it is signed in. */
   hasKey: boolean
+  /** The account a profile is signed in to, where it is used by signing in. */
+  account?: string
 }
 
 /** How many requests a profile sends at the same time unless the reader says otherwise, and the bounds of what they can say. */
@@ -657,7 +670,7 @@ export interface SettingsView extends Settings {
 }
 
 /** `key`: a string sets it, `null` removes it, leaving it out keeps the stored one. */
-export interface ProfileDraft extends Omit<ApiProfile, 'hasKey'> {
+export interface ProfileDraft extends Omit<ApiProfile, 'hasKey' | 'account'> {
   key?: string | null
 }
 
@@ -795,6 +808,19 @@ export interface TutorApi {
   /** A saved key, for the reader to look at in the settings. Null: none is saved. */
   revealKey(of: { profile: string } | { search: SearchProvider } | { service: 'mineru' | 'mineru-local' }): Promise<string | null>
   saveSettings(draft: SettingsDraft): Promise<ApiResult<SettingsView>>
+  /**
+   * Signs a profile in to ChatGPT: the browser opens, and this resolves with the account once the reader has
+   * signed in there and agreed, or with what went wrong. One sign-in is under way at a time. The profile need
+   * not be saved yet, or saved as one that is signed in to: the sign-in then holds from the next save of the
+   * settings, and is ended if they are left without one (`chatgptDiscardSignIns`).
+   */
+  chatgptSignIn(profileId: string): Promise<ApiResult<{ account: string }>>
+  /** Gives up the sign-in that is under way. */
+  chatgptCancelSignIn(): Promise<void>
+  /** Signs a profile out: its tokens are ended at OpenAI and removed here. */
+  chatgptSignOut(profileId: string): Promise<ApiResult<true>>
+  /** Ends the sign-ins that wait for the settings to be saved: the settings page was left, or loaded anew. */
+  chatgptDiscardSignIns(): Promise<void>
   /** Asks the profile's endpoint which models it offers. `embedding`: those that turn text into vectors, where the API can tell. */
   listModels(profileId: string, kind?: 'text' | 'embedding'): Promise<ApiResult<ModelInfo[]>>
   /** Makes a profile the active one and sets the model it uses. */

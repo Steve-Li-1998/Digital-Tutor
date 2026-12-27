@@ -1,8 +1,11 @@
 import type Anthropic from '@anthropic-ai/sdk'
-import type OpenAI from 'openai'
 import type { ApiType, CacheSettings, Delta, Effort, ModelInfo, ReplyUsage, StoreLine } from '../shared/types'
 import { countReply, makeClient, streamReply, toRequest, type ToolDefinition } from './claude'
-import { countResponse, makeOpenAI, streamChat, streamResponse } from './openai'
+import OpenAI from 'openai'
+import { countResponse, makeChatGpt, makeOpenAI, planModels, streamChat, streamResponse } from './openai'
+import { planProblem } from './chatgpt'
+import { signsIn, wireOf } from '../shared/types'
+import { t } from './i18n'
 import type { GoogleGenAI } from '@google/genai'
 import { countInteraction, embedTexts, listModels, makeGemini, streamInteraction } from './gemini'
 import { Unsendable, readReply, type Call } from './replies'
@@ -20,6 +23,12 @@ export interface SendArgs {
   native: NativeWeb
   /** Anthropic only: ask the API to leave out thinking that no longer matches its conversation. */
   dropStaleThinking: boolean
+  /**
+   * What the request goes on from: the same for every request that begins as the ones before it did, which is
+   * a segment's. A ChatGPT plan keeps its cache by it; the other APIs find theirs by what a request holds.
+   * Left out: the request stands alone.
+   */
+  session?: string
   signal: AbortSignal
   onDelta: (delta: Delta) => void
 }
@@ -149,6 +158,30 @@ export function openAiBackend(client: OpenAI, api: 'openai-chat-completions' | '
   }
 }
 
+/**
+ * A ChatGPT plan, reached with the token of a sign-in. It is the Responses API, and its replies are stored as
+ * that. It has no embedding models, and will not say how many tokens a request holds.
+ */
+export function chatGptBackend(client: OpenAI): Backend {
+  return {
+    api: 'openai-responses',
+    async send(args) {
+      try {
+        const { raw } = await streamResponse(client, args)
+        return turn('openai-responses', raw)
+      } catch (error) {
+        if (!(error instanceof OpenAI.APIError)) throw error
+        const told = planProblem((error.error as { code?: unknown } | undefined)?.code ?? error.code)
+        if (told) throw new Unsendable('error', told)
+        // The token was renewed in time and is refused all the same: the sign-in itself is over.
+        if (error instanceof OpenAI.AuthenticationError) throw new Unsendable('auth', t('ChatGPT 的登录已失效，请在设置里重新登录。'))
+        throw error
+      }
+    },
+    models: () => planModels(client),
+  }
+}
+
 export function geminiBackend(client: GoogleGenAI): Backend {
   return {
     api: 'gemini-interactions',
@@ -162,8 +195,14 @@ export function geminiBackend(client: GoogleGenAI): Backend {
   }
 }
 
-/** The backend for one API profile. */
-export function makeBackend(profile: { apiType: ApiType; urlMode: 'base' | 'full'; url: string }, apiKey: string | null): Backend {
+/**
+ * The backend for one API profile. `token`: for a profile that is signed in to, what gives the token of its
+ * sign-in; left out, it is not signed in.
+ */
+export function makeBackend(profile: { apiType: ApiType; urlMode: 'base' | 'full'; url: string }, apiKey: string | null, token?: () => Promise<string>): Backend {
+  if (signsIn(profile.apiType)) {
+    return token ? chatGptBackend(makeChatGpt(token)) : unusable(profile.apiType, { code: 'auth', message: t('这组配置还没有登录 ChatGPT。请在设置里登录。') })
+  }
   const backend =
     profile.apiType === 'gemini-interactions' ? geminiBackend(makeGemini(profile, apiKey))
     : profile.apiType === 'openai-chat-completions' || profile.apiType === 'openai-responses' ? openAiBackend(makeOpenAI(profile, apiKey), profile.apiType)
@@ -178,6 +217,6 @@ export function makeBackend(profile: { apiType: ApiType; urlMode: 'base' | 'full
 /** Stands in for a backend that cannot be used. Every request fails with `problem`, so a question is kept like any other that failed. */
 export function unusable(api: ApiType, problem: { code: 'auth' | 'error'; message: string }): Backend {
   const refuse = (): Promise<never> => Promise.reject(new Unsendable(problem.code, problem.message))
-  return { api, send: refuse, models: refuse }
+  return { api: wireOf(api), send: refuse, models: refuse }
 }
 

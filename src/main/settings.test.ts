@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import type { SettingsDraft } from '../shared/types'
 import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
 import { defaultMinerUHome } from './mineruLocal'
-import { SettingsStore, defaultSettings, embedderOf, normalize, sifterOf, translatorOf, validateDraft, type SecretStore } from './settings'
+import { SettingsStore, canEmbed, defaultSettings, embedderOf, normalize, sifterOf, translatorOf, validateDraft, type SecretStore } from './settings'
+import { writeConnection } from './chatgpt'
 
 class MemorySecrets implements SecretStore {
   readonly keys = new Map<string, string>()
@@ -355,5 +356,47 @@ describe('SettingsStore', () => {
     expect(again.get().profiles[0].id).toBe(id)
     expect(again.activeKey()).toBe('mine')
     expect(secrets.keys.get('default')).toBe('key-of-an-earlier-installation')
+  })
+
+  it('keeps a profile that is signed in to ChatGPT without an address, and says who is signed in', () => {
+    const secrets = new MemorySecrets()
+    const store = new SettingsStore(tmpFile(), secrets)
+    const plan = { id: 'plan', name: 'ChatGPT', apiType: 'openai-chatgpt', urlMode: 'full', url: 'https://example.com/v1/responses', model: '', effort: 'medium', effortEnabled: true, cache: { enabled: false, ttl: '12h' }, concurrency: 3 } as const
+    store.save(draft({ profiles: [...draft().profiles, plan] }))
+    expect(store.profile('plan')).toMatchObject({ apiType: 'openai-chatgpt', urlMode: 'base', url: '', cache: { enabled: true, ttl: '30m' } })
+    expect(store.view().profiles.at(-1)).toMatchObject({ hasKey: false })
+    expect(canEmbed(store.profile('plan')!)).toBe(false)
+
+    secrets.set('plan', writeConnection({ client: 'oaiapp_1', subject: 'user-1', email: 'reader@example.com', access: 'A', refresh: 'R', expiresAt: 1 }))
+    expect(store.view().profiles.at(-1)).toMatchObject({ hasKey: true, account: 'reader@example.com' })
+    // What a draft says of a key neither ends the sign-in nor replaces it.
+    store.save({ ...draft({ profiles: [...draft().profiles, { ...plan, key: null }] }), revision: store.view().revision })
+    store.save({ ...draft({ profiles: [...draft().profiles, { ...plan, key: 'sk-typed' }] }), revision: store.view().revision })
+    expect(store.view().profiles.at(-1)).toMatchObject({ hasKey: true, account: 'reader@example.com' })
+    // A key is not taken for a sign-in.
+    secrets.set('plan', 'sk-a-key')
+    expect(store.view().profiles.at(-1)).toMatchObject({ hasKey: false })
+  })
+
+  it('drops what is kept for a profile when it changes between a key and a sign-in', () => {
+    const secrets = new MemorySecrets()
+    const store = new SettingsStore(tmpFile(), secrets)
+    const next = (apiType: 'openai-chatgpt' | 'openai-responses', key?: string): void => {
+      const [first, second] = draft().profiles
+      store.save({ ...draft({ profiles: [first, { ...second, apiType, urlMode: 'base', url: '', cache: { enabled: true, ttl: '30m' }, ...(key ? { key } : {}) }] }), revision: store.view().revision })
+    }
+    next('openai-responses', 'sk-a-key')
+    expect(secrets.get('proxy')).toBe('sk-a-key')
+    // Its key would otherwise be read as a sign-in, and found to be none.
+    next('openai-chatgpt')
+    expect(secrets.get('proxy')).toBeNull()
+    secrets.set('proxy', writeConnection({ client: 'oaiapp_1', subject: 'u', email: '', access: 'A', refresh: 'R', expiresAt: 1 }))
+    // And its tokens would be sent as a key to wherever the profile points.
+    next('openai-responses')
+    expect(secrets.get('proxy')).toBeNull()
+    // Between two kinds that both have a key, the key stays.
+    next('openai-responses', 'sk-b')
+    store.save({ ...draft({ profiles: [draft().profiles[0], { ...draft().profiles[1], apiType: 'openai-chat-completions', urlMode: 'base', url: '' }] }), revision: store.view().revision })
+    expect(secrets.get('proxy')).toBe('sk-b')
   })
 })

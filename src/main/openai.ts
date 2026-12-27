@@ -4,6 +4,7 @@ import { Stopped, apiOf, broken, detailsText, readReply, replyOf, type Reply } f
 import type { ToolDefinition } from './claude'
 import { CITATIONS } from './config'
 import { t } from './i18n'
+import { CHATGPT_API, planProblem } from './chatgpt'
 
 // Adapter between the stored conversation and OpenAI's two APIs: Chat Completions, which most other
 // providers speak too, and Responses. Messages the app writes itself (pages, questions, tool results) are
@@ -25,6 +26,30 @@ export function makeOpenAI(profile: { urlMode: 'base' | 'full'; url: string }, a
   if (url && profile.urlMode === 'base') options.baseURL = url.replace(/\/+$/, '')
   if (url && profile.urlMode === 'full') options.fetch = (_input, init) => fetch(url, init)
   return new OpenAI(options)
+}
+
+/** The clients whose requests are counted against a ChatGPT plan. What the API takes there differs in places. */
+const onPlan = new WeakSet<OpenAI>()
+
+/**
+ * Builds a client for a profile that is signed in to ChatGPT. `token` gives the token for each request, renewed
+ * when it has to be. Requests go to OpenAI itself whatever the environment says, and are not repeated by the
+ * SDK: one the plan refuses is refused again.
+ */
+export function makeChatGpt(token: () => Promise<string>, fetcher?: typeof fetch): OpenAI {
+  const client = new OpenAI({ apiKey: token, baseURL: CHATGPT_API, organization: null, project: null, maxRetries: 0, ...(fetcher ? { fetch: fetcher } : {}) })
+  onPlan.add(client)
+  return client
+}
+
+/** The models a ChatGPT plan offers. The list has a shape of its own, and holds models that are not for choosing. */
+export async function planModels(client: OpenAI): Promise<Array<{ id: string; name: string }>> {
+  const listed = (await client.get('/models')) as { models?: Array<{ slug?: unknown; display_name?: unknown; visibility?: unknown }> } | null
+  return (listed?.models ?? []).flatMap((model) =>
+    typeof model.slug === 'string' && model.slug && model.visibility === 'list'
+      ? [{ id: model.slug, name: typeof model.display_name === 'string' && model.display_name.trim() ? model.display_name.trim() : model.slug }]
+      : [],
+  )
 }
 
 type Part = { type?: string; text?: string; source?: { type?: string; media_type?: string; data?: string } }
@@ -167,6 +192,8 @@ export interface OpenAiArgs {
   tools: ToolDefinition[]
   /** The API's own web search, which only the Responses API has. */
   native?: { search: boolean }
+  /** What the request goes on from: see `SendArgs`. */
+  session?: string
   signal: AbortSignal
   onDelta: (delta: Delta) => void
 }
@@ -331,10 +358,12 @@ function responseBody(client: OpenAI, args: Pick<OpenAiArgs, 'model' | 'effort' 
   const { instructions, input } = toResponseInput(args.chain, args.model)
   // OpenAI marks what its search found by itself. Others that offer the same search may not (Kimi): the model is told how.
   const toldToCite = args.native?.search === true && !isOpenAi(client)
+  const system = toldToCite ? [instructions, CITATIONS].filter(Boolean).join('\n\n') : instructions
   return {
     model: args.model,
-    instructions: toldToCite ? [instructions, CITATIONS].filter(Boolean).join('\n\n') : instructions,
-    input,
+    // On a ChatGPT plan the system prompt leads the conversation as a message: there are models that never
+    // read `instructions` from the cache, and with every page sent again that is most of what a request costs.
+    ...(onPlan.has(client) ? { input: [...(system ? [{ role: 'developer' as const, content: system }] : []), ...input] } : { instructions: system, input }),
     tools: [
       ...args.tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown>, strict: false })),
       // OpenAI's own search runs on its side and comes back as part of the reply.
@@ -360,13 +389,15 @@ export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<
       stream: true,
       // Nothing is kept on OpenAI's side: the conversation lives in the context file and is sent each time.
       store: false,
-      ...responseCacheOptions(args.cache),
+      // A ChatGPT plan refuses these settings: its cache has no choices.
+      ...(onPlan.has(client) ? {} : responseCacheOptions(args.cache)),
       // The reasoning itself comes back sealed so that it can be handed to the model again.
       ...(args.effort || searchSources
         ? { include: [...(args.effort ? ['reasoning.encrypted_content' as const] : []), ...(searchSources ? ['web_search_call.action.sources' as const] : [])] }
         : {}),
     },
-    { signal: args.signal },
+    // A ChatGPT plan keeps its cache by the session a request names, and finds nothing for one that names none.
+    { signal: args.signal, ...(onPlan.has(client) && args.session ? { headers: { 'session-id': args.session } } : {}) },
   )
   // The pages a search came across are asked for, to tell the links that come from it. Not every endpoint
   // that speaks this API knows the question: one that refuses the request is asked again without it.
@@ -407,7 +438,7 @@ export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<
       else if (event.type === 'response.output_item.done' && event.item.type === 'web_search_call') {
         for (const action of readReply('openai-responses', { output: [event.item] }).web) args.onDelta({ kind: 'action', action })
       } else if (event.type === 'response.completed' || event.type === 'response.incomplete') response = event.response
-      else if (event.type === 'response.failed') throw new Error(event.response.error?.message || t('接口报告这次生成失败，没有说明原因。'))
+      else if (event.type === 'response.failed') throw new Error(planProblem(event.response.error?.code) ?? (event.response.error?.message || t('接口报告这次生成失败，没有说明原因。')))
       else if (event.type === 'error') throw new Error(event.message || t('接口返回了错误。'))
     }
   } catch (error) {

@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
   ApiProfile, ApiType, Effort, GenerationSettings, LookupSettings, SearchProvider, SummarySettings, TranslationSettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings } from '../shared/types'
-import { API_TYPES, DEFAULT_CONCURRENCY, EFFORTS, apiTypeOf, fitConcurrency } from '../shared/types'
+import { API_TYPES, DEFAULT_CONCURRENCY, EFFORTS, apiTypeOf, fitConcurrency, signsIn } from '../shared/types'
+import { readConnection } from './chatgpt'
 import { fitCache } from '../shared/cache'
 import { knownLocale, type LocaleSetting } from '../shared/i18n'
 import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT } from './config'
@@ -16,7 +17,7 @@ export interface SecretStore {
   delete(profileId: string): void
 }
 
-export type StoredProfile = Omit<ApiProfile, 'hasKey'>
+export type StoredProfile = Omit<ApiProfile, 'hasKey' | 'account'>
 
 /** What is written to settings.json. It never contains a key. */
 export interface StoredSettings {
@@ -88,9 +89,12 @@ export function translatorOf(settings: StoredSettings): StoredProfile | null {
   return profile ? { ...profile, model: settings.translation.model || profile.model } : null
 }
 
-/** Whether a profile's endpoint can have embedding models: Anthropic's API has none, and a full URL leads to the conversations only. */
+/**
+ * Whether a profile's endpoint can have embedding models: Anthropic's API has none, a full URL leads to the
+ * conversations only, and a ChatGPT plan is for replies alone.
+ */
 export const canEmbed = (profile: { apiType: ApiType; urlMode: 'base' | 'full'; url: string }): boolean =>
-  profile.apiType !== 'anthropic-messages' && !(profile.urlMode === 'full' && profile.url.trim() !== '')
+  profile.apiType !== 'anthropic-messages' && !signsIn(profile.apiType) && !(profile.urlMode === 'full' && profile.url.trim() !== '')
 
 /**
  * The profile whose endpoint embeds the questions and answers, with the embedding model as its model. Null
@@ -134,8 +138,9 @@ export function normalize(raw: unknown): StoredSettings {
       name: text(p.name).trim() || '未命名',
       apiType,
       cache: fitCache(apiType, typeof p.cache === 'object' && p.cache !== null ? (p.cache as Record<string, unknown>) : shared),
-      urlMode: p.urlMode === 'full' ? 'full' : 'base',
-      url: text(p.url).trim(),
+      // A profile that is signed in to goes to OpenAI itself and has no address of its own.
+      urlMode: p.urlMode === 'full' && !signsIn(apiType) ? 'full' : 'base',
+      url: signsIn(apiType) ? '' : text(p.url).trim(),
       // Empty: none chosen yet. The first model the endpoint lists is taken when the profile is first used.
       model: text(p.model).trim(),
       effort: EFFORTS.includes(p.effort as Effort) ? (p.effort as Effort) : DEFAULT_EFFORT,
@@ -271,7 +276,12 @@ export class SettingsStore {
     return {
       ...this.current,
       revision: this.revision,
-      profiles: this.current.profiles.map((p) => ({ ...p, hasKey: this.secrets.get(p.id) !== null })),
+      profiles: this.current.profiles.map((p) => {
+        const secret = this.secrets.get(p.id)
+        if (!signsIn(p.apiType)) return { ...p, hasKey: secret !== null }
+        const connection = readConnection(secret)
+        return { ...p, hasKey: connection !== null, ...(connection ? { account: connection.email } : {}) }
+      }),
       searchKeys: { tavily: this.searchKey('tavily') !== null, brave: this.searchKey('brave') !== null },
       mineruKey: this.mineruKey() !== null,
       mineruLocalKey: this.mineruLocalKey() !== null,
@@ -331,8 +341,15 @@ export class SettingsStore {
     renameSync(temp, this.file)
 
     const kept = new Set(next.profiles.map((p) => p.id))
-    for (const old of this.current.profiles) if (!kept.has(old.id)) this.secrets.delete(old.id)
+    for (const old of this.current.profiles) {
+      const now = next.profiles.find((p) => p.id === old.id)
+      // What is kept for a profile that is signed in to is no key, and a key is no sign-in: neither outlives
+      // the profile's change from the one kind to the other.
+      if (!now || signsIn(now.apiType) !== signsIn(old.apiType)) this.secrets.delete(old.id)
+    }
     for (const p of draft.profiles) {
+      // A sign-in is made and ended by the reader's own steps, never by what a draft says.
+      if (signsIn(p.apiType)) continue
       if (p.key === null || p.key?.trim() === '') this.secrets.delete(p.id)
       else if (typeof p.key === 'string') this.secrets.set(p.id, p.key.trim())
     }

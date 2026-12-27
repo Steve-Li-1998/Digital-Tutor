@@ -1011,6 +1011,15 @@ export class Session {
   }
 
   /** A segment of the profile and model in use, with nothing in it yet. `since`: the time of the first message sent in it, when that is written already. */
+  /**
+   * What the requests of a PDF that is not cut into segments go on from, for an API that keeps its cache by
+   * such a name: one for each profile and model, as a segment is. Nothing is stored of it: it follows from the PDF.
+   */
+  private wholeSession(profile: string, model: string): string {
+    const hex = createHash('sha256').update([this.sha256, profile, model].join('\n')).digest('hex')
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join('-')
+  }
+
   private newSegment(closed: boolean, since: string = this.now().toISOString()): StoreSegment {
     const { profile, model } = this.config()
     return { id: randomUUID(), created: since, profile, model, closed, dropStaleThinking: false, pages: [] }
@@ -1856,6 +1865,7 @@ export class Session {
         }
         const turn = await client.send({
           model, effort, cache, chain: this.stamped(sending, sentAt), tools, native, dropStaleThinking: dropStale, signal,
+          session: sent.segment?.id ?? this.wholeSession(profile, model),
           onDelta: (d) => {
             if (lane !== 'summary') emit({ lane, page, ...d })
           },

@@ -1,8 +1,10 @@
 import type Anthropic from '@anthropic-ai/sdk'
-import type OpenAI from 'openai'
+import OpenAI from 'openai'
 import { describe, expect, it } from 'vitest'
 import type { StoreLine } from '../shared/types'
-import { anthropicBackend, makeBackend, openAiBackend, type CountArgs } from './backend'
+import { anthropicBackend, chatGptBackend, makeBackend, openAiBackend, type CountArgs } from './backend'
+import { makeChatGpt } from './openai'
+import { Unsendable } from './replies'
 import { Gate, gated } from './gate'
 
 let seq = 0
@@ -103,5 +105,75 @@ describe('asking an API how many tokens a request holds', () => {
     release()
     await sent
     expect(await second).toBe(5)
+  })
+})
+
+describe('a profile that is signed in to ChatGPT', () => {
+  const completed = { id: 'resp_1', object: 'response', model: 'gpt-x', status: 'completed', output: [{ type: 'message', id: 'msg_1', role: 'assistant', content: [{ type: 'output_text', text: 'Hello', annotations: [] }] }], usage: { input_tokens: 10, output_tokens: 2, input_tokens_details: { cached_tokens: 8 } } }
+  /** OpenAI, standing in for the real one: keeps what it was asked and answers every request for a reply with `events`. */
+  function openAi(answer: () => Response): { fetch: typeof fetch; asked: Array<{ url: string; headers: Headers; body: Record<string, unknown> | null }> } {
+    const asked: Array<{ url: string; headers: Headers; body: Record<string, unknown> | null }> = []
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+      asked.push({ url: String(input), headers: new Headers(init?.headers), body: typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null })
+      return answer()
+    }) as typeof fetch
+    return { fetch: fetcher, asked }
+  }
+  const stream = (events: unknown[]): Response =>
+    new Response(events.map((event) => `event: ${(event as { type: string }).type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } })
+  const send = (overrides: Record<string, unknown> = {}) => ({ ...args(), onDelta: () => {}, ...overrides })
+
+  it('sends each request with the token of the sign-in, names its session, and leaves out what a plan refuses', async () => {
+    const openai = openAi(() => stream([{ type: 'response.completed', response: completed }]))
+    let tokens = 0
+    const backend = chatGptBackend(makeChatGpt(async () => `TOKEN-${++tokens}`, openai.fetch))
+    const turn = await backend.send(send({ session: 'segment-1', cache: { enabled: true, ttl: '12h' } }))
+    const [request] = openai.asked
+    expect(request.url).toBe('https://api.openai.com/v1/responses')
+    expect(request.headers.get('authorization')).toBe('Bearer TOKEN-1')
+    expect(request.headers.get('session-id')).toBe('segment-1')
+    // The system prompt leads the conversation, and nothing is said about the cache, which has no choices here.
+    expect(request.body).toMatchObject({ model: 'model-a', store: false, stream: true, input: [{ role: 'developer', content: 'SYSTEM' }, { role: 'user' }, { role: 'assistant' }, { role: 'user' }] })
+    for (const field of ['instructions', 'prompt_cache_options', 'prompt_cache_key', 'max_output_tokens']) expect(request.body).not.toHaveProperty(field)
+    // Stored as what it is: a reply of the Responses API.
+    expect(backend.api).toBe('openai-responses')
+    expect(turn.usage).toMatchObject({ cacheRead: 8 })
+    // A request that stands alone names no session, and each one asks for the token anew.
+    await backend.send(send({ cache: { enabled: false, ttl: '30m' } }))
+    expect(openai.asked[1].headers.has('session-id')).toBe(false)
+    expect(openai.asked[1].headers.get('authorization')).toBe('Bearer TOKEN-2')
+    expect(openai.asked[1].body).not.toHaveProperty('prompt_cache_options')
+  })
+
+  it('lists the models of the plan that are for choosing, by their names', async () => {
+    const openai = openAi(() => new Response(JSON.stringify({ models: [{ slug: 'gpt-a', display_name: 'GPT A', visibility: 'list' }, { slug: 'gpt-hidden', display_name: 'Hidden', visibility: 'hide' }, { slug: 'gpt-b', visibility: 'list' }] }), { headers: { 'content-type': 'application/json' } }))
+    expect(await chatGptBackend(makeChatGpt(async () => 'T', openai.fetch)).models()).toEqual([{ id: 'gpt-a', name: 'GPT A' }, { id: 'gpt-b', name: 'gpt-b' }])
+    expect(openai.asked[0].url).toBe('https://api.openai.com/v1/models')
+  })
+
+  it('says in its own words that the plan is used up or the sign-in over, before a reply and in the middle of one', async () => {
+    const refused = (status: number, error: unknown) => (): Response => new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json' } })
+    const failing = async (answer: () => Response): Promise<unknown> => chatGptBackend(makeChatGpt(async () => 'T', openAi(answer).fetch)).send(send()).catch((error: unknown) => error)
+    const used = await failing(refused(429, { code: 'subscription_sharing_usage_limit_exceeded', message: 'limit' }))
+    expect(used).toBeInstanceOf(Unsendable)
+    expect((used as Error).message).toContain('用量已经用完')
+    const over = await failing(refused(401, { code: 'invalid_token', message: 'no' }))
+    expect(over).toMatchObject({ code: 'auth' })
+    expect((over as Error).message).toContain('重新登录')
+    // Any other error is the API's own.
+    expect(await failing(refused(400, { code: 'invalid_parameter', message: 'bad field' }))).toBeInstanceOf(OpenAI.APIError)
+    const midway = (await failing(() => stream([{ type: 'response.failed', response: { ...completed, status: 'failed', error: { code: 'subscription_sharing_usage_limit_exceeded', message: 'limit' } } }]))) as { cause?: Error }
+    expect(String(midway.cause?.message ?? (midway as Error).message)).toContain('用量已经用完')
+  })
+
+  it('has no backend to send with until it is signed in, no embedding and no count of tokens', async () => {
+    const profile = { apiType: 'openai-chatgpt', urlMode: 'base', url: '' } as const
+    // What is kept for it is never sent as a key.
+    const out = makeBackend(profile, 'what-is-kept')
+    await expect(out.send(send())).rejects.toMatchObject({ code: 'auth' })
+    expect(out.api).toBe('openai-responses')
+    const signedIn = makeBackend(profile, null, async () => 'T')
+    expect(signedIn.count).toBeUndefined()
+    expect(signedIn.embed).toBeUndefined()
   })
 })

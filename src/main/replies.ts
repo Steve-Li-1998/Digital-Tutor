@@ -1,5 +1,5 @@
 import { urlKey } from '../shared/citations'
-import { apiTypeOf, type ApiType, type ReplyUsage, type Source, type StoreLine } from '../shared/types'
+import { apiTypeOf, wireOf, type ApiType, type ReplyUsage, type Source, type StoreLine } from '../shared/types'
 
 // A reply is stored as the API that wrote it returned it, and the four APIs return different shapes.
 // This module is the one place that knows those shapes: it reads the same few things out of each.
@@ -116,7 +116,7 @@ export const citation = (url: string): string => {
  * may say nothing, which means Anthropic, or name its API as it was called then.
  */
 export function apiOf(line: StoreLine): ApiType {
-  return apiTypeOf(line.meta.api_type) ?? 'anthropic-messages'
+  return wireOf(apiTypeOf(line.meta.api_type) ?? 'anthropic-messages')
 }
 
 export function replyOf(line: StoreLine): Reply {

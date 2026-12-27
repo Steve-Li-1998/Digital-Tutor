@@ -6,9 +6,11 @@ import type {
   Effort,
   ApiResult, DocState, VectorSets, LayoutProgress, LocalMinerUState, TranslationState, SegmentState, ImageAttachment, ModelInfo, NotesChange, OpenResult, PageView, QaView, Question, SettingsDraft, SettingsView, StreamEvent, UsageDay,
 } from '../shared/types'
-import { fitConcurrency } from '../shared/types'
+import { fitConcurrency, signsIn } from '../shared/types'
 import { makeBackend, type Backend, unusable } from './backend'
 import { Gate, gated } from './gate'
+import { Account, newHostId, readConnection, revoke, signIn, writeConnection, type Connection } from './chatgpt'
+import { slotted } from './secrets'
 import { classifyError } from './claude'
 import { readReply } from './replies'
 import { newLine } from './store'
@@ -68,23 +70,85 @@ let usageLog: UsageLog
 
 const keyEntry = (profileId: string): Entry => new Entry('digital-tutor', `profile:${profileId}`)
 
-const keyring: SecretStore = {
-  get(profileId) {
+// A key is kept in one entry. The tokens of a sign-in are longer than an entry takes, and go into several.
+const keyring: SecretStore = slotted((name) => ({
+  get() {
     try {
-      return keyEntry(profileId).getPassword()
+      return keyEntry(name).getPassword()
     } catch (error) {
       console.error('[keyring] could not read a stored key:', error)
       return null
     }
   },
-  set: (profileId, key) => keyEntry(profileId).setPassword(key),
-  delete(profileId) {
+  set: (key) => keyEntry(name).setPassword(key),
+  delete() {
     try {
-      keyEntry(profileId).deletePassword()
+      keyEntry(name).deletePassword()
     } catch {
-      // Nothing was stored for this profile.
+      // Nothing was stored there.
     }
   },
+}))
+
+// ---- signing in to ChatGPT ----
+
+/** The sign-ins of the profiles that are used by signing in, while the app runs: each renews its own tokens. */
+const accounts = new Map<string, Account>()
+/** The sign-in the reader is in the middle of in their browser, to give it up with. */
+let signingIn: AbortController | null = null
+/**
+ * Sign-ins made on the settings page for profiles that are not saved as ones to sign in to: a new profile, or
+ * one whose kind was changed there. They are kept here and nowhere else until the settings are saved, so that
+ * the key such a profile may still have is not touched by settings that are never saved. Left without a save,
+ * they are ended.
+ */
+const unsavedSignIns = new Map<string, Connection>()
+
+/** Whether a profile is saved as one that is signed in to. */
+const savedToSignIn = (profileId: string): boolean => {
+  const profile = settings.profile(profileId)
+  return profile !== undefined && signsIn(profile.apiType)
+}
+
+/** Ends the sign-ins that waited for a save which did not come. */
+function discardSignIns(): void {
+  for (const connection of unsavedSignIns.values()) void revoke(connection)
+  unsavedSignIns.clear()
+}
+/** Where this installation's name for sign-ins is kept, next to the keys. It is no secret, but belongs to nothing else. */
+const CHATGPT_HOST_ID = 'chatgpt-host'
+
+/** What gives the token of a profile's sign-in. Undefined: it is not signed in, or is no profile that signs in. */
+function tokenOf(profile: StoredProfile): (() => Promise<string>) | undefined {
+  if (!signsIn(profile.apiType)) return undefined
+  const id = profile.id
+  let account = accounts.get(id)
+  if (!account) {
+    const connection = readConnection(settings.keyOf(id))
+    if (!connection) return undefined
+    // Kept the moment it is renewed: the token that renewed it is spent with that.
+    account = new Account(connection, (next) => keyring.set(id, writeConnection(next)))
+    accounts.set(id, account)
+  }
+  const signedIn = account
+  return () => signedIn.token()
+}
+
+/** The backend a profile is spoken to with: by its key, or by its sign-in. What is kept for a sign-in is never sent as a key. */
+const backendOf = (profile: StoredProfile): Backend => makeBackend(profile, signsIn(profile.apiType) ? null : settings.keyOf(profile.id), tokenOf(profile))
+
+/** Ends a profile's sign-in here, and at OpenAI as far as that can be done without waiting for it. */
+function signOut(profileId: string): void {
+  const connection = accounts.get(profileId)?.current ?? readConnection(settings.keyOf(profileId))
+  accounts.delete(profileId)
+  if (connection) void revoke(connection)
+}
+
+/** After a sign-in or a sign-out: every window is told who is signed in, and requests take the new state. */
+function accountsChanged(from: Pane | undefined): SettingsView {
+  clients.clear()
+  for (const pane of panes.values()) if (pane !== from) send(pane, 'settingsChanged', viewFor(pane))
+  return viewFor(from)
 }
 
 /** The profile a window works with, with the model and effort picked in that window. */
@@ -111,7 +175,7 @@ function clientOf(profile: StoredProfile): Backend {
     let gate = gates.get(id)
     // The number is read when a place is to be given, so a change in the settings holds at once.
     if (!gate) gates.set(id, (gate = new Gate(() => fitConcurrency(settings.profile(id)?.concurrency))))
-    clients.set(id, (client = gated(makeBackend(profile, settings.keyOf(id)), gate)))
+    clients.set(id, (client = gated(backendOf(profile), gate)))
   }
   return client
 }
@@ -696,7 +760,11 @@ function registerIpc(): void {
 
   // A saved key goes to a window only when the reader asks to see it there.
   ipcMain.handle('revealKey', (_e, of: { profile?: unknown; search?: unknown } | null): string | null => {
-    if (typeof of?.profile === 'string') return settings.profile(of.profile) ? settings.keyOf(of.profile) : null
+    if (typeof of?.profile === 'string') {
+      const profile = settings.profile(of.profile)
+      // The tokens of a sign-in are nothing to look at, and never leave this process.
+      return profile && !signsIn(profile.apiType) ? settings.keyOf(of.profile) : null
+    }
     if ((of as { service?: unknown } | null)?.service === 'mineru') return settings.mineruKey()
     if ((of as { service?: unknown } | null)?.service === 'mineru-local') return settings.mineruLocalKey()
     return of?.search === 'tavily' || of?.search === 'brave' ? settings.searchKey(of.search) : null
@@ -709,7 +777,7 @@ function registerIpc(): void {
       return failure(t('完整 URL 只指向对话接口，无法从它获取模型列表，请手动填写模型。'))
     }
     try {
-      return { ok: true, value: await makeBackend(profile, settings.keyOf(profileId)).models(kind === 'embedding' ? 'embedding' : 'text') }
+      return { ok: true, value: await backendOf(profile).models(kind === 'embedding' ? 'embedding' : 'text') }
     } catch (error) {
       return { ok: false, ...classifyError(error) }
     }
@@ -725,9 +793,67 @@ function registerIpc(): void {
     }
   })
 
+  ipcMain.handle('chatgptSignIn', async (e, profileId: string): Promise<ApiResult<{ account: string }>> => {
+    if (typeof profileId !== 'string' || !profileId) return failure(t('找不到这组配置。'))
+    signingIn?.abort()
+    const aborter = (signingIn = new AbortController())
+    try {
+      let host = keyring.get(CHATGPT_HOST_ID)
+      if (!host) keyring.set(CHATGPT_HOST_ID, (host = newHostId()))
+      const connection = await signIn({ host, open: (url) => shell.openExternal(url), signal: aborter.signal })
+      const before = unsavedSignIns.get(profileId)
+      if (before) void revoke(before)
+      unsavedSignIns.delete(profileId)
+      if (savedToSignIn(profileId)) {
+        signOut(profileId)
+        keyring.set(profileId, writeConnection(connection))
+        accountsChanged(paneOf(e))
+      } else unsavedSignIns.set(profileId, connection)
+      return { ok: true, value: { account: connection.email } }
+    } catch (error) {
+      return { ok: false, ...classifyError(error) }
+    } finally {
+      if (signingIn === aborter) signingIn = null
+    }
+  })
+
+  ipcMain.handle('chatgptCancelSignIn', (): void => signingIn?.abort())
+
+  ipcMain.handle('chatgptSignOut', (e, profileId: string): ApiResult<true> => {
+    const unsaved = unsavedSignIns.get(profileId)
+    if (unsaved) {
+      void revoke(unsaved)
+      unsavedSignIns.delete(profileId)
+    } else if (savedToSignIn(profileId)) {
+      signOut(profileId)
+      keyring.delete(profileId)
+      accountsChanged(paneOf(e))
+    }
+    return { ok: true, value: true }
+  })
+
+  ipcMain.handle('chatgptDiscardSignIns', (): void => discardSignIns())
+
   ipcMain.handle('saveSettings', (e, draft: SettingsDraft): ApiResult<SettingsView> => {
     try {
+      // A profile that is deleted, or made another kind, is signed out with that. Told to OpenAI only once the
+      // save went through: a draft that is refused changes nothing.
+      const leaving = settings.get().profiles.filter((p) => {
+        const next = draft.profiles?.find((d) => d.id === p.id)
+        return signsIn(p.apiType) && (!next || !signsIn(next.apiType))
+      })
+      const ended = leaving.map((p) => accounts.get(p.id)?.current ?? readConnection(settings.keyOf(p.id)))
       settings.save(draft)
+      for (const p of leaving) accounts.delete(p.id)
+      for (const connection of ended) if (connection) void revoke(connection)
+      // The sign-ins that waited for this save hold from now on, where their profile was saved as one to sign in to.
+      for (const [id, connection] of unsavedSignIns) {
+        if (!savedToSignIn(id)) continue
+        keyring.set(id, writeConnection(connection))
+        accounts.delete(id)
+        unsavedSignIns.delete(id)
+      }
+      discardSignIns()
       return { ok: true, value: settingsChanged(paneOf(e)) }
     } catch (error) {
       return failure(error)
@@ -829,7 +955,11 @@ void app.whenReady().then(() => {
 })
 
 // The service this app started ends with it; one the reader started is left running.
-app.on('will-quit', () => local?.stopService())
+app.on('will-quit', () => {
+  local?.stopService()
+  signingIn?.abort()
+  discardSignIns()
+})
 
 app.on('window-all-closed', () => {
   if (process.platform === 'darwin') return

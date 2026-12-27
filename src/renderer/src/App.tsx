@@ -907,7 +907,11 @@ export function App() {
   // written is finished as it was begun.
   const settingsLayer = showSettings && (
     <SettingsPage
-      onClose={() => setShowSettings(false)}
+      onClose={() => {
+        setShowSettings(false)
+        // Signing a saved profile in or out holds at once, whether or not the page is saved afterwards.
+        void window.tutor.getSettings().then(setSettings)
+      }}
       onSaved={(view) => {
         setSettings(view)
         setShowSettings(false)

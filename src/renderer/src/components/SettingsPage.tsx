@@ -3,7 +3,7 @@ import { CACHE_TTLS, fitCache } from '../../../shared/cache'
 import { EXPLAIN_LANGUAGES, LANGUAGE_NAMES, LOCALES, type LocaleSetting } from '../../../shared/i18n'
 import { t } from '../i18n'
 import { moved } from '../order'
-import { MAX_CONCURRENCY, MIN_CONCURRENCY, DEFAULT_CONCURRENCY, fitConcurrency } from '../../../shared/types'
+import { MAX_CONCURRENCY, MIN_CONCURRENCY, DEFAULT_CONCURRENCY, fitConcurrency, signsIn } from '../../../shared/types'
 import type { ApiType, GenerationSettings, LookupSettings, ModelInfo, VectorSets, ProfileDraft, SearchProvider, SettingsView, SummarySettings, TranslationSettings, WebSettings, MinerUSettings, LocalMinerUState } from '../../../shared/types'
 import { Icon } from './Icon'
 import { KeyInput } from './KeyInput'
@@ -11,8 +11,14 @@ import { ModelField } from './ModelField'
 import { Select } from './Select'
 import { UsageStats } from './UsageStats'
 
-/** A profile being edited. `key` follows ProfileDraft: undefined keeps, null clears, a string sets. */
-type EditProfile = ProfileDraft & { hasKey: boolean }
+/**
+ * A profile being edited. `key` follows ProfileDraft: undefined keeps, null clears, a string sets. `account`:
+ * who a profile that is used by signing in is signed in to.
+ */
+type EditProfile = ProfileDraft & { hasKey: boolean; account?: string }
+
+/** Where the reader sees and limits how much of their ChatGPT plan the app uses. */
+const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
 
 /**
  * A translated sentence with elements standing at its `{name}` places: an input or a piece of code keeps
@@ -27,9 +33,10 @@ function withParts(text: string, parts: Record<string, ReactNode>): ReactNode[] 
 
 /** Interface types offered in the settings. */
 const API_TYPES: Array<{ value: ApiType; label: string }> = [
-  { value: 'anthropic-messages', label: 'Anthropic' },
-  { value: 'openai-chat-completions', label: 'OpenAI 兼容（Chat Completions）' },
+  { value: 'anthropic-messages', label: 'Anthropic（Messages）' },
   { value: 'openai-responses', label: 'OpenAI（Responses）' },
+  { value: 'openai-chatgpt', label: 'OpenAI（ChatGPT 订阅）' },
+  { value: 'openai-chat-completions', label: 'OpenAI 兼容（Chat Completions）' },
   { value: 'gemini-interactions', label: 'Gemini（Interactions）' },
 ]
 
@@ -58,6 +65,13 @@ const API_HINTS: Record<ApiType, { note: string; official: string; path: string;
     official: 'https://generativelanguage.googleapis.com/v1',
     path: '/interactions',
     full: 'https://example.com/v1/interactions',
+  },
+  // Signed in to: it has no address to fill in.
+  'openai-chatgpt': {
+    note: '用自己的 ChatGPT 账号登录，请求计入 ChatGPT 付费订阅的额度，不需要 API key。走的是 OpenAI 的 Responses 接口；免费账号不能用。',
+    official: '',
+    path: '',
+    full: '',
   },
 }
 
@@ -168,11 +182,22 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   }
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // The profile the reader is signing in to in their browser. A sign-in left open is given up with the page.
+  const [signingIn, setSigningIn] = useState<string | null>(null)
+  const signingInRef = useRef(false)
+  signingInRef.current = signingIn !== null
+  // So are the sign-ins of profiles that were not saved since: they hold only from a save on.
+  useEffect(() => () => {
+    if (signingInRef.current) void window.tutor.chatgptCancelSignIn()
+    void window.tutor.chatgptDiscardSignIns()
+  }, [])
 
   // Set when the settings were saved from another window while this page was open.
   const [stale, setStale] = useState(false)
 
   const load = useCallback((): void => {
+    // What was not saved goes with a reload, the sign-ins that waited for a save among it.
+    void window.tutor.chatgptDiscardSignIns()
     void window.tutor.getSettings().then((loaded) => {
       setStale(false)
       setError(null)
@@ -220,6 +245,27 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const selected = profiles.find((p) => p.id === selectedId) ?? profiles[0]
   const patch = (change: Partial<EditProfile>): void =>
     setProfiles((list) => list.map((p) => (p.id === selected.id ? { ...p, ...change } : p)))
+
+  // What a sign-in or a sign-out changed is taken over for that profile alone: the rest of the page keeps what
+  // was typed. For a profile that is saved as one to sign in to, it holds at once, and is what was saved too.
+  const signedAs = (id: string, account: string | null): void => {
+    const access = { hasKey: account !== null, account: account ?? undefined }
+    setProfiles((list) => list.map((p) => (p.id === id ? { ...p, ...access } : p)))
+    setView((v) => v && { ...v, profiles: v.profiles.map((p) => (p.id === id && signsIn(p.apiType) ? { ...p, ...access } : p)) })
+  }
+  const signIn = async (id: string): Promise<void> => {
+    setError(null)
+    setSigningIn(id)
+    const result = await window.tutor.chatgptSignIn(id)
+    setSigningIn(null)
+    if (result.ok) signedAs(id, result.value.account)
+    else setError(result.message)
+  }
+  const signOut = async (id: string): Promise<void> => {
+    const result = await window.tutor.chatgptSignOut(id)
+    if (result.ok) signedAs(id, null)
+    else setError(result.message)
+  }
 
   const addProfile = (): void => {
     const id = crypto.randomUUID()
@@ -281,7 +327,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     setSaving(true)
     setError(null)
     const result = await window.tutor.saveSettings({
-      profiles: profiles.map(({ hasKey: _hasKey, ...draft }) => draft),
+      profiles: profiles.map(({ hasKey: _hasKey, account: _account, ...draft }) => draft),
       activeProfileId: activeId,
       systemPrompt,
       pagePrompt,
@@ -303,6 +349,12 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     if (result.ok) onSaved(result.value)
     else setError(result.message)
   }
+
+  // A profile that is signed in to has no address and no key. Signed in to before it is saved as such, the
+  // sign-in holds from the save on.
+  const plan = signsIn(selected.apiType)
+  const saved = view.profiles.find((p) => p.id === selected.id)
+  const savedAsPlan = saved !== undefined && signsIn(saved.apiType)
 
   // The lifetimes the selected profile's API offers for its cache, or null when it offers no choice.
   const ttls = CACHE_TTLS[selected.apiType]
@@ -418,13 +470,51 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                     const family = (type: ApiType): string => type.split('-')[0]
                     // Each API has its own cache lifetimes: the short or long one that was chosen carries over as such.
                     const cache = fitCache(apiType, selected.cache)
-                    patch(family(apiType) === family(selected.apiType) ? { apiType, cache } : { apiType, cache, model: '' })
+                    // A key is no sign-in and a sign-in no key: what is saved for the one kind is gone once the other is saved.
+                    const kept = saved !== undefined && signsIn(saved.apiType) === signsIn(apiType)
+                    // A sign-in made here for a profile that is not saved as such is given up with the kind it was made for.
+                    if (signsIn(selected.apiType) && !savedAsPlan && selected.hasKey) void window.tutor.chatgptSignOut(selected.id)
+                    const access = { hasKey: kept && saved.hasKey, account: kept ? saved.account : undefined, ...(signsIn(apiType) ? { urlMode: 'base' as const, url: '', key: undefined } : {}) }
+                    patch(family(apiType) === family(selected.apiType) ? { apiType, cache, ...access } : { apiType, cache, ...access, model: '' })
                   }}
                   options={API_TYPES.map((type) => ({ value: type.value, label: t(type.label) }))}
                 />
                 <small className="muted">{t(API_HINTS[selected.apiType].note)}</small>
               </label>
 
+              {plan && (
+                <div className="field">
+                  <span>{t('ChatGPT 账号')}</span>
+                  {selected.hasKey ? (
+                    <div className="profile-actions">
+                      <span>{selected.account ? t('已登录：{account}', { account: selected.account }) : t('已登录')}</span>
+                      <a className="link" href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">
+                        {t('管理用量')}
+                      </a>
+                      <button className="link" onClick={() => void signOut(selected.id)}>
+                        {t('退出登录')}
+                      </button>
+                    </div>
+                  ) : signingIn === selected.id ? (
+                    <div className="profile-actions">
+                      <span className="muted" role="status">{t('正在等待浏览器里的登录…')}</span>
+                      <button className="link" onClick={() => void window.tutor.chatgptCancelSignIn()}>
+                        {t('取消')}
+                      </button>
+                    </div>
+                  ) : (
+                    <button className="secondary" onClick={() => void signIn(selected.id)} disabled={signingIn !== null}>
+                      {t('用 ChatGPT 登录')}
+                    </button>
+                  )}
+                  {selected.hasKey && !savedAsPlan && <small className="muted">{t('保存设置后生效。不保存就离开设置，这次登录会被撤销。')}</small>}
+                  <small className="muted">
+                    {t('登录在浏览器里完成，授权页会问是否允许 Digital Tutor 使用你的套餐额度。令牌保存在系统凭据管理器里，不会写入设置文件。用量和上限在 ChatGPT 的设置里查看和调整。')}
+                  </small>
+                </div>
+              )}
+
+              {!plan && (<>
               <div className="field">
                 <span>{t('地址类型')}</span>
                 <div className="tabs" role="radiogroup" aria-label={t('地址类型')}>
@@ -483,6 +573,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                     : t('密钥保存在系统凭据管理器里，不会写入设置文件。')}
                 </small>
               </label>
+              </>)}
 
               <div className="field">
                 <span>{t('提示词缓存')}</span>
@@ -506,11 +597,27 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                     <small className="muted">{cacheNote}</small>
                   </>
                 ) : (
+                  <>
+                  {/* Nothing to choose: what the app goes by is shown all the same, since segments and the clock follow it. */}
+                  <label className="check">
+                    <input type="checkbox" checked disabled readOnly />
+                    <span>{t('开启，保留')}</span>
+                    <Select
+                      value={selected.cache.ttl}
+                      disabled
+                      onChange={() => {}}
+                      options={[{ value: selected.cache.ttl, label: TTL_LABELS[selected.cache.ttl] }]}
+                      aria-label={t('缓存保留时间')}
+                    />
+                  </label>
                   <small className="muted">
-                    {selected.apiType === 'gemini-interactions'
+                    {plan
+                      ? t('缓存由服务端自动完成，不能关闭，也不能改保留时间。程序按 30 分钟来分段和计时；实际保留多久，OpenAI 没有说明。')
+                      : selected.apiType === 'gemini-interactions'
                       ? t('Gemini 由服务端自动缓存，至少保留 5 分钟，没有可以设置的开关和保留时间。重复的部分按约二十分之一的价格计费；Gemini 4 写入缓存约为正常输入价格的 1.25 倍。')
                       : t('这种接口由服务端自动缓存，约保留 30 分钟，没有可以设置的开关和保留时间。')}
                   </small>
+                  </>
                 )}
               </div>
 
@@ -536,7 +643,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
                     {t('设为使用中')}
                   </button>
                 )}
-                {selected.hasKey && selected.key !== null && (
+                {!plan && selected.hasKey && selected.key !== null && (
                   <button className="link" onClick={() => patch({ key: null })}>
                     {t('清除已保存的密钥')}
                   </button>
@@ -921,8 +1028,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
             {t('回答问题时，模型可以查看你在其他页下问过的问题和当时的回答，也可以按内容查找。选了嵌入模型就按含义查找，没有选就按关键词查找。')}
           </p>
           {(() => {
-            // Anthropic's API has no embedding models, and a full URL only leads to the conversations.
-            const able = profiles.filter((p) => p.apiType !== 'anthropic-messages' && !(p.urlMode === 'full' && p.url.trim()))
+            // Anthropic's API has no embedding models, a ChatGPT plan neither, and a full URL only leads to the conversations.
+            const able = profiles.filter((p) => p.apiType !== 'anthropic-messages' && !signsIn(p.apiType) && !(p.urlMode === 'full' && p.url.trim()))
             const embedder = able.find((p) => p.id === lookup.profileId)
             return (
               <>

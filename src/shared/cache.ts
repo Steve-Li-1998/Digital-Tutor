@@ -10,6 +10,8 @@ export const CACHE_TTLS: Record<ApiType, readonly [CacheTtl, CacheTtl] | null> =
   'openai-responses': ['30m', '12h'],
   'openai-chat-completions': null,
   'gemini-interactions': null,
+  // Kept by the session a request names. Its settings are refused here.
+  'openai-chatgpt': null,
 }
 
 export const TTL_MS: Record<CacheTtl, number> = { '5m': 5 * 60_000, '30m': 30 * 60_000, '1h': 60 * 60_000, '12h': 12 * 60 * 60_000 }
