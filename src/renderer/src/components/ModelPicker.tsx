@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { EFFORTS, type Effort, type ModelInfo, type SettingsView } from '../../../shared/types'
 import { Icon } from './Icon'
 import { Select } from './Select'
@@ -60,6 +60,30 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
   useEffect(() => {
     listRef.current?.querySelector('[data-at]')?.scrollIntoView({ block: 'nearest' })
   }, [at])
+
+  // How wide the model's name is when nothing is cut off, for the styles: it is not made narrower than nine
+  // characters, or than itself where it is shorter than that, and the smaller of a length and a text's own
+  // width is not something a style sheet can say. Measured again once the fonts are there.
+  const modelRef = useRef<HTMLSpanElement>(null)
+  const shownModel = active.model || t('未选模型')
+  useLayoutEffect(() => {
+    const model = modelRef.current
+    if (!model) return
+    let current = true
+    const measure = (): void => {
+      if (!current) return
+      const range = document.createRange()
+      range.selectNodeContents(model)
+      // To the 64th of a pixel the layout counts in, and not above it: a floor wider than the name takes room from
+      // the profile's name, and one narrower has the name cut short by a hair, which shows as an ellipsis.
+      model.style.setProperty('--own-width', `${Math.floor(range.getBoundingClientRect().width * 64) / 64}px`)
+    }
+    measure()
+    void document.fonts.ready.then(measure)
+    return () => {
+      current = false
+    }
+  }, [shownModel])
 
   useEffect(() => {
     if (!open) return
@@ -253,7 +277,7 @@ export function ModelPicker({ settings, onSelect, onEffort }: Props) {
         {switching && <Icon name="loader" size={12} spin />}
         <span className="picker-label">
           <span className="picker-name muted">{active.name} ·</span>
-          <span className="picker-model">{active.model || t('未选模型')}</span>
+          <span className="picker-model" ref={modelRef}>{shownModel}</span>
           {/* The effort stays whole: where there is too little room, the model's name is cut short, then the profile's. */}
           {active.effortEnabled && <span className="picker-effort muted">· {active.effort}</span>}
         </span>
