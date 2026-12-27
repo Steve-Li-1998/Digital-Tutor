@@ -1057,14 +1057,16 @@ export class Session {
 
   /**
    * Has every explained page that lacks its summary summarised. `shownOn`: the page the reader is told on that
-   * this is being done. The last page, and one explained since the document was opened, is summarised where
+   * this is being done, which is one that waits for it: a page about to be written. Null when nothing waits:
+   * each page is then told of on itself, where its explanation stands, and those caught up on apart from the
+   * others on the last page. The last page, and one explained since the document was opened, is summarised where
    * it stands in the conversation, which is in the cache then. A page left without a summary longer ago (one of
    * a context from before pages had summaries, say) is summarised apart from the others, several at a time.
    *
    * There is one such run at a time, whoever asks for it: the reader, the next page, a page just written, a
    * question that needs the summaries. Asked for while one is under way, this answers with that one.
    */
-  private fillSummaries(client: Backend, emit: Emit, shownOn: number): Promise<ApiResult<true>> {
+  private fillSummaries(client: Backend, emit: Emit, shownOn: number | null): Promise<ApiResult<true>> {
     if (this.filling) return this.filling
     const lacking = this.unsummarized()
     if (!lacking.length) return Promise.resolve({ ok: true, value: true })
@@ -1080,20 +1082,27 @@ export class Session {
     return run
   }
 
-  private async writeSummaries(client: Backend, emit: Emit, shownOn: number): Promise<ApiResult<true>> {
+  private async writeSummaries(client: Backend, emit: Emit, shownOn: number | null): Promise<ApiResult<true>> {
     const lacking = this.unsummarized()
     if (!lacking.length) return { ok: true, value: true }
     const last = trunkReplies(this.lines).at(-1)
     const where = (reply: StoreLine): boolean => reply === last || this.recent.has(reply.meta.page ?? 0)
     const apart = lacking.filter((reply) => !where(reply))
-    const say = (delta: string): void => emit({ lane: 'trunk', page: shownOn, kind: 'summary', delta })
+    // The pages it was said on, each of which is told when there is no more to say.
+    const told = new Set<number>()
+    const say = (page: number, delta: string): void => {
+      told.add(page)
+      emit({ lane: 'trunk', page, kind: 'summary', delta })
+    }
     try {
       if (apart.length) {
-        const done = await this.summarizeApart(client, apart, (left) => say(t('前面 {count} 页', { count: left })))
+        const on = shownOn ?? last?.meta.page ?? 0
+        const done = await this.summarizeApart(client, apart, (left) => say(on, t('前面 {count} 页', { count: left })))
         if (!done.ok) return done
       }
       for (const reply of lacking.filter(where)) {
-        say(t('第 {from} 页', { from: reply.meta.page ?? 0 }))
+        const page = reply.meta.page ?? 0
+        say(shownOn ?? page, t('第 {from} 页', { from: page }))
         const done = await this.summarizeInPlace(client, reply)
         if (!done.ok) return done
       }
@@ -1101,7 +1110,7 @@ export class Session {
     } catch (error) {
       return { ok: false, ...classifyError(error) }
     } finally {
-      say('')
+      for (const page of told) emit({ lane: 'trunk', page, kind: 'summary', delta: '' })
     }
   }
 
@@ -1377,12 +1386,14 @@ export class Session {
 
   /**
    * Has the pages summarised that were explained and lack their summary: after every page, while what was sent
-   * for it is still in the cache. Asking for the next page does the same first.
+   * for it is still in the cache. Asking for the next page does the same first. The reader is told on the page
+   * that is being summarised: it is that page which is not done yet, not the one after it. Only while a page
+   * is being written is it said there, where the reader is told of everything else that goes on.
    */
   async summarizePages(client: Backend, emit: Emit): Promise<ApiResult<true>> {
     if (this.readonly) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
     try {
-      return await this.fillSummaries(client, emit, this.nextPage())
+      return await this.fillSummaries(client, emit, this.writing)
     } finally {
       // Also when there was nothing to write: the window learns here of a page explained since it was last told.
       this.tellSummaries(this.summaryState())
@@ -1404,7 +1415,7 @@ export class Session {
     const signal = AbortSignal.any([this.aborter.signal, this.askAborter.signal])
     while (lacks()) {
       if (signal.aborted) return 'stopped'
-      const run = this.fillSummaries(client, emit, this.nextPage())
+      const run = this.fillSummaries(client, emit, this.writing)
       const outcome = await new Promise<ApiResult<true> | 'enough' | 'stopped'>((resolve) => {
         // The pages after this one may take longer: they are not waited for.
         const look = (): void => {

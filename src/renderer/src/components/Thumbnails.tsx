@@ -54,7 +54,9 @@ export function Thumbnails({ pdf, numPages, current, explained, skipped, skippab
           pdf={pdf}
           page={page}
           active={page === current}
-          state={explained.has(page) ? 'done' : page === generating ? 'busy' : skipped.has(page) ? 'skipped' : 'waiting'}
+          // A page whose summary is being written has its explanation, and is not done yet.
+          state={page === generating ? 'busy' : explained.has(page) ? 'done' : skipped.has(page) ? 'skipped' : 'waiting'}
+          summing={page === generating && explained.has(page)}
           aspect={aspect}
           width={thumbWidth}
           onSelect={onSelect}
@@ -70,6 +72,8 @@ interface ThumbProps {
   page: number
   active: boolean
   state: 'done' | 'busy' | 'skipped' | 'waiting'
+  /** Busy with its summary: the explanation is there. */
+  summing: boolean
   aspect: number
   width: number
   onSelect: (page: number) => void
@@ -77,7 +81,7 @@ interface ThumbProps {
   onToggle?: (page: number, range: boolean) => void
 }
 
-const Thumb = memo(function Thumb({ pdf, page, active, state, aspect, width, onSelect, onToggle }: ThumbProps) {
+const Thumb = memo(function Thumb({ pdf, page, active, state, summing, aspect, width, onSelect, onToggle }: ThumbProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [seen, setSeen] = useState(false)
   const canvasRef = usePageCanvas(pdf, page, width, seen)
@@ -100,7 +104,7 @@ const Thumb = memo(function Thumb({ pdf, page, active, state, aspect, width, onS
     if (active) buttonRef.current?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
-  const label = state === 'done' ? t('已讲解') : state === 'busy' ? t('讲解生成中') : state === 'skipped' ? t('跳过') : t('等待生成')
+  const label = state === 'done' ? t('已讲解') : state === 'busy' ? (summing ? t('概述生成中') : t('讲解生成中')) : state === 'skipped' ? t('跳过') : t('等待生成')
   const dotLabel = state === 'skipped' ? t('取消跳过') : t('跳过这一页')
   return (
     <div className={`thumb${active ? ' active' : ''}${state === 'skipped' ? ' skipped' : ''}`}>

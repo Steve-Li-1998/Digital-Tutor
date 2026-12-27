@@ -307,7 +307,19 @@ export function AiPanel(props: Props) {
 
 function Explain({ page, explanation, liveTrunk, generated, paused, pausing, generationStopped, onResume, onRetry, canChangePages, onRemove, onExplainAgain, nextPage, skipped, onSkip }: Props) {
   // Keyed by page so one page's folded/unfolded thinking does not carry over to the next.
-  if (explanation) return <Reply key={page} reply={explanation} actions={<CopyButton text={explanation.text} />} removal={<RemoveButton last={page === generated} disabled={!canChangePages} onRemove={onRemove} />} />
+  if (explanation) {
+    return (
+      <>
+        <Reply key={page} reply={explanation} actions={<CopyButton text={explanation.text} />} removal={<RemoveButton last={page === generated} disabled={!canChangePages} onRemove={onRemove} />} />
+        {/* The summary it gets right after it is explained: the page is done once it has that too. */}
+        {liveTrunk?.page === page && liveTrunk.summarizing && (
+          <p className="muted with-icon" role="status">
+            <Icon name="loader" size={13} spin /> {t('正在为{pages}生成概述…', { pages: liveTrunk.summarizing })}
+          </p>
+        )}
+      </>
+    )
+  }
   if (liveTrunk && liveTrunk.page === page) return <Reply key={page} reply={liveTrunk} streaming waiting={liveTrunk.summarizing && t('正在为{pages}生成概述，这一页的讲解排在它之后…', { pages: liveTrunk.summarizing })} />
   // Removed from between others: generation goes on after the last page and does not come back here by itself.
   if (page < generated) {

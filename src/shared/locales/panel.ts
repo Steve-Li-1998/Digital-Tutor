@@ -33,6 +33,7 @@ export const en: Dictionary = {
   // The explanation of a page, or what stands in its place.
   '正在为{pages}生成概述，这一页的讲解排在它之后…':
     'Writing the summary of {pages}; the explanation of this page comes after it…',
+  '正在为{pages}生成概述…': 'Writing the summary of {pages}…',
   '正在讲完当前那一页，之后暂停。这一页还没有讲解。':
     'Finishing the page being written, then pausing. This page has no explanation yet.',
   '讲解还没有开始生成。': 'Generation of the explanations has not started yet.',
@@ -247,6 +248,7 @@ export const de: Dictionary = {
   // The explanation of a page, or what stands in its place.
   '正在为{pages}生成概述，这一页的讲解排在它之后…':
     'Zusammenfassung für {pages} wird erstellt; die Erklärung dieser Seite folgt danach …',
+  '正在为{pages}生成概述…': 'Zusammenfassung für {pages} wird erstellt …',
   '正在讲完当前那一页，之后暂停。这一页还没有讲解。':
     'Die laufende Seite wird noch fertig erklärt, danach wird pausiert. Für diese Seite gibt es noch keine Erklärung.',
   '讲解还没有开始生成。': 'Die Erstellung der Erklärungen hat noch nicht begonnen.',

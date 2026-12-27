@@ -827,8 +827,9 @@ describe('Session', () => {
       for (const n of [1, 2]) await session.generatePage(client, pg(n), note)
       // Nothing of the summary itself is shown: only that it is being written, then that it is done.
       expect(events.filter(([p]) => p === 2)).toEqual([[2, 'summary', '第 1 页'], [2, 'summary', ''], [2, 'text', 'E2']])
+      // The summary a page gets right after it is explained is told of on that page: it is the one not done yet.
       await session.summarizePages(client, note)
-      expect(events.slice(-2)).toEqual([[3, 'summary', '第 2 页'], [3, 'summary', '']])
+      expect(events.slice(-2)).toEqual([[2, 'summary', '第 2 页'], [2, 'summary', '']])
     })
 
     it('has no summary written of the last page of the PDF, which nothing comes after', async () => {

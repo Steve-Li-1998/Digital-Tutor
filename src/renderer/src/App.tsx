@@ -64,6 +64,9 @@ export function App() {
   // Generation goes on after the last explained page. Pages the reader removed before it stay empty until asked for.
   const reach = trunk.at(-1)?.page ?? 0
   const explained = useMemo(() => new Set(trunk.map((p) => p.page)), [trunk])
+  // For what arrives from the main process, which must not wait for the next drawing.
+  const explainedNow = useRef(explained)
+  explainedNow.current = explained
   const [skipped, setSkipped] = useState<ReadonlySet<number>>(new Set())
   const nextPage = pageAfter(reach, skipped)
   const [branches, setBranches] = useState<Record<number, QaView[]>>({})
@@ -364,6 +367,9 @@ export function App() {
         if (event.lane === 'trunk') {
           setLiveTrunk((prev) => {
             const base: LiveReply = prev && prev.page === event.page ? prev : { page: event.page, thinking: '', text: '' }
+            // The summary of a page that has its explanation is done: nothing more is coming for that page.
+            // On a page that waits for the summaries of others, its own explanation follows.
+            if (event.kind === 'summary' && !event.delta && explainedNow.current.has(event.page)) return prev?.page === event.page ? null : prev
             if (event.kind === 'summary') return { ...base, summarizing: event.delta || undefined }
             return { ...grown(base, event), summarizing: undefined }
           })
