@@ -217,6 +217,26 @@ describe('a lesson', () => {
     expect(boardOf(stored.lines)).toEqual(['B2'])
   })
 
+  it('waits for a digest being written when the lesson is ended, and does not write it again', async () => {
+    let digest: (raw: unknown) => void = () => {}
+    const s = setup([() => reply(text('第一页。'), view('c1', 2)), () => new Promise((resolve) => (digest = resolve)), () => reply(text('About page one.'))], { during: 500, atRest: 500 })
+    s.tokens.next = 600
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)
+    await s.until(() => s.sentences().length === 1)
+    s.hearAll(lesson)
+    await s.until(() => s.asked.length === 2)
+    const ending = lesson.end()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The digest is much shorter than what it stands for.
+    s.tokens.next = 100
+    digest(reply(text('DIGEST OF IT')))
+    expect(await ending).toMatchObject({ digest: 'DIGEST OF IT', summary: 'About page one.' })
+    // Asked for: the reply, the digest, the sentence for the list. Nothing after the digest, and no second digest.
+    expect(s.asked).toHaveLength(3)
+    expect(s.asked[2]!.slice(-2)).toEqual([expect.stringContaining('DIGEST OF IT'), expect.stringContaining('Say in one sentence')])
+    expect(s.events.filter((e) => e.type === 'problem')).toEqual([])
+  })
+
   it('ends with a sentence of what it was about, and can be taken up again', async () => {
     const s = setup([() => reply(text('<highlight page="4" x="0" y="0" w="1" h="0.5"/>内容。<wait/>')), () => reply(text('About linear classifiers.')), () => reply(text('接着讲。<wait/>'))])
     const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 4)

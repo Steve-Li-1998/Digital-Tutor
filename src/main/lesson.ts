@@ -140,6 +140,10 @@ export class Lesson {
   private since = Date.now()
   private rest: ReturnType<typeof setTimeout> | null = null
   private voiceFailed = false
+  /** The digest being written just now. */
+  private digesting: Promise<boolean> | null = null
+  /** The lesson is being ended: whatever runs stops once the digest being written is there. */
+  private leaving = false
 
   private constructor(
     private readonly path: string,
@@ -330,7 +334,11 @@ export class Lesson {
       this.pending.push(this.step({ role: 'user', content: results }))
       this.keep()
       // Long enough by now: the model writes down where the lesson stands, and goes on from that.
-      if (this.tokens >= this.host.limits().during && (await this.digest(signal))) this.pending.push(this.app(LESSON_GO_ON))
+      if (this.tokens >= this.host.limits().during) {
+        const fresh = await this.digest(signal)
+        if (signal.aborted) throw new Stopped(null)
+        if (fresh) this.pending.push(this.app(LESSON_GO_ON))
+      }
     }
   }
 
@@ -537,7 +545,17 @@ export class Lesson {
    * Has the model write down where the lesson stands, and keeps that in place of the messages so far. Only a
    * digest that came whole is kept. Returns whether there is a new one.
    */
-  private async digest(signal: AbortSignal): Promise<boolean> {
+  private digest(signal: AbortSignal): Promise<boolean> {
+    const made = this.write(signal).finally(() => {
+      this.digesting = null
+      // The lesson was waiting for this to be over with: nothing more is asked after it.
+      if (this.leaving) this.aborter.abort()
+    })
+    this.digesting = made
+    return made
+  }
+
+  private async write(signal: AbortSignal): Promise<boolean> {
     if (this.pending.length) this.keep()
     this.emit({ type: 'state', state: 'compacting' })
     try {
@@ -595,6 +613,12 @@ export class Lesson {
    */
   async end(): Promise<StoredLesson> {
     if (this.closed) return this.lesson
+    // A digest being written is waited for and kept: broken off, it would be written again from the start below.
+    if (this.digesting) {
+      this.leaving = true
+      await this.digesting
+      if (this.closed) return this.lesson
+    }
     await this.interrupt()
     this.closed = true
     this.brokenOff()
