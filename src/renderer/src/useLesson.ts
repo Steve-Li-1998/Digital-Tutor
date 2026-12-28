@@ -128,9 +128,6 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   const mic = useRef<LessonMic | null>(null)
   /** What each message has been heard to say so far, by the sentences done and the one being read. */
   const heard = useRef(new Map<string, { done: string; marks: LessonEntry['marks'] }>())
-  /** The page the teacher looked at with a tool: it is turned to when the next thing is read out. */
-  const ahead = useRef<{ page: number; after: number } | null>(null)
-  const lastSentence = useRef(0)
   /** The page this hook turned to itself: any other change of page is the reader's. */
   const turned = useRef<number | null>(null)
   const latest = useRef({ page, numPages, following, paused, muted, id })
@@ -175,7 +172,6 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   const reset = useCallback((): void => {
     stopSound()
     heard.current.clear()
-    ahead.current = null
     points.current = []
     stroke.current = null
     drawnIn.current = null
@@ -284,13 +280,7 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
         }
       },
       onProgress: (report) => {
-        if (report.at === 'started') {
-          // The page the teacher looked at is turned to when they begin to speak of it.
-          if (ahead.current && report.sentence > ahead.current.after) {
-            teacherAt(ahead.current.page)
-            ahead.current = null
-          }
-        } else if (report.at === 'done') {
+        if (report.at === 'done') {
           sentences.current.get(report.sentence)?.()
           sentences.current.delete(report.sentence)
         }
@@ -324,9 +314,6 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
         setState(event.state)
         if (event.state !== 'thinking') setAction(null)
       } else if (event.type === 'sentence') {
-        lastSentence.current = event.sentence.id
-        // The teacher says which page it speaks of: the page it looked at last is not turned to in its place.
-        if (event.sentence.marks.some((placed) => placed.mark.kind === 'page')) ahead.current = null
         const sentence = { ...event.sentence, pcm: new Uint8Array(event.sentence.pcm) }
         const whole = player.current
         if (!whole) return
@@ -340,7 +327,6 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
       } else if (event.type === 'flush') {
         player.current?.flush()
         sentences.current.clear()
-        ahead.current = null
         setBroken((n) => n + 1)
         // Broken off: what was being drawn ends here and fades.
         teacherLaser.lift(performance.now())
@@ -352,11 +338,8 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
           if (event.entry) setEntries((current) => [...current.filter((entry) => entry.id !== event.entry!.id), event.entry!])
         } else setPartial(event.text)
       } else if (event.type === 'action') {
+        // A page the teacher looks at is not turned to: which page is shown is said by the marks alone.
         setAction({ kind: event.kind, detail: event.detail })
-        if (event.kind === 'page') {
-          const next = Number(event.detail)
-          if (Number.isInteger(next)) ahead.current = { page: next, after: lastSentence.current }
-        }
       }
     })
   }, [reset])
