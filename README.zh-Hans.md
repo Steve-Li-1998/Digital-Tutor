@@ -19,7 +19,10 @@
 
 ## 安装
 
-在 [Releases](https://github.com/Steve-Li-1998/Digital-Tutor/releases) 页面下载 Windows 安装包（`.exe`）。目前只提供 Windows x64 版本。
+在 [Releases](https://github.com/Steve-Li-1998/Digital-Tutor/releases) 页面下载，目前只提供 x64 版本。
+
+- **Windows**：下载安装包（`.exe`）。
+- **Linux**：下载 AppImage，先给它运行权限（`chmod +x Digital-Tutor-*.AppImage`），再启动。Linux 版的测试远不如 Windows 版充分。密钥通过桌面的 Secret Service 保存，所以需要有密钥环在运行，例如 GNOME Keyring 或 KWallet。在限制了非特权用户命名空间的系统上（Ubuntu 24.04 及更新版本），AppImage 可能要加 `--no-sandbox` 才能启动。
 
 第一次打开时，在设置里填好要用的接口和 API Key 就可以开始了。要用 ChatGPT 订阅，把接口类型选成“OpenAI（ChatGPT 订阅）”，在那里登录即可：不需要 API Key，免费的 ChatGPT 账号不能这样用。
 

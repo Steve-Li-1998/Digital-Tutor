@@ -1,5 +1,6 @@
-# A tag `v1.2.3` is a release: the app is checked, the Windows installer is packaged, and a release of that
-# name is published with it. Started by hand, it only packages, and the installer is kept with the run.
+# A tag `v1.2.3` is a release: the app is checked and packaged for Windows (an installer) and for Linux (an
+# AppImage), and a release of that name is published with both. Started by hand, it only packages, and what
+# was packaged is kept with the run.
 
 name: Release
 
@@ -13,7 +14,20 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      # One system failing does not stop the other: its package is still worth looking at.
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            script: dist
+            name: windows
+            files: dist/*.exe
+          - os: ubuntu-latest
+            script: dist:linux
+            name: linux
+            files: dist/*.AppImage
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,12 +46,12 @@ jobs:
       - run: npm test
 
       # Writes the list of third-party licenses, builds the app and packages it. Nothing is published from here.
-      - run: npm run dist
+      - run: npm run ${{ matrix.script }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: installer
-          path: dist/*.exe
+          name: package-${{ matrix.name }}
+          path: ${{ matrix.files }}
           if-no-files-found: error
 
   release:
@@ -49,10 +63,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: installer
+          pattern: package-*
+          merge-multiple: true
           path: dist
 
-      - run: gh release create "$TAG" dist/*.exe --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes
+      - run: gh release create "$TAG" dist/*.exe dist/*.AppImage --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

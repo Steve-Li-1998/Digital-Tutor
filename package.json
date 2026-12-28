@@ -11,7 +11,8 @@
     "start": "node node_modules/electron-vite/bin/electron-vite.js preview",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "test": "node node_modules/vitest/vitest.mjs run",
-    "dist": "node scripts/third-party-licenses.mjs && node node_modules/electron-vite/bin/electron-vite.js build && node node_modules/electron-builder/cli.js --win --x64 --publish never"
+    "dist": "node scripts/third-party-licenses.mjs && node node_modules/electron-vite/bin/electron-vite.js build && node node_modules/electron-builder/cli.js --win --x64 --publish never",
+    "dist:linux": "node scripts/third-party-licenses.mjs && node node_modules/electron-vite/bin/electron-vite.js build && node node_modules/electron-builder/cli.js --linux --x64 --publish never"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
@@ -74,6 +75,13 @@
           "to": "app.asar.unpacked/node_modules/@napi-rs/keyring-win32-x64-msvc/vcruntime140.dll"
         }
       ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Education",
+      "artifactName": "Digital-Tutor-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

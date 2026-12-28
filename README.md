@@ -19,7 +19,10 @@ PDF courseware on the left, AI explanation on the right. Digital Tutor is a desk
 
 ## Installation
 
-Download the Windows installer (`.exe`) from [Releases](https://github.com/Steve-Li-1998/Digital-Tutor/releases). Only Windows x64 is available for now.
+Download the app from [Releases](https://github.com/Steve-Li-1998/Digital-Tutor/releases). It is built for x64 computers only.
+
+- **Windows**: the installer (`.exe`).
+- **Linux**: the AppImage. Allow it to run (`chmod +x Digital-Tutor-*.AppImage`), then start it. It has been tried far less than the Windows version. Keys are kept through the desktop's Secret Service, so a keyring such as GNOME Keyring or KWallet has to be running. On systems that restrict unprivileged user namespaces (Ubuntu 24.04 and later), the AppImage may only start with `--no-sandbox`.
 
 On first start, enter the API you use and its key in the settings, and you are ready. To use a ChatGPT subscription, choose “OpenAI (ChatGPT subscription)” as the API type and sign in there: no key is needed, and a free ChatGPT account cannot be used this way.
 
