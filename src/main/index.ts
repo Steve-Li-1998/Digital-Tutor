@@ -1059,9 +1059,9 @@ function createWindow(pdf: string | null): void {
     title: 'Digital Tutor',
     backgroundColor: '#F7F6F2',
     autoHideMenuBar: true,
-    // On Windows the window has no title bar of its own: the app's top bar is what it is dragged by, and the
-    // system draws its three buttons over the right end of that bar (see `.topbar` in the styles).
-    ...(process.platform === 'win32'
+    // On Windows and Linux the window has no title bar of its own: the app's top bar is what it is dragged by,
+    // and its three buttons are drawn over the right end of that bar (see `.topbar` in the styles).
+    ...(process.platform === 'win32' || process.platform === 'linux'
       ? { titleBarStyle: 'hidden' as const, titleBarOverlay: { color: '#00000000', symbolColor: '#55524a', height: TOP_BAR_HEIGHT } }
       : {}),
     // A window behind another one, or minimised, goes on generating: pages are drawn for the model in the
