@@ -442,6 +442,22 @@ describe('the pages a search came across', () => {
     expect(deltas).toEqual([{ kind: 'action', action: { kind: 'search', detail: 'q' } }, { kind: 'text', delta: 'A' }])
   })
 
+  it('keep the answer of a reply that ends with nothing in it, its items having come before', async () => {
+    const search = { type: 'web_search_call', id: 'w', status: 'completed', action: { type: 'search', query: 'q' } }
+    const message = { type: 'message', id: 'm', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'ANSWER', annotations: [] }] }
+    const create = async () => (async function* () {
+      yield { type: 'response.output_item.done', item: search }
+      yield { type: 'response.output_item.added', item: { ...message, content: [] } }
+      yield { type: 'response.output_text.delta', delta: 'ANSWER' }
+      yield { type: 'response.output_item.done', item: message }
+      yield { type: 'response.completed', response: { id: 'r', status: 'completed', output: [], usage: { input_tokens: 5, output_tokens: 2 } } }
+    })()
+    const { raw, reply } = await streamResponse({ responses: { create } } as unknown as OpenAI, args() as never)
+    expect((raw as { output: unknown[] }).output).toEqual([search, message])
+    expect(reply.text).toBe('ANSWER')
+    expect(reply.web).toEqual([{ kind: 'search', detail: 'q' }])
+  })
+
   it('are to be cited in brackets, where the endpoint is not OpenAI itself', async () => {
     const told = async (baseURL: string, over: object = {}): Promise<string | undefined> => {
       let instructions: string | undefined

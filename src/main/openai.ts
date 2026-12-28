@@ -455,6 +455,10 @@ export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<
     throw broken(args.signal, output.length ? { role: 'assistant', ...begun, output } as { role: string } : null, error)
   }
   // `role` is how the store tells a reply from the other lines.
-  const raw = { role: 'assistant', ...(response as object) }
+  const whole = response as { output?: unknown }
+  // A reply has been seen to end with nothing in it, every item of it having come before (a ChatGPT plan, after
+  // a search of its own): the items are the reply then.
+  const sent = Array.isArray(whole.output) && whole.output.length === 0 && items.length ? { output: items } : {}
+  const raw = { role: 'assistant', ...whole, ...sent }
   return { raw, reply: readReply('openai-responses', raw) }
 }
