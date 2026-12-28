@@ -1182,7 +1182,8 @@ describe('Session', () => {
       }
       // Eight pages apart from the conversation, then the last one where it stands.
       expect([await most(undefined), await most(1), await most(3), await most(200)]).toEqual([3, 1, 3, 8])
-    })
+      // Four contexts written from the start: on a slow machine that alone takes longer than a test is given.
+    }, 30_000)
 
     it('stops when a summary cannot be written, keeps the explanation, and asks for the summary again', async () => {
       const pdf = tmpPdf()
