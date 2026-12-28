@@ -77,7 +77,7 @@ function setup(script: Array<(args: SendArgs) => Promise<unknown> | unknown>, li
 
 describe('a lesson', () => {
   it('begins by telling the model where the reader is, and reads the reply out sentence by sentence', async () => {
-    const s = setup([() => reply(text('你好。<point page="3" x="0.5" y="0.25"/>看这里！<board>$$E=mc^2$$</board>'))])
+    const s = setup([() => reply(text('你好。<point page="3" x="0.5" y="0.25"/>看这里！<board>$$E=mc^2$$</board><wait/>'))])
     const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
     await s.until(() => s.state() === 'listening' && s.sentences().length === 2)
     expect(s.asked[0]).toEqual([
@@ -96,7 +96,7 @@ describe('a lesson', () => {
   })
 
   it('looks at the next page only once the reader has nearly heard this one out', async () => {
-    const s = setup([() => reply(text('第一页讲完。'), view('c1', 4)), () => reply(text('这是第四页。'))])
+    const s = setup([() => reply(text('第一页讲完。'), view('c1', 4)), () => reply(text('这是第四页。<wait/>'))])
     const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
     await s.until(() => s.sentences().length === 1)
     await new Promise((resolve) => setTimeout(resolve, 20))
@@ -110,8 +110,41 @@ describe('a lesson', () => {
     expect(loadLesson(s.path, lesson.id)!.lines.map((l) => l.meta.step ?? false)).toEqual([true, true, true, false])
   })
 
+  it('goes on by itself once the reader has nearly heard a turn that waits for nothing', async () => {
+    const s = setup([() => reply(view('c1', 2)), () => reply(text('第二页讲完。')), () => reply(view('c2', 3)), () => reply(text('第三页。你来说说看？<wait/>'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 2)
+    await s.until(() => s.sentences().length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Not read out yet: the teacher is not asked to go on.
+    expect(s.asked).toHaveLength(2)
+    expect(s.state()).toBe('thinking')
+    lesson.progress({ sentence: 1, at: 'started' })
+    await s.until(() => s.asked.length === 4 && s.state() === 'listening')
+    expect(s.asked[2]!.slice(-2)).toEqual(['assistant: 第二页讲完。', 'user: (The student is listening and has not spoken up. Go on with the lesson.)'])
+    // The turn that waits is the last: nothing more is asked however much is heard.
+    s.hearAll(lesson)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(s.asked).toHaveLength(4)
+    expect(s.sentences().map((x) => x.text)).toEqual(['第二页讲完。', '第三页。', '你来说说看？'])
+    expect(s.sentences().flatMap((x) => x.marks)).toEqual([])
+    expect(s.events.filter((e) => e.type === 'problem')).toEqual([])
+  })
+
+  it('stops asking the teacher to go on when turn after turn looks at nothing', async () => {
+    const s = setup([() => reply(text('一。')), () => reply(text('二。')), () => reply(text('三。'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)
+    for (const n of [1, 2, 3]) {
+      await s.until(() => s.sentences().length === n)
+      s.hearAll(lesson)
+    }
+    await s.until(() => s.state() === 'listening')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(s.asked).toHaveLength(3)
+    expect(s.events.filter((e) => e.type === 'problem')).toEqual([])
+  })
+
   it('gives up what was not heard when the reader speaks, and tells the model how far they heard', async () => {
-    const s = setup([() => reply(text('一二三四五。六七八九十。')), () => reply(text('好的。'))])
+    const s = setup([() => reply(text('一二三四五。六七八九十。<wait/>')), () => reply(text('好的。<wait/>'))])
     const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
     await s.until(() => s.state() === 'listening' && s.sentences().length === 2)
     lesson.progress({ sentence: 1, at: 'started' })
@@ -123,7 +156,7 @@ describe('a lesson', () => {
     await s.until(() => s.asked.length === 2 && s.state() === 'listening')
     expect(s.events.some((e) => e.type === 'flush')).toBe(true)
     expect(s.asked[1]!.slice(-2)).toEqual([
-      'assistant: 一二三四五。六七八九十。',
+      'assistant: 一二三四五。六七八九十。<wait/>',
       'user: (The student is looking at page 5.) | (The student interrupted you. They heard you only up to "一二三四五。六七"; nothing after that was spoken.) | 这一项<point page="5" x="0.25" y="0.5"/>是什么',
     ])
     const { lines } = loadLesson(s.path, lesson.id)!
@@ -132,7 +165,7 @@ describe('a lesson', () => {
   })
 
   it('says nothing of an interruption when everything was heard', async () => {
-    const s = setup([() => reply(text('讲完了。')), () => reply(text('好。'))])
+    const s = setup([() => reply(text('讲完了。<wait/>')), () => reply(text('好。<wait/>'))])
     const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
     await s.until(() => s.state() === 'listening' && s.sentences().length === 1)
     s.hearAll(lesson)
@@ -148,7 +181,7 @@ describe('a lesson', () => {
         args.onDelta({ kind: 'text', delta: '刚开始说。然后' })
         args.signal.addEventListener('abort', () => reject(new Stopped({ role: 'assistant', content: [{ type: 'text', text: '刚开始说。然后' }, { type: 'tool_use', id: 'c9', name: 'view_page', input: { page: 2 } }] })))
       }),
-      () => reply(text('请讲。')),
+      () => reply(text('请讲。<wait/>')),
     ])
     const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
     await s.until(() => s.sentences().length === 1)
@@ -165,7 +198,7 @@ describe('a lesson', () => {
   })
 
   it('goes on from a digest once the conversation has grown long', async () => {
-    const s = setup([() => reply(text('第一页。'), view('c1', 2)), () => reply(text('DIGEST OF IT')), () => reply(text('第二页。<board>B2</board>'))], { during: 500, atRest: 1e9 })
+    const s = setup([() => reply(text('第一页。'), view('c1', 2)), () => reply(text('DIGEST OF IT')), () => reply(text('第二页。<board>B2</board><wait/>'))], { during: 500, atRest: 1e9 })
     s.tokens.next = 600
     const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)
     await s.until(() => s.sentences().length === 1)
@@ -185,7 +218,7 @@ describe('a lesson', () => {
   })
 
   it('ends with a sentence of what it was about, and can be taken up again', async () => {
-    const s = setup([() => reply(text('<highlight page="4" x="0" y="0" w="1" h="0.5"/>内容。')), () => reply(text('About linear classifiers.')), () => reply(text('接着讲。'))])
+    const s = setup([() => reply(text('<highlight page="4" x="0" y="0" w="1" h="0.5"/>内容。<wait/>')), () => reply(text('About linear classifiers.')), () => reply(text('接着讲。<wait/>'))])
     const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 4)
     await s.until(() => s.state() === 'listening' && s.sentences().length === 1)
     s.hearAll(lesson)
@@ -196,7 +229,7 @@ describe('a lesson', () => {
     expect(loadLesson(s.path, lesson.id)!.lines).toHaveLength(2)
     const again = Lesson.resume(s.path, lesson.id, s.host, s.client, s.synth, s.emit, 5)!
     await s.until(() => s.asked.length === 3)
-    expect(s.asked[2]!.slice(-2)).toEqual(['assistant: <highlight page="4" x="0" y="0" w="1" h="0.5"/>内容。', 'user: (The student is back to go on with this lesson. They have page 5 open. Pick up where the lesson was.)'])
+    expect(s.asked[2]!.slice(-2)).toEqual(['assistant: <highlight page="4" x="0" y="0" w="1" h="0.5"/>内容。<wait/>', 'user: (The student is back to go on with this lesson. They have page 5 open. Pick up where the lesson was.)'])
     expect(again.id).toBe(lesson.id)
     expect(Lesson.resume(s.path, 'nope', s.host, s.client, s.synth, s.emit, 1)).toBeNull()
   })

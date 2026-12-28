@@ -92,6 +92,24 @@ describe('marks in what the teacher writes', () => {
     expect(readMarks('看<point page=“3” x=“0.5” y=“0.5”/>这里').marks).toEqual([{ at: 1, mark: { kind: 'point', page: 3, x: 0.5, y: 0.5 } }])
   })
 
+  it('turn to a page with a mark of its own', () => {
+    expect(readMarks('这一页讲完了。<page n="12"/>下一页是损失函数。')).toEqual({ text: '这一页讲完了。下一页是损失函数。', marks: [{ at: 7, mark: { kind: 'page', page: 12 } }] })
+    expect(readMarks('a<page page=“3” />b<page number="4">c').marks.map((placed) => placed.mark)).toEqual([{ kind: 'page', page: 3 }, { kind: 'page', page: 4 }])
+    expect(writeMark({ kind: 'page', page: 12 })).toBe('<page n="12"/>')
+    // Without a page it is nothing, and a tool of a like name is still no mark.
+    expect(readMarks('a<page/>b<page n="0"/>c<page_questions page="3"/>d')).toEqual({ text: 'abcd', marks: [] })
+    const reader = new MarkReader()
+    expect(reader.feed('好。<pa').text).toBe('好。')
+    expect(reader.feed('ge n="5"/>看这里').marks).toEqual([{ at: 2, mark: { kind: 'page', page: 5 } }])
+  })
+
+  it('read that the teacher waits', () => {
+    expect(readMarks('你来说说看？<wait/>')).toEqual({ text: '你来说说看？', marks: [{ at: 6, mark: { kind: 'wait' } }] })
+    expect(readMarks('a<wait />b<wait>c').marks).toHaveLength(2)
+    expect(writeMark({ kind: 'wait' })).toBe('<wait/>')
+    expect(readMarks('<waiting>').text).toBe('<waiting>')
+  })
+
   it('keep a highlight inside the page', () => {
     expect(readMark('<highlight page="3" x="0.8" y="0.9" w="0.5" h="0.5"/>')).toMatchObject({ w: expect.closeTo(0.2), h: expect.closeTo(0.1) })
   })

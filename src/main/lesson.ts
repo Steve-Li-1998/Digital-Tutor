@@ -6,7 +6,7 @@ import { MarkReader, SentenceCutter, characterTimes, readMarks, withPoints, type
 import type { Backend, NativeWeb } from './backend'
 import type { ToolDefinition } from './claude'
 import {
-  LESSON_BOARD_INTRO, LESSON_DIGEST_INTRO, LESSON_DIGEST_PROMPT, LESSON_GO_ON, LESSON_PAGES_INTRO, LESSON_SUMMARY_PROMPT, MAX_TOOL_ROUNDS, STOPPED_TOOL,
+  LESSON_BOARD_INTRO, LESSON_DIGEST_INTRO, LESSON_DIGEST_PROMPT, LESSON_GO_ON, LESSON_HEARD, LESSON_PAGES_INTRO, LESSON_SUMMARY_PROMPT, MAX_TOOL_ROUNDS, STOPPED_TOOL,
   isTimeTag, lessonBegins, lessonInterrupted, lessonLooking, lessonResumes, localZone,
 } from './config'
 import { t } from './i18n'
@@ -100,7 +100,19 @@ interface Reading {
   length: number
   /** The last sentence of it that was given out to be made into sound. */
   last: number | null
+  /** It says that the teacher waits for the reader. */
+  waits: boolean
 }
+
+/** How a turn came to its end. `looked`: a tool was used in it; `spoke`: its last reply had something to say. */
+interface TurnEnd {
+  waits: boolean
+  spoke: boolean
+  looked: boolean
+}
+
+/** After this many turns on end that the app asked for and that used no tool, the teacher is not asked to go on again. */
+const IDLE_TURNS = 3
 
 export class Lesson {
   private lines: LessonLine[] = []
@@ -238,7 +250,7 @@ export class Lesson {
     this.aborter = new AbortController()
     const signal = this.aborter.signal
     this.pending.push(...first)
-    this.running = this.turn(signal)
+    this.running = this.turns(signal)
       .catch((error: unknown) => {
         if (!signal.aborted) this.emit({ type: 'problem', message: this.host.explain(error instanceof Stopped ? (error.cause ?? error) : error) })
       })
@@ -252,10 +264,31 @@ export class Lesson {
       })
   }
 
-  private async turn(signal: AbortSignal): Promise<void> {
+  /**
+   * Turn after turn: a turn that ends without the teacher waiting for the reader is followed by the next, once
+   * the reader has heard all of it but the sentence being read. So the lesson goes on by itself, and what it
+   * says is always the end of a reply: what a model writes ahead of a tool call may not come back as written.
+   */
+  private async turns(signal: AbortSignal): Promise<void> {
+    for (let idle = 0; ; ) {
+      const end = await this.turn(signal)
+      idle = end.looked ? 0 : idle + 1
+      // Nothing said, or turn after turn with nothing looked at: asking again would bring the same.
+      if (end.waits || !end.spoke || idle >= IDLE_TURNS || signal.aborted || this.closed) return
+      this.keep()
+      await this.caughtUp(signal)
+      if (signal.aborted) return
+      // Long enough by now: the model writes down where the lesson stands, and goes on from that.
+      const fresh = this.tokens >= this.host.limits().during && (await this.digest(signal))
+      if (signal.aborted) return
+      this.pending.push(this.app(fresh ? LESSON_GO_ON : LESSON_HEARD))
+    }
+  }
+
+  private async turn(signal: AbortSignal): Promise<TurnEnd> {
     for (let round = 0; ; round++) {
       this.emit({ type: 'state', state: 'thinking' })
-      const reading: Reading = { line: randomUUID(), reader: new MarkReader(), cutter: new SentenceCutter(), marks: [], length: 0, last: null }
+      const reading: Reading = { line: randomUUID(), reader: new MarkReader(), cutter: new SentenceCutter(), marks: [], length: 0, last: null, waits: false }
       let turn: Awaited<ReturnType<Lesson['ask']>>
       try {
         turn = await this.ask([], signal, (delta) => this.read(reading, delta, signal))
@@ -277,7 +310,7 @@ export class Lesson {
       line.meta.finish = turn.refused ? 'refusal' : turn.calls.length ? 'tool_calls' : turn.paused ? 'pause' : reply.cutOff ? 'length' : 'stop'
       this.pending.push(line)
       if (turn.refused) throw new Error(t('模型拒绝了这次请求。'))
-      if (turn.calls.length === 0 && !turn.paused) return
+      if (turn.calls.length === 0 && !turn.paused) return { waits: reading.waits, spoke: reading.length > 0, looked: round > 0 }
       line.meta.step = true
       if (turn.calls.length === 0) continue
       // The page after this one is only looked at once the reader has nearly heard this one out.
@@ -330,16 +363,24 @@ export class Lesson {
   /** More of a reply has come: what of it is a whole sentence by now is made into sound. */
   private read(reading: Reading, delta: string, signal: AbortSignal): void {
     const got = reading.reader.feed(delta)
-    reading.marks.push(...got.marks)
+    this.marked(reading, got.marks)
     reading.length += got.text.length
     this.lengthOf.set(reading.line, reading.length)
     for (const sentence of reading.cutter.feed(got.text)) this.speak(reading, sentence, signal, false)
   }
 
+  /** The marks that came with more of a reply. That the teacher waits is for this side to know, not to show. */
+  private marked(reading: Reading, marks: PlacedMark[]): void {
+    for (const placed of marks) {
+      if (placed.mark.kind === 'wait') reading.waits = true
+      else reading.marks.push(placed)
+    }
+  }
+
   /** The reply is all there. */
   private finish(reading: Reading, signal: AbortSignal): void {
     const got = reading.reader.end()
-    reading.marks.push(...got.marks)
+    this.marked(reading, got.marks)
     reading.length += got.text.length
     this.lengthOf.set(reading.line, reading.length)
     const rest = [...reading.cutter.feed(got.text), ...reading.cutter.end()]
@@ -354,7 +395,7 @@ export class Lesson {
     reading.marks = reading.marks.filter((mark) => !mine.includes(mark))
     const marks = mine.map((mark) => ({ at: Math.min(Math.max(mark.at - sentence.at, 0), sentence.text.length), mark: mark.mark }))
     for (const { mark } of marks) {
-      if (mark.kind === 'board' || mark.kind === 'clear' || mark.kind === 'board-point') continue
+      if (mark.kind === 'board' || mark.kind === 'clear' || mark.kind === 'board-point' || mark.kind === 'wait') continue
       const [first, lastPage] = this.lesson.pages ?? [mark.page, mark.page]
       this.lesson.pages = [Math.min(first, mark.page), Math.max(lastPage, mark.page)]
     }

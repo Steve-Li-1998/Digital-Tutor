@@ -242,11 +242,13 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
           setHighlight(null)
           return
         }
+        if (mark.kind === 'wait') return
         if (mark.kind === 'board-point') {
           setBoardPoint({ passage: mark.passage, ...(mark.text ? { text: mark.text } : {}), key: performance.now() })
           return
         }
         teacherAt(mark.page)
+        if (mark.kind === 'page') return
         if (mark.kind === 'highlight') {
           setHighlight(mark)
           return
@@ -323,6 +325,8 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
         if (event.state !== 'thinking') setAction(null)
       } else if (event.type === 'sentence') {
         lastSentence.current = event.sentence.id
+        // The teacher says which page it speaks of: the page it looked at last is not turned to in its place.
+        if (event.sentence.marks.some((placed) => placed.mark.kind === 'page')) ahead.current = null
         const sentence = { ...event.sentence, pcm: new Uint8Array(event.sentence.pcm) }
         const whole = player.current
         if (!whole) return

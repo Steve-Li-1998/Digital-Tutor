@@ -1,6 +1,6 @@
 /**
  * What a spoken lesson is made of, apart from the services that speak and listen: the marks in what the
- * teacher writes (a pointer, a highlight, a passage for the board), the sentences it is spoken in, and when
+ * teacher writes (a pointer, a highlight, a turn of the page, a passage for the board), the sentences it is spoken in, and when
  * each character of a sentence is heard.
  *
  * A mark is written where it is meant, between words too:
@@ -53,6 +53,17 @@ export interface ClearMark {
   kind: 'clear'
 }
 
+/** The teacher waits for the reader to speak: the lesson does not go on by itself after this turn. */
+export interface WaitMark {
+  kind: 'wait'
+}
+
+/** Turns to a page, and nothing else. */
+export interface PageMark {
+  kind: 'page'
+  page: number
+}
+
 /**
  * A place on the board: one of the passages written there, counted from 1 in the order they were written, and
  * within it, where that is said, the part that holds these words. The reader's says what they pointed at in
@@ -65,7 +76,7 @@ export interface BoardPointMark {
   text?: string
 }
 
-export type Mark = PointMark | HighlightMark | BoardMark | ClearMark | BoardPointMark
+export type Mark = PointMark | HighlightMark | BoardMark | ClearMark | BoardPointMark | PageMark | WaitMark
 
 /** A mark and the place it stood at: the number of spoken characters before it. */
 export interface PlacedMark {
@@ -79,7 +90,7 @@ export interface Spoken {
   marks: PlacedMark[]
 }
 
-const TAGS = ['<point', '<highlight', '<clear', '<board>'] as const
+const TAGS = ['<point', '<highlight', '<clear', '<page', '<wait', '<board>'] as const
 /** A tag that has not closed after this much is not one. */
 const LONGEST_TAG = 160
 
@@ -128,8 +139,16 @@ function pageOf(value: string | undefined): number | null {
 }
 
 /** The mark a tag stands for, or null where it is not written as one is: such a tag is dropped without a word. */
-export function readMark(tag: string): PointMark | HighlightMark | ClearMark | BoardPointMark | null {
+export function readMark(tag: string): PointMark | HighlightMark | ClearMark | BoardPointMark | PageMark | WaitMark | null {
   if (/^<clear\s*\/?>$/.test(tag)) return { kind: 'clear' }
+  if (/^<wait\s*\/?>$/.test(tag)) return { kind: 'wait' }
+  const turn = /^<page\b([^<>]*?)\/?>$/.exec(tag)
+  if (turn) {
+    const named = attributes(turn[1]!.replace(/[“”]/g, '"'))
+    // The number under the name a model is most likely to give it.
+    const to = pageOf(named.get('n') ?? named.get('page') ?? named.get('number'))
+    return to === null ? null : { kind: 'page', page: to }
+  }
   const found = /^<(point|highlight)\b([^<>]*?)\/?>$/.exec(tag)
   if (!found) return null
   // Quotes as a text is typeset with are quotes all the same.
@@ -164,6 +183,8 @@ const short = (n: number): string => String(Math.round(n * 1000) / 1000)
 export function writeMark(mark: Mark): string {
   if (mark.kind === 'point') return `<point page="${mark.page}" x="${short(mark.x)}" y="${short(mark.y)}"${mark.line ? ` line="${mark.line}"` : ''}/>`
   if (mark.kind === 'clear') return '<clear/>'
+  if (mark.kind === 'wait') return '<wait/>'
+  if (mark.kind === 'page') return `<page n="${mark.page}"/>`
   if (mark.kind === 'board-point') return `<point board="${mark.passage}"${mark.text ? ` text="${sealed(mark.text)}"` : ''}/>`
   if (mark.kind === 'highlight') return `<highlight page="${mark.page}" x="${short(mark.x)}" y="${short(mark.y)}" w="${short(mark.w)}" h="${short(mark.h)}"/>`
   return `<board>${mark.markdown}</board>`
