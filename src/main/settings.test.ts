@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { SettingsDraft } from '../shared/types'
-import { DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
+import { DEFAULT_LESSON_PROMPT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
 import { defaultMinerUHome } from './mineruLocal'
 import { SettingsStore, canEmbed, defaultSettings, embedderOf, normalize, sifterOf, translatorOf, validateDraft, type SecretStore } from './settings'
 import { writeConnection } from './chatgpt'
@@ -32,6 +32,7 @@ function draft(overrides: Partial<SettingsDraft> = {}): SettingsDraft {
     ],
     activeProfileId: 'proxy',
     systemPrompt: 'S',
+    lesson: defaultSettings().lesson,
     pagePrompt: 'page {page}/{total}',
     translationPrompt: 'into {language}',
     locale: 'system',
@@ -194,7 +195,7 @@ describe('SettingsStore', () => {
     const store = new SettingsStore(tmpFile(), new MemorySecrets())
     const view = store.view()
     expect(view.profiles).toEqual([{ ...fresh().profiles[0], hasKey: false }])
-    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, mineruUrl: 'http://127.0.0.1:8000', mineruHome: defaultMinerUHome(), model: '', effort: 'medium' })
+    expect(view.defaults).toEqual({ systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, lessonPrompt: DEFAULT_LESSON_PROMPT, mineruUrl: 'http://127.0.0.1:8000', mineruHome: defaultMinerUHome(), model: '', effort: 'medium' })
   })
 
   it('saves settings without ever writing a key to the file', () => {
@@ -398,5 +399,41 @@ describe('SettingsStore', () => {
     next('openai-responses', 'sk-b')
     store.save({ ...draft({ profiles: [draft().profiles[0], { ...draft().profiles[1], apiType: 'openai-chat-completions', urlMode: 'base', url: '' }] }), revision: store.view().revision })
     expect(secrets.get('proxy')).toBe('sk-b')
+  })
+})
+
+describe('the settings of a lesson', () => {
+  it('start with a prompt, a service for each way and no sizes', () => {
+    const { lesson } = defaultSettings()
+    expect(lesson).toMatchObject({ prompt: DEFAULT_LESSON_PROMPT, speak: 'aliyun', listen: 'aliyun', digestDuring: null, digestAtRest: null })
+    expect(normalize({}).lesson).toEqual(lesson)
+  })
+
+  it('keep what was set and fall back field by field', () => {
+    const { lesson } = normalize({ lesson: { prompt: 'MINE', speak: 'volcengine', listen: 'nobody', aliyun: { url: ' wss://ws.example/x ', voice: '' }, volcengine: { appId: ' 12 ' }, digestDuring: 120000.4, digestAtRest: 'many' } })
+    expect(lesson).toMatchObject({ prompt: 'MINE', speak: 'volcengine', listen: 'aliyun', digestDuring: 120000, digestAtRest: null })
+    expect(lesson.aliyun).toEqual({ ...defaultSettings().lesson.aliyun, url: 'wss://ws.example/x' })
+    expect(lesson.volcengine.appId).toBe('12')
+  })
+
+  it('are refused without a prompt or with an address that is no wss address', () => {
+    const lesson = defaultSettings().lesson
+    expect(validateDraft(draft({ lesson: { ...lesson, prompt: ' ' } }))).toContain('课堂提示词')
+    expect(validateDraft(draft({ lesson: { ...lesson, aliyun: { ...lesson.aliyun, url: 'https://x.example' } } }))).toContain('wss://')
+    expect(validateDraft(draft({ lesson: { ...lesson, aliyun: { ...lesson.aliyun, url: 'wss://x.example/y' } } }))).toBeNull()
+  })
+
+  it('keep the keys of the speech services with the other keys, and never in the file', () => {
+    const file = tmpFile()
+    const secrets = new MemorySecrets()
+    const store = new SettingsStore(file, secrets)
+    expect(store.view().speechKeys).toEqual({ aliyun: false, volcengine: false })
+    const saved = store.save(draft({ speechKeys: { aliyun: ' sk-speech ' } }))
+    expect(saved.speechKeys).toEqual({ aliyun: true, volcengine: false })
+    expect(store.speechKey('aliyun')).toBe('sk-speech')
+    expect(readFileSync(file, 'utf8')).not.toContain('sk-speech')
+    // Left out of a draft, a key stays; null removes it.
+    expect(store.save(draft()).speechKeys.aliyun).toBe(true)
+    expect(store.save(draft({ speechKeys: { aliyun: null } })).speechKeys.aliyun).toBe(false)
   })
 })

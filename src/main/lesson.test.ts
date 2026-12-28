@@ -1,0 +1,224 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import type { LessonEvent, LessonSentence } from '../shared/lesson'
+import type { StoreLine } from '../shared/types'
+import type { Backend, SendArgs, Turn } from './backend'
+import { Lesson, boardOf, lessonEntries, type LessonHost } from './lesson'
+import { listLessons, loadLesson } from './lessonStore'
+import { Stopped, readReply } from './replies'
+import type { Synthesizer } from './speech'
+import { storePathFor } from './store'
+
+const tmpDb = (): string => storePathFor(join(mkdtempSync(join(tmpdir(), 'tutor-')), 'lecture.pdf'))
+
+type Block = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: unknown }
+const reply = (...content: Block[]) => ({ role: 'assistant', content, stop_reason: content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn', usage: { input_tokens: 100, output_tokens: 10 } })
+const text = (t: string): Block => ({ type: 'text', text: t })
+const view = (id: string, page: number): Block => ({ type: 'tool_use', id, name: 'view_page', input: { page } })
+
+/** What a request held, as the model would read it: the role and the text of each message. */
+const seen = (chain: StoreLine[]): string[] =>
+  chain.map((line) => {
+    const raw = line.raw as { role: string; content: unknown }
+    const said = typeof raw.content === 'string' ? raw.content : (raw.content as Array<{ type: string; text?: string; content?: unknown }>).map((part) => part.text ?? (part.type === 'tool_result' ? `[result ${String(part.content)}]` : `[${part.type}]`)).join(' | ')
+    return `${raw.role}: ${said}`
+  })
+
+function setup(script: Array<(args: SendArgs) => Promise<unknown> | unknown>, limits = { during: 1e9, atRest: 1e9 }) {
+  const path = tmpDb()
+  const asked: string[][] = []
+  const events: LessonEvent[] = []
+  const tokens = { next: 100 }
+  const client: Backend = {
+    api: 'anthropic-messages',
+    async send(args): Promise<Turn> {
+      asked.push(seen(args.chain))
+      const step = script.shift()
+      if (!step) throw new Error('nothing more was expected to be asked')
+      const raw = await step(args)
+      const read = readReply('anthropic-messages', raw)
+      for (const part of read.text.match(/.{1,7}/gs) ?? []) args.onDelta({ kind: 'text', delta: part })
+      return { raw, calls: read.wantsTools ? read.calls : [], paused: false, refused: false, usage: { requests: 1, input: tokens.next, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 } }
+    },
+    models: async () => [],
+  }
+  const host: LessonHost = {
+    model: () => ({ profile: 'p', model: 'm', effort: null, cache: { enabled: true, ttl: '5m' } }),
+    prompt: () => 'SYSTEM',
+    limits: () => limits,
+    now: () => new Date('2026-12-28T10:00:00.000Z'),
+    pages: () => 9,
+    summaries: () => [{ page: 1, summary: 'Title.' }],
+    offered: () => ({ native: { search: false, fetch: false }, tools: [] }),
+    runTool: async (call) => ({ type: 'tool_result', tool_use_id: call.id, content: `PAGE ${(call.input as { page: number }).page}` }),
+    stamped: (lines) => lines,
+    usage: () => {},
+    explain: (error) => (error instanceof Error ? error.message : String(error)),
+    action: (call) => ({ kind: 'page', detail: String((call.input as { page: number }).page) }),
+  }
+  const synth: Synthesizer = { speak: async (said) => ({ pcm: new Uint8Array(said.length * 320), rate: 16000 }) }
+  const sentences = (): LessonSentence[] => events.flatMap((e) => (e.type === 'sentence' ? [e.sentence] : []))
+  const until = async (test: () => boolean): Promise<void> => {
+    for (let i = 0; i < 500 && !test(); i++) await new Promise((resolve) => setTimeout(resolve, 2))
+    if (!test()) throw new Error('waited in vain')
+  }
+  const state = (): string | undefined => events.flatMap((e) => (e.type === 'state' ? [e.state] : [])).at(-1)
+  /** The window reads everything out that has come, to the end. */
+  const hearAll = (lesson: Lesson): void => {
+    for (const sentence of sentences()) {
+      lesson.progress({ sentence: sentence.id, at: 'started' })
+      lesson.progress({ sentence: sentence.id, at: 'done' })
+    }
+  }
+  return { path, asked, events, host, client, synth, sentences, until, state, hearAll, tokens, emit: (e: LessonEvent) => void events.push(e) }
+}
+
+describe('a lesson', () => {
+  it('begins by telling the model where the reader is, and reads the reply out sentence by sentence', async () => {
+    const s = setup([() => reply(text('你好。<point page="3" x="0.5" y="0.25"/>看这里！<board>$$E=mc^2$$</board>'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
+    await s.until(() => s.state() === 'listening' && s.sentences().length === 2)
+    expect(s.asked[0]).toEqual([
+      'system: SYSTEM',
+      'user: (The lesson begins. The slides have 9 pages. The student has page 3 open. Greet them in a sentence, then start teaching from that page.)\n\nWhat the pages of the slides are about, as far as they have been explained in writing before:\nPage 1: Title.',
+    ])
+    const sentences = s.sentences()
+    expect(sentences.map((x) => x.text)).toEqual(['你好。', '看这里！'])
+    expect(sentences[0]!.times).toHaveLength(4)
+    // The point stands before the second sentence; the board comes once everything was read.
+    expect(sentences[1]!.marks).toEqual([{ at: 0, mark: { kind: 'point', page: 3, x: 0.5, y: 0.25 } }, { at: 4, mark: { kind: 'board', markdown: '$$E=mc^2$$' } }])
+    expect(lesson.entries()).toEqual([{ id: expect.any(String), by: 'teacher', text: '你好。看这里！', marks: expect.any(Array) }])
+    const stored = loadLesson(s.path, lesson.id)!
+    expect(stored.lines.map((l) => (l.raw as { role: string }).role)).toEqual(['user', 'assistant'])
+    expect(stored.lines[1]!.meta).toMatchObject({ api_type: 'anthropic-messages', by: { profile: 'p', model: 'm' }, finish: 'stop' })
+  })
+
+  it('looks at the next page only once the reader has nearly heard this one out', async () => {
+    const s = setup([() => reply(text('第一页讲完。'), view('c1', 4)), () => reply(text('这是第四页。'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
+    await s.until(() => s.sentences().length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Not read out yet: the call waits.
+    expect(s.asked).toHaveLength(1)
+    lesson.progress({ sentence: 1, at: 'started' })
+    await s.until(() => s.asked.length === 2)
+    expect(s.asked[1]!.slice(-2)).toEqual(['assistant: 第一页讲完。 | [tool_use]', 'user: [result PAGE 4]'])
+    expect(s.events.filter((e) => e.type === 'action')).toEqual([{ type: 'action', kind: 'page', detail: '4' }])
+    await s.until(() => s.state() === 'listening')
+    expect(loadLesson(s.path, lesson.id)!.lines.map((l) => l.meta.step ?? false)).toEqual([true, true, true, false])
+  })
+
+  it('gives up what was not heard when the reader speaks, and tells the model how far they heard', async () => {
+    const s = setup([() => reply(text('一二三四五。六七八九十。')), () => reply(text('好的。'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
+    await s.until(() => s.state() === 'listening' && s.sentences().length === 2)
+    lesson.progress({ sentence: 1, at: 'started' })
+    lesson.progress({ sentence: 1, at: 'done' })
+    lesson.progress({ sentence: 2, at: 'started' })
+    lesson.progress({ sentence: 2, at: 'cut', heard: 2 })
+    const entry = await lesson.say({ text: '这一项是什么', page: 5, duration: 1200, points: [{ time: 600, mark: { kind: 'point', page: 5, x: 0.25, y: 0.5 } }] })
+    expect(entry).toMatchObject({ by: 'reader', text: '这一项是什么', marks: [{ at: 3, mark: { kind: 'point', page: 5 } }] })
+    await s.until(() => s.asked.length === 2 && s.state() === 'listening')
+    expect(s.events.some((e) => e.type === 'flush')).toBe(true)
+    expect(s.asked[1]!.slice(-2)).toEqual([
+      'assistant: 一二三四五。六七八九十。',
+      'user: (The student is looking at page 5.) | (The student interrupted you. They heard you only up to "一二三四五。六七"; nothing after that was spoken.) | 这一项<point page="5" x="0.25" y="0.5"/>是什么',
+    ])
+    const { lines } = loadLesson(s.path, lesson.id)!
+    expect(lines[1]!.heard).toBe(8)
+    expect(lessonEntries(lines).map((e) => e.text)).toEqual(['一二三四五。六七', '这一项是什么', '好的。'])
+  })
+
+  it('says nothing of an interruption when everything was heard', async () => {
+    const s = setup([() => reply(text('讲完了。')), () => reply(text('好。'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
+    await s.until(() => s.state() === 'listening' && s.sentences().length === 1)
+    s.hearAll(lesson)
+    await lesson.say({ text: '继续', page: 3 })
+    await s.until(() => s.asked.length === 2)
+    expect(s.asked[1]!.at(-1)).toBe('user: (The student is looking at page 3.) | 继续')
+    expect(loadLesson(s.path, lesson.id)!.lines[1]!.heard).toBeUndefined()
+  })
+
+  it('keeps what had come of a reply the reader broke into, and answers a call it left open', async () => {
+    const s = setup([
+      (args) => new Promise((_resolve, reject) => {
+        args.onDelta({ kind: 'text', delta: '刚开始说。然后' })
+        args.signal.addEventListener('abort', () => reject(new Stopped({ role: 'assistant', content: [{ type: 'text', text: '刚开始说。然后' }, { type: 'tool_use', id: 'c9', name: 'view_page', input: { page: 2 } }] })))
+      }),
+      () => reply(text('请讲。')),
+    ])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
+    await s.until(() => s.sentences().length === 1)
+    await lesson.say({ text: '等一下', page: 3 })
+    await s.until(() => s.asked.length === 2)
+    expect(s.asked[1]!.slice(1)).toEqual([
+      expect.stringContaining('user: (The lesson begins.'),
+      'assistant: 刚开始说。然后 | [tool_use]',
+      'user: [result The reader stopped the answer; this tool did not finish.]',
+      'user: (The student is looking at page 3.) | (The student spoke up before any of what you last wrote was spoken.) | 等一下',
+    ])
+    await s.until(() => s.state() === 'listening')
+    expect(loadLesson(s.path, lesson.id)!.lines[1]).toMatchObject({ heard: 0, meta: { finish: 'interrupted', step: true } })
+  })
+
+  it('goes on from a digest once the conversation has grown long', async () => {
+    const s = setup([() => reply(text('第一页。'), view('c1', 2)), () => reply(text('DIGEST OF IT')), () => reply(text('第二页。<board>B2</board>'))], { during: 500, atRest: 1e9 })
+    s.tokens.next = 600
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)
+    await s.until(() => s.sentences().length === 1)
+    s.hearAll(lesson)
+    await s.until(() => s.state() === 'listening')
+    expect(s.asked[1]!.at(-1)).toContain('about to be replaced by a digest')
+    expect(s.asked[2]).toEqual([
+      'system: SYSTEM',
+      'user: (The lesson so far, in a digest you wrote yourself. The messages it stands for are no longer here.)\n\nDIGEST OF IT',
+      'user: (Go on with the lesson from where it stands. Look at the page again first if you need it.)',
+    ])
+    const stored = loadLesson(s.path, lesson.id)!
+    expect(stored.lesson).toMatchObject({ digest: 'DIGEST OF IT', digestUpto: 3 })
+    // The messages are still there for the transcript.
+    expect(lessonEntries(stored.lines).map((e) => e.text)).toEqual(['第一页。', '第二页。'])
+    expect(boardOf(stored.lines)).toEqual(['B2'])
+  })
+
+  it('ends with a sentence of what it was about, and can be taken up again', async () => {
+    const s = setup([() => reply(text('<highlight page="4" x="0" y="0" w="1" h="0.5"/>内容。')), () => reply(text('About linear classifiers.')), () => reply(text('接着讲。'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 4)
+    await s.until(() => s.state() === 'listening' && s.sentences().length === 1)
+    s.hearAll(lesson)
+    const ended = await lesson.end()
+    expect(ended).toMatchObject({ summary: 'About linear classifiers.', pages: [4, 4], ended: '2026-12-28T10:00:00.000Z' })
+    expect(listLessons(s.path)[0]).toMatchObject({ id: lesson.id, summary: 'About linear classifiers.' })
+    // What was asked for the list is no part of the lesson.
+    expect(loadLesson(s.path, lesson.id)!.lines).toHaveLength(2)
+    const again = Lesson.resume(s.path, lesson.id, s.host, s.client, s.synth, s.emit, 5)!
+    await s.until(() => s.asked.length === 3)
+    expect(s.asked[2]!.slice(-2)).toEqual(['assistant: <highlight page="4" x="0" y="0" w="1" h="0.5"/>内容。', 'user: (The student is back to go on with this lesson. They have page 5 open. Pick up where the lesson was.)'])
+    expect(again.id).toBe(lesson.id)
+    expect(Lesson.resume(s.path, 'nope', s.host, s.client, s.synth, s.emit, 1)).toBeNull()
+  })
+
+  it('shows a sentence without its sound when the voice fails, and says so once', async () => {
+    const s = setup([() => reply(text('一。二。'))])
+    s.synth.speak = async () => {
+      throw new Error('no voice')
+    }
+    Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)
+    await s.until(() => s.sentences().length === 2)
+    expect(s.sentences().every((x) => x.pcm.byteLength === 0)).toBe(true)
+    expect(s.events.filter((e) => e.type === 'problem')).toEqual([{ type: 'problem', message: 'no voice' }])
+  })
+
+  it('tells of a request that failed, and listens again', async () => {
+    const s = setup([() => Promise.reject(new Error('no network')), () => reply(text('好。'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)
+    await s.until(() => s.state() === 'listening')
+    expect(s.events.filter((e) => e.type === 'problem')).toEqual([{ type: 'problem', message: 'no network' }])
+    await lesson.say({ text: '再试一次', page: 1 })
+    await s.until(() => s.asked.length === 2)
+    expect(s.asked[1]!.slice(1).map((m) => m.slice(0, 22))).toEqual(['user: (The lesson begi', 'user: (The student is '])
+  })
+})

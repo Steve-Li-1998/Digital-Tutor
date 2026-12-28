@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type RefObject } from 'react'
 import { isCancelled, renderTextLayer, type Pdf } from '../pdf'
 import { fitPage } from '../layout'
 import { copyFormulasAsSource, type QuoteItem } from '../quote'
@@ -10,6 +10,10 @@ import { Toasts, type Toast } from './Toasts'
 import { markWhole, ReadTextLayer, TranslationLayer } from './TranslationLayer'
 import { blockAt, linesOnlyRead, pageColours, pageTableLines, type BlockColours, type ReadLine } from '../translation'
 import type { Box, LayoutBlock } from '../../../shared/layout'
+import type { HighlightMark } from '../../../shared/lesson'
+import type { Laser } from '../laser'
+import type { Pen } from '../useLesson'
+import { LessonFloat, LessonMarks } from './LessonMarks'
 
 interface Props {
   pdf: Pdf
@@ -44,6 +48,24 @@ interface Props {
   onAnalyse: () => void
   onCancelAnalysis: () => void
   onOpenSettings: () => void
+  /** The spoken lesson that goes on, as far as the viewer shows it. Null: none. */
+  lesson: LessonOnPage | null
+}
+
+/** What a lesson shows on the pages, and what the viewer tells it. */
+export interface LessonOnPage {
+  /** The teacher's laser pointer and the reader's own. */
+  teacher: Laser
+  own: Laser
+  highlight: HighlightMark | null
+  /** The page the teacher is on. */
+  teacherPage: number | null
+  following: boolean
+  onFollow: () => void
+  /** The reader's mouse is their laser pointer on the pages, and what it then does there. */
+  laserOn: boolean
+  onLaser: (on: boolean) => void
+  pen: Pen
 }
 
 export interface PageTranslation {
@@ -121,7 +143,7 @@ function usePageText(pdf: Pdf, page: number, width: number, on: boolean, covered
   return ref
 }
 
-export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, toasts, translation, onTranslate, all, onTranslateAll, onCancelTranslateAll, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings }: Props) {
+export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsShown, onToggleThumbs, aiShown, onToggleAi, aiWaiting, aiBanner, onDismissBanner, toasts, translation, onTranslate, all, onTranslateAll, onCancelTranslateAll, onDismissTranslationError, mineru, onAnalyse, onCancelAnalysis, onOpenSettings, lesson }: Props) {
   // The original on the left and the translation on the right, in place of one page that shows either.
   const [side, setSide] = useState(false)
   // Whether translated pages show their translation or the original. Kept while turning pages.
@@ -334,6 +356,38 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
     setPointed((current) => (id === null ? null : current?.page === page && current.id === id ? current : { page, id }))
   }
   const pointing = pairBlocks.length > 0 ? { onMouseMove: point, onMouseLeave: () => setPointed(null) } : {}
+  // With the reader's laser pointer switched on, the mouse over the page is that pointer: it follows the mouse,
+  // a click is a point and a drag a line. Switched off, the mouse is what it always is.
+  const lasering = lesson?.laserOn === true
+  const placeOf = (event: PointerEvent<HTMLDivElement>): [number, number] | null => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    return [Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)), Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height))]
+  }
+  const laserHandlers = lesson && lasering
+    ? {
+        onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+          const place = placeOf(event)
+          if (!place) return
+          if (event.buttons & 1) lesson.pen.drag(page, ...place)
+          else lesson.pen.move(page, ...place)
+        },
+        onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+          const place = placeOf(event)
+          if (!place || event.button !== 0) return
+          // No selection begins, and the line goes on when the pointer leaves the page with the button held.
+          event.preventDefault()
+          event.currentTarget.setPointerCapture(event.pointerId)
+          lesson.pen.down(page, ...place)
+        },
+        onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
+          const place = placeOf(event)
+          if (place && event.button === 0) lesson.pen.up(page, ...place)
+        },
+        onPointerLeave: () => lesson.pen.leave(),
+      }
+    : {}
+  const lessonMarks = lesson && <LessonMarks page={page} teacher={lesson.teacher} own={lesson.own} highlight={lesson.highlight} />
   const mark = marked && (
     <div
       className="block-mark"
@@ -463,6 +517,28 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
               <Icon name="columns" />
             </button>
           )}
+          {lesson && (
+            <button
+              className={lesson.laserOn ? 'icon-btn on' : 'icon-btn'}
+              onClick={() => lesson.onLaser(!lesson.laserOn)}
+              aria-pressed={lesson.laserOn}
+              aria-label={t('激光笔')}
+              title={lesson.laserOn ? t('激光笔已打开：在课件上单击是指一下，按住拖动是画线；在板书上单击是指那一块。再点一次换回普通鼠标') : t('激光笔：把鼠标变成你的激光笔，说话时指给老师看')}
+            >
+              <Icon name="laser" />
+            </button>
+          )}
+          {lesson && (
+            <button
+              className={lesson.following ? 'icon-btn on' : 'icon-btn'}
+              onClick={lesson.onFollow}
+              aria-pressed={lesson.following}
+              aria-label={t('跟随讲解翻页')}
+              title={lesson.following ? t('正在跟随讲解翻页。自己翻页后不再跟随') : t('回到讲解所在的页，并跟随讲解翻页')}
+            >
+              <Icon name="locate" />
+            </button>
+          )}
           <button
             className={aiShown ? 'icon-btn on' : aiWaiting ? 'icon-btn dot' : 'icon-btn'}
             onClick={onToggleAi}
@@ -477,7 +553,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
       <Toasts items={floating} />
       <div className="canvas-area" ref={areaRef} onCopy={copyFormulasAsSource}>
         <div className="page-pair">
-          <div className="page-sheet" {...pointing}>
+          <div className={lasering ? 'page-sheet lasering' : 'page-sheet'} {...pointing} {...laserHandlers}>
             <canvas ref={canvasRef} />
             <div className="textLayer" ref={textRef} />
             {readLines.length > 0 && known && width > 0 && <ReadTextLayer lines={readLines} width={width} height={width / shape.ratio} />}
@@ -486,6 +562,7 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
               <TranslationLayer key={`${page}-${showTranslated}`} original={!showTranslated} blocks={blocks} translated={translated} colours={coloured} height={width / shape.ratio} />
             )}
             {mark}
+            {lessonMarks}
           </div>
           {paired && (
             // Given its size here: the translation is measured against it before the page is drawn into it.
@@ -512,6 +589,9 @@ export function Viewer({ pdf, page, numPages, onPage, canAsk, onQuote, thumbsSho
           {t('第 {page} 页，共 {numPages} 页', { page, numPages })}
         </div>
       </div>
+      {lesson && !lesson.following && lesson.teacherPage !== null && lesson.teacherPage !== page && (
+        <LessonFloat pdf={pdf} page={lesson.teacherPage} teacher={lesson.teacher} highlight={lesson.highlight} onFollow={lesson.onFollow} />
+      )}
       <SelectionToolbar containerRef={areaRef} scope=".textLayer, .read-layer, .tr-layer" canAsk={canAsk} onAsk={onQuote} />
     </section>
   )

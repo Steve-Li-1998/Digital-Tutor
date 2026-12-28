@@ -7,11 +7,12 @@ import type {
   ApiResult, CacheSettings, DocState, ImageAttachment, OpenResult, OpenStatus, PageView, QaView, Question, Source, StoreInfo, StoreLine, StoreSegment, StreamEvent, SummaryState,
   NotesChange, PartKind, SegmentState, StoreEmbedder, SummarySettings, VectorNotices, VectorSets,
 } from '../shared/types'
-import { fitConcurrency } from '../shared/types'
+import { LESSON_PAGE, fitConcurrency } from '../shared/types'
 import { TTL_MS } from '../shared/cache'
 import { hasNativeFetch, hasNativeSearch, type Backend, type NativeWeb } from './backend'
 import { actionOf, classifyError, errorForModel, isAssistant, isStaleThinking, keepable, questionContent, toDisplay, type FailureCode } from './claude'
 import { t } from './i18n'
+import type { LessonHost } from './lesson'
 import { Stopped, Unsendable, replyOf } from './replies'
 import {
   ASKED_TOOL, NOTES_CLOSED, NOTES_REFUSED, NOTES_TOO_LONG, NOTES_TOOL, TOO_MANY_TOOLS, TIME_TOOL, describeTime, localZone, timeTag,
@@ -1998,6 +1999,28 @@ export class Session {
       return { code: 'stale-thinking', message: t('接口拒绝了这次请求：对话里已有的思考内容是在不同的系统提示词、工具设置或前文下生成的。') }
     }
     return classifyError(error)
+  }
+
+  /**
+   * What a spoken lesson on this PDF is given of the session: where its lessons are kept, the tools, the clock,
+   * and what the pages are about. Null where the context is only read: a lesson is written into the same database.
+   * `total`: how many pages the PDF has, for a PDF of which nothing was explained yet.
+   */
+  forLesson(total: number): (Pick<LessonHost, 'now' | 'pages' | 'summaries' | 'offered' | 'runTool' | 'stamped' | 'usage' | 'explain' | 'action'> & { path: string }) | null {
+    if (this.readonly) return null
+    return {
+      path: this.storePath,
+      now: () => this.now(),
+      pages: () => this.totalPages || total,
+      summaries: () => trunkReplies(this.lines).flatMap((line) => (line.summary && line.meta.page !== null ? [{ page: line.meta.page, summary: line.summary }] : [])),
+      offered: (client, sending) => this.offered(client, sending),
+      // A change of the notes waits for the reader's yes like any other, asked for as coming from the lesson.
+      runTool: (call, visible, signal) => this.runTool(call, visible, this.config().web, signal, LESSON_PAGE),
+      stamped: (lines, now) => this.stamped(lines, now),
+      usage: (model, usage) => this.onUsage(model, usage),
+      explain: (error) => classifyError(error).message,
+      action: (call) => actionOf(call),
+    }
   }
 
   /** Puts the messages of a page between those already there: ahead of the page that then follows it. */

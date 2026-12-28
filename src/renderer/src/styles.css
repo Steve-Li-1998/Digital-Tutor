@@ -357,6 +357,8 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .settings-section > .field { margin-bottom: 16px; }
 .settings-section > .field:last-child { margin-bottom: 0; }
 .field > span, .field-head label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+/* Two fields side by side; one under the other where there is no room. */
+.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; margin-bottom: 16px; align-items: start; }
 .field-head { align-self: stretch; display: flex; align-items: center; justify-content: space-between; }
 .field input, .field textarea { align-self: stretch; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); outline: none; }
 .field input:focus, .field textarea:focus { border-color: var(--accent); }
@@ -780,3 +782,81 @@ body.resizing { cursor: col-resize; user-select: none; }
    that ended on something else would not count as one, and neither would the double click that resets the width. */
 body.resizing .body > :not(.splitter) { pointer-events: none; }
 .icon-btn.on { color: var(--accent-ink); }
+
+/* How far the explanations have got, in the top bar: it gives way before the name of the PDF does. */
+.topbar .gen-status { flex: 0 1 auto; min-width: 0; }
+.top-right { flex: none; }
+
+/* ---- the spoken lesson ---- */
+
+/* The tab of a lesson that goes on while another tab is open. */
+.tab.live { position: relative; }
+.tab.live::after { content: ''; position: absolute; top: 4px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+.lesson-controls { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
+.lesson-controls .gen-toggle { margin-left: 4px; }
+
+.lesson { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lesson-parts { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lesson-board { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+.lesson-empty { margin: auto; font-size: 13px; }
+/* With the reader's laser pointer on, the parts of the board can be pointed at: the one under the mouse says so. */
+.lesson-board.lasering .markdown > *, .lesson-board.lasering li { cursor: pointer; border-radius: 4px; }
+.lesson-board.lasering .markdown > *:hover, .lesson-board.lasering li:hover { box-shadow: 0 0 0 2px rgba(42, 111, 229, 0.3); }
+/* A part that is pointed at: the reader's in blue for a moment, the teacher's in red for a little longer. */
+.pointed-own { border-radius: 4px; animation: lesson-pointed-own 1.3s ease-out; }
+.pointed-teacher { border-radius: 4px; animation: lesson-pointed-teacher 4s ease-out; }
+@keyframes lesson-pointed-own { 0% { background: rgba(42, 111, 229, 0.28); box-shadow: 0 0 0 4px rgba(42, 111, 229, 0.5); } 100% { background: rgba(42, 111, 229, 0); box-shadow: 0 0 0 4px rgba(42, 111, 229, 0); } }
+@keyframes lesson-pointed-teacher { 0%, 60% { background: rgba(229, 51, 42, 0.16); box-shadow: 0 0 0 4px rgba(229, 51, 42, 0.45); } 100% { background: rgba(229, 51, 42, 0); box-shadow: 0 0 0 4px rgba(229, 51, 42, 0); } }
+/* The line between the board and the transcript: thin to look at, taller to take hold of. */
+.lesson-divider { flex: none; height: 9px; margin: -4px 0; position: relative; z-index: 1; cursor: row-resize; }
+.lesson-divider::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: var(--border); }
+.lesson-divider:hover::after { top: 3px; height: 3px; background: var(--accent); }
+.lesson-transcript { flex: none; overflow-y: auto; padding: 12px 20px; display: flex; flex-direction: column; gap: 8px; }
+.lesson-said { margin: 0; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lesson-said.reader { align-self: flex-end; max-width: 88%; padding: 6px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.lesson-said.partial { opacity: 0.6; }
+.lesson-typed { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 14px 8px 20px; border-top: 1px solid var(--border); }
+.lesson-typed input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); outline: none; font-size: 13px; }
+.lesson-typed input:focus { border-color: var(--accent); }
+.lesson-status { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--surface); }
+.lesson-status-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 13px; }
+.lesson-status-text strong { font-weight: 500; }
+.lesson-status-text .muted { font-size: 12px; }
+.lesson-level { flex: none; width: 34px; height: 22px; display: flex; align-items: center; justify-content: center; gap: 3px; color: var(--accent); }
+.lesson-level span { width: 3px; border-radius: 2px; background: currentColor; transition: height 80ms linear; }
+.lesson-level.off { color: var(--ink-3); }
+body.resizing-rows { cursor: row-resize; user-select: none; }
+
+.lesson-start { margin: auto 24px; }
+.lesson-start .primary { margin-top: 14px; }
+.lesson-start .primary .icon { color: inherit; }
+.lesson-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.lesson-item { display: flex; align-items: flex-start; gap: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.lesson-item .icon-btn { margin: 6px 6px 0 0; color: var(--ink-3); }
+.lesson-open { flex: 1; min-width: 0; border: 0; background: none; text-align: left; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; border-radius: 10px; }
+.lesson-open:hover { background: var(--bg-app); }
+.lesson-when { font-size: 13px; font-weight: 500; }
+.lesson-when .muted { font-weight: 400; }
+.lesson-summary { font-size: 13px; color: var(--ink-2); line-height: 1.5; }
+.lesson-new { flex: none; padding: 12px; border-top: 1px solid var(--border); display: flex; justify-content: center; }
+.lesson-back { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.lesson-back .link { display: inline-flex; align-items: center; gap: 2px; text-decoration: none; }
+
+/* What a lesson draws on a page. Nothing of it takes the pointer: the page beneath stays as it is to use. */
+.lesson-marks { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; border-radius: 4px; }
+.lesson-highlight { position: absolute; border: 2px solid var(--danger); border-radius: 4px; background: color-mix(in srgb, var(--danger) 9%, transparent); animation: lesson-highlight-in 220ms ease-out; }
+/* A laser pointer: the dot, its tail and its lines are drawn on a canvas as large as the page. */
+.lesson-laser { position: absolute; inset: 0; width: 100%; height: 100%; }
+@keyframes lesson-highlight-in { from { opacity: 0; } to { opacity: 1; } }
+/* With the reader's laser pointer on, its dot is the mouse, and nothing on the page is selected by dragging. */
+.page-sheet.lasering, .page-sheet.lasering * { cursor: none; user-select: none; }
+.page-sheet.lasering { touch-action: none; }
+
+/* The teacher's page while the reader looks at another, in a corner of the viewer. */
+.lesson-float {
+  position: absolute; right: 22px; bottom: 22px; z-index: 6; padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  background: var(--surface); box-shadow: 0 10px 34px rgba(0, 0, 0, 0.22); display: block;
+}
+.lesson-float canvas { display: block; }
+.lesson-float .lesson-marks { border-radius: 0; }
+.lesson-float-page { position: absolute; left: 6px; top: 6px; padding: 1px 7px; border-radius: 6px; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 11px; }

@@ -4,9 +4,12 @@ import { EXPLAIN_LANGUAGES, LANGUAGE_NAMES, LOCALES, type LocaleSetting } from '
 import { t } from '../i18n'
 import { moved } from '../order'
 import { MAX_CONCURRENCY, MIN_CONCURRENCY, DEFAULT_CONCURRENCY, fitConcurrency, signsIn } from '../../../shared/types'
+import type { LessonSettings, SpeechService } from '../../../shared/types'
 import type { ApiType, GenerationSettings, LookupSettings, ModelInfo, VectorSets, ProfileDraft, SearchProvider, SettingsView, SummarySettings, TranslationSettings, WebSettings, MinerUSettings, LocalMinerUState } from '../../../shared/types'
 import { Icon } from './Icon'
 import { KeyInput } from './KeyInput'
+import { LessonSettingsSection } from './LessonSettingsSection'
+import { withParts } from './withParts'
 import { ModelField } from './ModelField'
 import { Select } from './Select'
 import { UsageStats } from './UsageStats'
@@ -20,13 +23,6 @@ type EditProfile = ProfileDraft & { hasKey: boolean; account?: string }
 /** Where the reader sees and limits how much of their ChatGPT plan the app uses. */
 const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
 
-/**
- * A translated sentence with elements standing at its `{name}` places: an input or a piece of code keeps
- * its place in the sentence wherever the language puts it.
- */
-function withParts(text: string, parts: Record<string, ReactNode>): ReactNode[] {
-  return text.split(/\{(\w+)\}/).map((piece, i) => (i % 2 ? <Fragment key={i}>{parts[piece]}</Fragment> : piece))
-}
 
 // The Chinese texts in the tables below are the keys of their translations: they are translated where they
 // are shown, since the language is not known yet when this file is loaded.
@@ -92,6 +88,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [systemPrompt, setSystemPrompt] = useState('')
   const [pagePrompt, setPagePrompt] = useState('')
   const [translationPrompt, setTranslationPrompt] = useState('')
+  const [lesson, setLesson] = useState<LessonSettings | null>(null)
+  const [speechKeys, setSpeechKeys] = useState<Partial<Record<SpeechService, string | null>>>({})
   const [localeSetting, setLocaleSetting] = useState<LocaleSetting>('system')
   const [explainLanguage, setExplainLanguage] = useState('')
   // A language that is not among those listed is written by hand.
@@ -209,6 +207,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       setSystemPrompt(loaded.systemPrompt)
       setPagePrompt(loaded.pagePrompt)
       setTranslationPrompt(loaded.translationPrompt)
+      setLesson(loaded.lesson)
+      setSpeechKeys({})
       setMineru(loaded.mineru)
       setTranslation(loaded.translation)
       setLookup(loaded.lookup)
@@ -343,6 +343,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
       mineruLocalKey,
       translation,
       lookup,
+      lesson: lesson ?? view!.lesson,
+      speechKeys,
       revision: view?.revision,
     })
     setSaving(false)
@@ -1145,6 +1147,8 @@ export function SettingsPage({ onClose, onSaved }: Props) {
             </div>
           )}
         </section>
+
+        {lesson && <LessonSettingsSection view={view} lesson={lesson} onLesson={setLesson} keys={speechKeys} onKeys={setSpeechKeys} />}
 
         <section className="settings-section">
           <h2>{t('提示词')}</h2>

@@ -1,0 +1,367 @@
+import { useEffect, useRef, useState } from 'react'
+import type { LessonEntry, LessonInfo } from '../../../shared/lesson'
+import { t } from '../i18n'
+import type { LessonView } from '../useLesson'
+import { Icon } from './Icon'
+import { Markdown } from './Markdown'
+import { selectionToText } from '../quote'
+
+/** How tall the transcript is to begin with: room for a question and its answer. */
+const TRANSCRIPT_HEIGHT = 150
+const MIN_PART = 70
+
+const boardOf = (entries: LessonEntry[]): string[] =>
+  entries.flatMap((entry) => (entry.by === 'teacher' ? entry.marks.flatMap((placed) => (placed.mark.kind === 'board' ? [placed.mark.markdown] : [])) : []))
+
+function duration(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60))
+  return minutes < 60 ? t('{n} 分钟', { n: minutes }) : t('{h} 小时 {m} 分钟', { h: Math.floor(minutes / 60), m: minutes % 60 })
+}
+
+/** Shows for a moment that a part of the board is pointed at: once more from the start when it is pointed at again. */
+function flash(part: HTMLElement, how: 'pointed-own' | 'pointed-teacher'): void {
+  part.classList.remove(how)
+  // Read once, so that the browser takes the class as newly given.
+  void part.offsetWidth
+  part.classList.add(how)
+  part.addEventListener('animationend', () => part.classList.remove(how), { once: true })
+}
+
+/** The parts of a passage that can be pointed at one by one: what stands in it block by block, and the items of its lists. */
+const partsOf = (passage: HTMLElement): HTMLElement[] => {
+  const root = passage.querySelector<HTMLElement>('.markdown')
+  return root ? [...root.querySelectorAll<HTMLElement>(':scope > *, li')] : []
+}
+
+/** What a part of the board reads, with its formulas as they were written. */
+const readPart = (part: HTMLElement): string => {
+  const range = document.createRange()
+  range.selectNodeContents(part)
+  return selectionToText(range).replace(/\s+/g, ' ').trim()
+}
+
+const plain = (text: string): string => text.replace(/\s+/g, '').toLowerCase()
+
+/** How pointing at the board goes while a lesson is on. */
+interface BoardPointing {
+  /** The reader's laser pointer is on: a click on a part of the board points at it. */
+  on: boolean
+  onPoint: (passage: number, text: string) => void
+  /** Where the teacher points. */
+  teacher: LessonView['boardPoint']
+}
+
+/** The board above, the transcript below, each scrolling by itself, with a line between them that can be dragged. */
+function BoardAndTranscript({ board, entries, partial, live, pointing }: { board: string[]; entries: LessonEntry[]; partial?: string; live: boolean; pointing?: BoardPointing }) {
+  const [height, setHeight] = useState(TRANSCRIPT_HEIGHT)
+  const box = useRef<HTMLDivElement>(null)
+  const boardRef = useRef<HTMLDivElement>(null)
+  const transcriptRef = useRef<HTMLDivElement>(null)
+  // The latest is kept in view, unless the reader has scrolled back to read.
+  const stick = useRef(true)
+  const last = entries.at(-1)
+  useEffect(() => {
+    const el = transcriptRef.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [last?.id, last?.text, partial])
+  useEffect(() => {
+    const el = boardRef.current
+    if (el && live) el.scrollTop = el.scrollHeight
+  }, [board.length, live])
+
+  // Where the teacher points on the board is shown in red, and brought into view.
+  const teacher = pointing?.teacher ?? null
+  useEffect(() => {
+    const el = boardRef.current
+    if (!teacher || !el) return
+    const passages = [...el.querySelectorAll<HTMLElement>('[data-passage]')]
+    const named = passages.find((passage) => Number(passage.dataset.passage) === teacher.passage)
+    const wanted = teacher.text ? plain(teacher.text) : ''
+    // The part that holds the words, in the passage named or, where none is, anywhere; else the passage itself.
+    const holding = wanted ? (named ? [named] : passages).flatMap(partsOf).filter((each) => plain(each.textContent ?? '').includes(wanted) || plain(readPart(each)).includes(wanted)) : []
+    // Of those that hold them the smallest: an item of a list, not the list.
+    const part = holding.sort((a, b) => (a.textContent ?? '').length - (b.textContent ?? '').length)[0]
+    const target = part ?? named
+    if (!target) return
+    target.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    flash(target, 'pointed-teacher')
+    // Only when it is pointed at anew, not when the board grows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [teacher?.key])
+
+  const pointAt = (event: React.MouseEvent<HTMLDivElement>): void => {
+    if (!pointing?.on) return
+    const hit = event.target as HTMLElement
+    const passage = hit.closest<HTMLElement>('[data-passage]')
+    if (!passage) return
+    // The smallest part the click is in: an item of a list before the list, a block before the passage.
+    const part = partsOf(passage).reverse().find((each) => each.contains(hit)) ?? passage
+    flash(part, 'pointed-own')
+    pointing.onPoint(Number(passage.dataset.passage), readPart(part).slice(0, 240))
+  }
+
+  const drag = (event: React.PointerEvent): void => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    document.body.classList.add('resizing-rows')
+    const move = (e: PointerEvent): void => {
+      const rect = box.current?.getBoundingClientRect()
+      if (rect) setHeight(Math.min(rect.height - MIN_PART, Math.max(MIN_PART, rect.bottom - e.clientY)))
+    }
+    const stop = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+      window.removeEventListener('blur', stop)
+      document.body.classList.remove('resizing-rows')
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+    window.addEventListener('blur', stop)
+  }
+
+  return (
+    <div className="lesson-parts" ref={box}>
+      <div className={pointing?.on ? 'lesson-board lasering' : 'lesson-board'} ref={boardRef} onClick={pointAt}>
+        {board.length === 0 ? (
+          <p className="muted lesson-empty">{t('板书会写在这里。')}</p>
+        ) : (
+          // Counted from 1, as they are where one of them is pointed at.
+          board.map((passage, i) => (
+            <div key={i} className="lesson-passage" data-passage={i + 1}>
+              <Markdown text={passage} />
+            </div>
+          ))
+        )}
+      </div>
+      <div
+        className="lesson-divider"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label={t('板书和文字稿之间的分割线')}
+        title={t('拖动调整，双击恢复默认')}
+        onPointerDown={drag}
+        onDoubleClick={() => setHeight(TRANSCRIPT_HEIGHT)}
+      />
+      <div
+        className="lesson-transcript"
+        ref={transcriptRef}
+        style={{ height }}
+        onScroll={(event) => {
+          const el = event.currentTarget
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 30
+        }}
+      >
+        {entries.map((entry) => (
+          <p key={entry.id} className={entry.by === 'reader' ? 'lesson-said reader' : 'lesson-said'}>
+            {entry.text}
+          </p>
+        ))}
+        {partial && <p className="lesson-said reader partial">{partial}</p>}
+      </div>
+    </div>
+  )
+}
+
+/** What the microphone hears, as a few bars. */
+function Level({ level }: { level: number | null }) {
+  const shape = [0.5, 0.8, 1, 0.7, 0.45]
+  return (
+    <span className={level === null ? 'lesson-level off' : 'lesson-level'} aria-hidden="true">
+      {shape.map((part, i) => (
+        <span key={i} style={{ height: `${Math.round(4 + Math.min(1, (level ?? 0) * 1.6) * part * 14)}px` }} />
+      ))}
+    </span>
+  )
+}
+
+function statusOf(lesson: LessonView, page: number): { main: string; hint: string } {
+  if (lesson.ending) return { main: t('正在下课…'), hint: t('模型在写这堂课的概要') }
+  if (lesson.hearing) return { main: t('正在听你说…'), hint: lesson.partial ? '' : t('说完停一下就会发出去') }
+  if (lesson.paused) return { main: t('已暂停'), hint: t('点继续接着听') }
+  if (lesson.state === 'compacting') return { main: t('正在整理这堂课的内容…'), hint: t('对话太长了，整理后接着讲') }
+  if (lesson.speaking) return { main: t('正在讲解第 {page} 页', { page: lesson.teacherPage ?? page }), hint: lesson.muted ? t('麦克风已静音') : t('直接说话即可打断') }
+  if (lesson.state === 'thinking') {
+    const action = lesson.action
+    return { main: action?.kind === 'page' ? t('正在看第 {page} 页…', { page: action.detail }) : action?.kind === 'search' ? t('正在搜索…') : t('正在思考…'), hint: lesson.muted ? t('麦克风已静音') : t('直接说话即可打断') }
+  }
+  return { main: t('在等你说话'), hint: lesson.muted ? t('麦克风已静音，取消静音后再说') : t('说“继续”可以接着讲') }
+}
+
+/** A line to write to the teacher in, for when speaking is not the thing to do. */
+function Typed({ lesson }: { lesson: LessonView }) {
+  const [text, setText] = useState('')
+  const send = (): void => {
+    const said = text.trim()
+    if (!said || lesson.ending) return
+    setText('')
+    void lesson.say(said)
+  }
+  return (
+    <div className="lesson-typed">
+      <input
+        type="text"
+        value={text}
+        placeholder={t('也可以打字，回车发送')}
+        aria-label={t('打字对老师说')}
+        disabled={lesson.ending}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          // Not while a word is being put together from several keys.
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            send()
+          }
+        }}
+      />
+      <button className="icon-btn small" onClick={send} disabled={!text.trim() || lesson.ending} aria-label={t('发送')} title={t('发送')}>
+        <Icon name="arrow-up" size={15} />
+      </button>
+    </div>
+  )
+}
+
+/** One of the lessons given before. */
+function PastLesson({ info, onOpen, onRemove }: { info: LessonInfo; onOpen: () => void; onRemove: () => void }) {
+  const when = new Date(info.created)
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return (
+    <li className="lesson-item">
+      <button className="lesson-open" onClick={onOpen}>
+        <span className="lesson-when">
+          {`${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())} ${two(when.getHours())}:${two(when.getMinutes())}`}
+          <span className="muted">
+            {' · '}
+            {duration(info.seconds)}
+            {info.pages && ` · ${info.pages[0] === info.pages[1] ? t('第 {page} 页', { page: info.pages[0] }) : t('第 {from}–{to} 页', { from: info.pages[0], to: info.pages[1] })}`}
+          </span>
+        </span>
+        {info.summary && <span className="lesson-summary">{info.summary}</span>}
+      </button>
+      <button className="icon-btn small" onClick={onRemove} aria-label={t('删除这一课')} title={t('删除这一课')}>
+        <Icon name="x" size={14} />
+      </button>
+    </li>
+  )
+}
+
+/**
+ * The lesson tab. While a lesson goes on: the board, the transcript, and at the bottom what is going on. Else
+ * the lessons given before, any of which can be read again and taken up, and the way to begin a new one.
+ */
+export function LessonPanel({ lesson, page, canBegin }: { lesson: LessonView; page: number; canBegin: boolean }) {
+  const [open, setOpen] = useState<{ info: LessonInfo; entries: LessonEntry[] } | null>(null)
+  // A lesson that is gone is no longer open to read.
+  useEffect(() => {
+    if (open && !lesson.lessons.some((info) => info.id === open.info.id)) setOpen(null)
+  }, [lesson.lessons, open])
+
+  if (lesson.active || lesson.ending) {
+    const { main, hint } = statusOf(lesson, page)
+    return (
+      <div className="lesson">
+        <BoardAndTranscript board={lesson.board} entries={lesson.entries} partial={lesson.partial} live pointing={{ on: lesson.laserOn, onPoint: lesson.pointBoard, teacher: lesson.boardPoint }} />
+        <Typed lesson={lesson} />
+        <div className="lesson-status" role="status">
+          <Level level={lesson.muted ? null : lesson.level} />
+          <span className="lesson-status-text">
+            <strong>{main}</strong>
+            {hint && <span className="muted">{hint}</span>}
+          </span>
+        </div>
+      </div>
+    )
+  }
+
+  if (open) {
+    return (
+      <div className="lesson">
+        <div className="lesson-back">
+          <button className="link" onClick={() => setOpen(null)}>
+            <Icon name="chevron-left" size={14} /> {t('返回')}
+          </button>
+          <button
+            className="secondary"
+            disabled={!canBegin || lesson.starting}
+            onClick={() => {
+              const id = open.info.id
+              setOpen(null)
+              void lesson.begin(id)
+            }}
+          >
+            <Icon name="waves" size={14} /> {t('接着上这一课')}
+          </button>
+        </div>
+        <BoardAndTranscript board={boardOf(open.entries)} entries={open.entries} live={false} />
+      </div>
+    )
+  }
+
+  const start = (
+    <button className="primary" disabled={!canBegin || lesson.starting} onClick={() => void lesson.begin()}>
+      <Icon name={lesson.starting ? 'loader' : 'waves'} size={15} spin={lesson.starting} />
+      {lesson.lessons.length ? t('开始新的一课') : t('开始上课')}
+    </button>
+  )
+  if (lesson.lessons.length === 0) {
+    return (
+      <div className="lesson">
+        <div className="placeholder lesson-start">
+          <Icon name="waves" size={30} />
+          <p>{t('让模型用语音给你讲这份课件。')}</p>
+          <p className="muted">{t('它会自己翻页，在课件上指给你看，需要时写板书；你随时可以开口打断提问。')}</p>
+          {start}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="lesson">
+      <ul className="lesson-list">
+        {lesson.lessons.map((info) => (
+          <PastLesson
+            key={info.id}
+            info={info}
+            onOpen={() => {
+              void window.tutor.lessonEntries(info.id).then((result) => {
+                if (result.ok) setOpen({ info, entries: result.value })
+              })
+            }}
+            onRemove={() => void lesson.remove(info.id)}
+          />
+        ))}
+      </ul>
+      <div className="lesson-new">{start}</div>
+    </div>
+  )
+}
+
+/** Mute, pause and leave: beside the tabs, so they are there whichever tab is open. */
+export function LessonControls({ lesson }: { lesson: LessonView }) {
+  return (
+    <div className="lesson-controls">
+      <button
+        className={lesson.muted ? 'icon-btn small on' : 'icon-btn small'}
+        onClick={() => lesson.setMuted(!lesson.muted)}
+        aria-pressed={lesson.muted}
+        aria-label={lesson.muted ? t('取消静音') : t('静音')}
+        title={lesson.muted ? t('取消静音') : t('静音：不再听你说话')}
+      >
+        <Icon name={lesson.muted ? 'mic-off' : 'mic'} size={15} />
+      </button>
+      <button
+        className="icon-btn small"
+        onClick={() => lesson.setPaused(!lesson.paused)}
+        aria-label={lesson.paused ? t('继续') : t('暂停')}
+        title={lesson.paused ? t('继续朗读') : t('暂停朗读')}
+      >
+        <Icon name={lesson.paused ? 'play' : 'pause'} size={15} />
+      </button>
+      <button className="gen-toggle" onClick={() => void lesson.end()} disabled={lesson.ending} title={t('结束这堂课')}>
+        <Icon name="stop" size={12} />
+        {t('下课')}
+      </button>
+    </div>
+  )
+}

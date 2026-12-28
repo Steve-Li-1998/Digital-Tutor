@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { LessonEvent } from '../shared/lesson'
 import type { LayoutProgress, NotesChange, SettingsView, StreamEvent, SummaryState, TutorApi, VectorNotices } from '../shared/types'
 
 const api: TutorApi = {
@@ -56,6 +57,20 @@ const api: TutorApi = {
   getUsage: () => ipcRenderer.invoke('getUsage'),
   resetUsage: (model) => ipcRenderer.invoke('resetUsage', model),
   stopAnswer: () => ipcRenderer.invoke('stopAnswer'),
+  lessons: () => ipcRenderer.invoke('lessons'),
+  lessonEntries: (id) => ipcRenderer.invoke('lessonEntries', id),
+  lessonBegin: (args) => ipcRenderer.invoke('lessonBegin', args),
+  lessonEnd: () => ipcRenderer.invoke('lessonEnd'),
+  lessonProgress: (report) => ipcRenderer.invoke('lessonProgress', report),
+  lessonSay: (args) => ipcRenderer.invoke('lessonSay', args),
+  lessonHear: (sound) => ipcRenderer.invoke('lessonHear', sound),
+  lessonHeard: (args) => ipcRenderer.invoke('lessonHeard', args),
+  lessonDelete: (id) => ipcRenderer.invoke('lessonDelete', id),
+  onLesson: (listener) => {
+    const handler = (_event: unknown, event: LessonEvent): void => listener(event)
+    ipcRenderer.on('lesson', handler)
+    return () => ipcRenderer.removeListener('lesson', handler)
+  },
   saveNotes: (args) => ipcRenderer.invoke('saveNotes', args),
   onNotesChanged: (listener) => {
     const handler = (_event: unknown, text: string): void => listener(text)

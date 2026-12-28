@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { LESSON_PAGE } from '../../../shared/types'
 import type { ImageAttachment, NotesChange, PageView, QaView, Question as SentQuestion, ReplyUsage, ReplyView, ToolAction } from '../../../shared/types'
 import { imageFiles, sameImages, toAttachment } from '../images'
 import { ImageStrip } from './ImageStrip'
@@ -40,7 +41,6 @@ interface Props {
   liveTrunk: LiveReply | null
   /** The last explained page. Pages the reader removed before it have no explanation. */
   generated: number
-  explainedCount: number
   /** The page generation goes on with. */
   nextPage: number
   /** The pages generation leaves out. */
@@ -53,9 +53,6 @@ interface Props {
   onRemove: (following: boolean) => void
   /** Explains a removed page again, in its place. */
   onExplainAgain: () => void
-  generationDone: boolean
-  /** Nothing is being generated because explanations already reach far enough past the current page. */
-  generationIdle: boolean
   /** Generation stopped on an error (shown in the notice); nothing is running. */
   generationStopped: boolean
   onSwitchVersion: (messageId: string, direction: -1 | 1) => void
@@ -63,11 +60,6 @@ interface Props {
   paused: boolean
   /** Pause was pressed while a page was being written: that page is finished first. */
   pausing: boolean
-  /** The pages being summarised before the next page can be written, or null. */
-  summarizing: string | null
-  /** Pages left without a summary are being caught up on: how far that is. The bar shows this meanwhile. */
-  summaryProgress: { done: number; total: number } | null
-  onPause: () => void
   onResume: () => void
   /** Tries again after generation stopped on an error. */
   onRetry: () => void
@@ -105,6 +97,8 @@ interface Props {
   width: number
   /** Put away by the reader: it keeps what it holds, and takes no room. */
   hidden: boolean
+  /** The spoken lesson: what its tab shows, its buttons beside the tabs while one goes on, and whether one does. */
+  lesson: { panel: ReactNode; controls: ReactNode; active: boolean; approval: { change: NotesChange; decide: (approved: boolean) => void } | null }
   /** The reader's notes, shown in place of the explanation while the notes tab is open. */
   notes: ReactNode
   /** The configuration / model switch shown under the question box. */
@@ -126,7 +120,7 @@ const MAX_TEXT_ZOOM = 2.5
  * then the questions asked about it and their answers.
  */
 export function AiPanel(props: Props) {
-  const { page, numPages, generated, generationDone, qa, liveQuestion } = props
+  const { page, qa, liveQuestion } = props
   const scrollRef = useRef<HTMLDivElement>(null)
   const liveHere = liveQuestion && liveQuestion.page === page ? liveQuestion : null
 
@@ -153,7 +147,12 @@ export function AiPanel(props: Props) {
   }, [asking, liveHere?.text, liveHere?.thinking, liveHere?.earlier.length, liveHere?.approval, qa.length])
 
   // The explanation and questions of the page, or the notes of the whole PDF.
-  const [tab, setTab] = useState<'explain' | 'notes'>('explain')
+  const [tab, setTab] = useState<'explain' | 'lesson' | 'notes'>('explain')
+  // A lesson that begins is shown.
+  const lessonOn = props.lesson.active
+  useEffect(() => {
+    if (lessonOn) setTab('lesson')
+  }, [lessonOn])
 
   const onScroll = (): void => {
     const el = scrollRef.current
@@ -186,9 +185,6 @@ export function AiPanel(props: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // A page (or the summary before it) is being written right now.
-  const generationRunning = props.pausing || (!props.paused && !props.generationIdle && !props.generationStopped)
-
   return (
     <aside className={props.hidden ? 'ai away' : 'ai'} style={{ width: props.width }}>
       <header className="ai-head">
@@ -196,75 +192,19 @@ export function AiPanel(props: Props) {
           <button role="tab" aria-selected={tab === 'explain'} className={tab === 'explain' ? 'tab on' : 'tab'} onClick={() => setTab('explain')}>
             {t('第 {page} 页', { page })}
           </button>
+          <button role="tab" aria-selected={tab === 'lesson'} className={tab === 'lesson' ? 'tab on' : lessonOn ? 'tab live' : 'tab'} onClick={() => setTab('lesson')}>
+            {t('课堂')}
+          </button>
           <button role="tab" aria-selected={tab === 'notes'} className={tab === 'notes' ? 'tab on' : 'tab'} onClick={() => setTab('notes')}>
             {t('笔记')}
           </button>
         </div>
-        {props.summaryProgress ? (
-          // Summaries being caught up on take the place of what is said of generation, until they are written.
-          <div className="gen-status" role="status">
-            <Icon name="loader" size={14} spin />
-            <span className="gen-text">
-              <span className="gen-state">{t('生成概述中 · ')}</span>
-              <span className="gen-count">{t('已完成 {n} / {total}', { n: props.summaryProgress.done, total: props.summaryProgress.total })}</span>
-            </span>
-            <span className="bar">
-              <span style={{ width: `${(props.summaryProgress.done / Math.max(1, props.summaryProgress.total)) * 100}%` }} />
-            </span>
-          </div>
-        ) : !generationDone && numPages > 0 && (
-          <div className={(props.paused && !props.pausing) || props.generationStopped ? 'gen-status paused' : 'gen-status'} role="status">
-            {generationRunning && <Icon name="loader" size={14} spin />}
-            {/* What is going on, then how far it got. The count is of finished pages, and says so; it sits by
-                the bar and is never cut short: in a narrow panel the words before it give way. */}
-            <span className="gen-text" title={generationRunning ? t('正在讲第 {page} 页', { page: props.nextPage }) : undefined}>
-              <span className="gen-state">
-                {props.summarizing
-                  ? t('生成概述中 · ')
-                  : props.pausing
-                    ? t('本页后暂停 · ')
-                    : props.paused
-                      ? generated === 0 ? t('未开始 · ') : t('已暂停 · ')
-                      : props.generationStopped
-                        ? t('已中断 · ')
-                        : props.generationIdle
-                          ? ''
-                          : t('讲解生成中 · ')}
-              </span>
-              <span className="gen-count">
-                {t('已完成 {n} / {total}', { n: props.explainedCount, total: numPages - props.skipped.size })}
-              </span>
-            </span>
-            <span className="bar">
-              <span style={{ width: `${(props.explainedCount / Math.max(1, numPages - props.skipped.size)) * 100}%` }} />
-            </span>
-            {props.paused ? (
-              <button
-                className="gen-toggle"
-                onClick={props.onResume}
-                aria-label={generated === 0 ? t('开始生成讲解') : t('继续生成讲解')}
-                title={generated === 0 ? t('开始生成讲解') : t('继续生成讲解')}
-              >
-                <Icon name="play" size={13} />
-                {generated === 0 ? t('开始') : t('继续')}
-              </button>
-            ) : props.generationStopped ? (
-              <button className="gen-toggle" onClick={props.onRetry} aria-label={t('继续生成讲解')} title={t('继续生成讲解')}>
-                <Icon name="play" size={13} />
-                {t('继续')}
-              </button>
-            ) : (
-              <button className="gen-toggle" onClick={props.onPause} aria-label={t('暂停生成讲解')} title={t('讲完当前这一页后暂停')}>
-                <Icon name="pause" size={13} />
-                {t('暂停')}
-              </button>
-            )}
-          </div>
-        )}
+        {lessonOn && props.lesson.controls}
       </header>
 
       {tab === 'notes' && props.notes}
-      <div className="ai-body" ref={scrollRef} onScroll={onScroll} onCopy={onCopy} hidden={tab === 'notes'} style={{ '--ai-zoom': textZoom } as React.CSSProperties}>
+      {tab === 'lesson' && props.lesson.panel}
+      <div className="ai-body" ref={scrollRef} onScroll={onScroll} onCopy={onCopy} hidden={tab !== 'explain'} style={{ '--ai-zoom': textZoom } as React.CSSProperties}>
         <Explain {...props} />
         <Qa
           page={page}
@@ -283,8 +223,9 @@ export function AiPanel(props: Props) {
       <SelectionToolbar containerRef={scrollRef} scope=".markdown" canAsk={props.canAsk} onAsk={props.onQuote} />
 
       {liveQuestion?.approval && <NotesApproval page={liveQuestion.page} change={liveQuestion.approval.change} onDecide={liveQuestion.approval.decide} />}
+      {props.lesson.approval && <NotesApproval page={LESSON_PAGE} change={props.lesson.approval.change} onDecide={props.lesson.approval.decide} />}
 
-      <Composer
+      {tab !== 'lesson' && <Composer
         page={page}
         canAsk={props.canAsk}
         canWrite={props.canWrite}
@@ -300,7 +241,7 @@ export function AiPanel(props: Props) {
         cacheIndicator={props.cacheIndicator}
         cacheNote={props.cacheNote}
         quote={props.quote}
-      />
+      />}
     </aside>
   )
 }

@@ -110,6 +110,23 @@ const PATHS: Record<string, ReactElement> = {
       <circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" />
     </>
   ),
+  waves: <><path d="M2 10v3" /><path d="M6 6v11" /><path d="M10 3v18" /><path d="M14 8v7" /><path d="M18 5v13" /><path d="M22 10v3" /></>,
+  mic: <><path d="M12 19v3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><rect x="9" y="2" width="6" height="13" rx="3" /></>,
+  'mic-off': (
+    <>
+      <path d="M12 19v3" /><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" /><path d="M16.95 16.95A7 7 0 0 1 5 12v-2" />
+      <path d="M18.89 13.23A7 7 0 0 0 19 12v-2" /><path d="m2 2 20 20" /><path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
+    </>
+  ),
+  // Drawn for this app: a pointer held aslant, and the dot of light it throws, with its rays.
+  laser: (
+    <>
+      <path d="m3 21 8.5-8.5" strokeWidth="2.6" />
+      <circle cx="15.5" cy="8.5" r="2.2" fill="currentColor" stroke="none" />
+      <path d="M15.5 2.2v2" /><path d="M21.8 8.5h-2" /><path d="m20 4-1.4 1.4" /><path d="m20 13-1.4-1.4" /><path d="m11 4 1.4 1.4" />
+    </>
+  ),
+  locate: <><path d="M2 12h3" /><path d="M19 12h3" /><path d="M12 2v3" /><path d="M12 19v3" /><circle cx="12" cy="12" r="7" /></>,
 }
 
 export function Icon({ name, size = 18, spin = false }: { name: string; size?: number; spin?: boolean }) {

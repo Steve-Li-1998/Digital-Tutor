@@ -23,7 +23,7 @@ The database says its format in the number SQLite keeps for the app in the head 
 (`PRAGMA user_version`), which is `STORE_VERSION` in `src/main/store.ts`. It holds for all tables at once: the
 context, the vectors, and the translation tables, which are named for their languages.
 
-Whenever a table changes (a column added, removed or renamed, a table added or dropped), or what a column means
+Whenever a table changes (a column added, removed or renamed, a table dropped), or what a column means
 changes though its name does not, do both in the same commit:
 
 1. Raise `STORE_VERSION` by one, and say in the comment above it what the new format is.
@@ -31,8 +31,12 @@ changes though its name does not, do both in the same commit:
    that format to the new one. The tables named for languages have to be found by their names
    (`translation-…` in `sqlite_master`).
 
-Opening a database only makes tables that are missing; it never changes one that is there. So a change without
-these two leaves every database made before it unreadable, with nothing to tell the app why. This happened
+A new table alone needs neither, as long as an app from before it loses nothing by not knowing it: add it to
+`SCHEMA`, and opening a database of the current format makes it where it is missing. The tables of the spoken
+lessons (`lessons`, `lesson_lines`) came this way. Say so in the comment above `STORE_VERSION`.
+
+Opening a database only makes tables that are missing; it never changes one that is there. So a change to a
+table without these two leaves every database made before it unreadable, with nothing to tell the app why. This happened
 several times while format 6 was being worked out, before it was released, and the databases of that time
 (they name no format) are refused outright.
 

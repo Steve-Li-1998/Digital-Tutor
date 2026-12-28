@@ -1,4 +1,4 @@
-import type { NotesChange } from '../../../shared/types'
+import { LESSON_PAGE, type NotesChange } from '../../../shared/types'
 import { Icon } from './Icon'
 import { t } from '../i18n'
 
@@ -12,7 +12,7 @@ export function NotesApproval({ page, change, onDecide }: { page: number; change
       <p className="approval-title with-icon">
         <Icon name="pencil" size={14} />
         {change.action === 'append' ? t('AI 想在笔记末尾添加内容') : t('AI 想修改笔记')}
-        <span className="muted">{t('第 {page} 页的回答', { page })}</span>
+        <span className="muted">{page === LESSON_PAGE ? t('课堂上') : t('第 {page} 页的回答', { page })}</span>
       </p>
       <div className="diff" tabIndex={0}>
         {change.hunks.map((hunk, i) => (
@@ -28,7 +28,7 @@ export function NotesApproval({ page, change, onDecide }: { page: number; change
         ))}
       </div>
       <div className="approval-foot">
-        <span className="muted">{t('想说明怎么改，先在下面发送，再点拒绝。')}</span>
+        <span className="muted">{page === LESSON_PAGE ? t('想说明怎么改，直接说出来或者打字。') : t('想说明怎么改，先在下面发送，再点拒绝。')}</span>
         <button className="secondary" onClick={() => onDecide(false)}>
           {t('拒绝')}
         </button>

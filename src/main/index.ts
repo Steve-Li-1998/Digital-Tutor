@@ -15,7 +15,13 @@ import { classifyError } from './claude'
 import { readReply } from './replies'
 import { newLine } from './store'
 import { opensPaused } from './paused'
-import { DEFAULT_SEARCH_RESULTS, fillTranslationPrompt } from './config'
+import { DEFAULT_SEARCH_RESULTS, fillLessonPrompt, fillTranslationPrompt } from './config'
+import { Lesson, lessonEntries } from './lesson'
+import { deleteLesson, listLessons, loadLesson } from './lessonStore'
+import type { Listening, Recognizer, Synthesizer } from './speech'
+import { aliyunRecognizer, aliyunSynthesizer } from './speechAliyun'
+import { volcRecognizer, volcSynthesizer } from './speechVolc'
+import type { LessonEntry, LessonEvent, LessonInfo, LessonProgress, TimedPoint } from '../shared/lesson'
 import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
 import { Untranslated, saveAnalysis, translatePage, translationState } from './translation'
@@ -38,6 +44,10 @@ interface Pane {
    * explained by different models side by side. A new window starts with what was picked last.
    */
   choice: Choice
+  /** The spoken lesson that goes on in this window, while one does. */
+  lesson: Lesson | null
+  /** What the reader is saying just now, while it is listened to. */
+  hearing: Listening | null
 }
 
 /** The open windows, by the id of their web contents: that is what an IPC call says about its sender. */
@@ -266,6 +276,49 @@ function runConfig(pane: Pane): RunConfig {
       fetch: web.fetch ? (url, signal) => fetchPage(url, signal) : null,
       native: web.search === 'native',
     },
+  }
+}
+
+// ---- the spoken lesson ----
+
+/** The service that reads out, as the settings have it now. What it is given is read anew for every sentence. */
+function synthesizer(): Synthesizer {
+  const of = () => settings.get().lesson
+  return of().speak === 'volcengine'
+    ? volcSynthesizer(() => ({ key: settings.speechKey('volcengine') ?? '', appId: of().volcengine.appId }), () => ({ resource: of().volcengine.speakResource, voice: of().volcengine.voice }))
+    : aliyunSynthesizer(() => ({ url: of().aliyun.url, key: settings.speechKey('aliyun') ?? '' }), () => ({ model: of().aliyun.speakModel, voice: of().aliyun.voice }))
+}
+
+/** The service that listens. */
+function recognizer(): Recognizer {
+  const of = () => settings.get().lesson
+  return of().listen === 'volcengine'
+    ? volcRecognizer(() => ({ key: settings.speechKey('volcengine') ?? '', appId: of().volcengine.appId }), () => of().volcengine.listenResource)
+    : aliyunRecognizer(() => ({ url: of().aliyun.url, key: settings.speechKey('aliyun') ?? '' }), () => of().aliyun.listenModel)
+}
+
+/** What stands in the way of a lesson, as far as the settings tell. Null: nothing. */
+function lessonProblem(): string | null {
+  const { lesson } = settings.get()
+  if (lesson.digestDuring === null || lesson.digestAtRest === null) return t('还没有填写课堂的两个压缩阈值。请先在设置的“语音课堂”里填写。')
+  for (const service of new Set([lesson.speak, lesson.listen])) {
+    if (!settings.speechKey(service)) return t('还没有填写语音服务的密钥。请先在设置的“语音课堂”里填写。')
+  }
+  return null
+}
+
+/** Ends the lesson of a window, if one goes on, and tells the window what lessons there are now. */
+async function endLesson(pane: Pane): Promise<void> {
+  const lesson = pane.lesson
+  if (!lesson) return
+  pane.lesson = null
+  pane.hearing?.cancel()
+  pane.hearing = null
+  const path = pane.session?.forLesson(0)?.path
+  try {
+    await lesson.end()
+  } finally {
+    send(pane, 'lesson', { type: 'ended', lessons: path ? listLessons(path) : [] } satisfies LessonEvent)
   }
 }
 
@@ -550,6 +603,8 @@ function registerIpc(): void {
       return { ok: false, code: 'error', message: t('这份课件已经在另一个窗口打开，已切换到那个窗口。') }
     }
     try {
+      // A lesson belongs to the PDF it is given on.
+      await endLesson(pane).catch(() => {})
       // An answer being written is kept as far as it got, before the file is read: it can be the same one.
       await pane.session?.close()
       const opened = Session.open(
@@ -675,6 +730,121 @@ function registerIpc(): void {
 
   ipcMain.handle('stopAnswer', (e): void => paneOf(e)?.session?.stopAnswer())
 
+  ipcMain.handle('lessons', (e): LessonInfo[] => {
+    const path = paneOf(e)?.session?.forLesson(0)?.path
+    try {
+      return path ? listLessons(path) : []
+    } catch {
+      return []
+    }
+  })
+
+  ipcMain.handle('lessonEntries', (e, id: string): ApiResult<LessonEntry[]> => {
+    const pane = paneOf(e)
+    const path = pane?.session?.forLesson(0)?.path
+    if (!pane || !path) return noSession()
+    try {
+      if (pane.lesson?.id === id) return { ok: true, value: pane.lesson.entries() }
+      const stored = loadLesson(path, String(id))
+      return stored ? { ok: true, value: lessonEntries(stored.lines) } : { ok: false, code: 'error', message: t('没有找到这一课。') }
+    } catch (error) {
+      return failure(error)
+    }
+  })
+
+  ipcMain.handle('lessonBegin', async (e, args: { page: number; total: number; resume?: string }): Promise<ApiResult<{ id: string; entries: LessonEntry[] }>> => {
+    const pane = paneOf(e)
+    if (!pane?.session) return noSession()
+    if (pane.lesson) return { ok: false, code: 'busy', message: t('已经在上课了。') }
+    const told = lessonProblem()
+    if (told) return { ok: false, code: 'error', message: told }
+    const missing = await noModel(pane)
+    if (missing) return missing
+    const session = pane.session
+    const given = session.forLesson(Math.max(0, Math.round(Number(args.total)) || 0))
+    if (!given) return { ok: false, code: 'error', message: t('这份讲解是只读的。') }
+    const { path, ...rest } = given
+    const host = {
+      ...rest,
+      model: () => {
+        const { name, model, effort, effortEnabled, cache } = profileOf(pane)
+        return { profile: name, model, effort: effortEnabled ? effort : null, cache }
+      },
+      prompt: () => fillLessonPrompt(settings.get().lesson.prompt, contentLanguage()),
+      limits: () => ({ during: settings.get().lesson.digestDuring ?? Infinity, atRest: settings.get().lesson.digestAtRest ?? Infinity }),
+    }
+    const emit = (event: LessonEvent): void => {
+      // Only while this lesson is the window's: one that is being left has nothing more to show.
+      if (pane.lesson === lesson || event.type === 'problem') send(pane, 'lesson', event)
+    }
+    const page = Math.max(1, Math.round(Number(args.page)) || 1)
+    let lesson: Lesson | null = null
+    try {
+      lesson = typeof args.resume === 'string' ? Lesson.resume(path, args.resume, host, getClient(pane), synthesizer(), emit, page) : Lesson.begin(path, host, getClient(pane), synthesizer(), emit, page)
+    } catch (error) {
+      return failure(error)
+    }
+    if (!lesson) return { ok: false, code: 'error', message: t('没有找到这一课。') }
+    pane.lesson = lesson
+    return { ok: true, value: { id: lesson.id, entries: lesson.entries() } }
+  })
+
+  ipcMain.handle('lessonEnd', async (e): Promise<void> => {
+    const pane = paneOf(e)
+    if (pane) await endLesson(pane).catch(() => {})
+  })
+
+  ipcMain.handle('lessonProgress', (e, report: LessonProgress): void => paneOf(e)?.lesson?.progress(report))
+
+  // What the reader types in a lesson is said like anything they say aloud. Where they pointed shortly before
+  // goes with it: there is no telling at which word, so it all stands after what they wrote.
+  ipcMain.handle('lessonSay', async (e, args: { text: string; page: number; points?: Array<TimedPoint['mark']> }): Promise<void> => {
+    const pane = paneOf(e)
+    const points = (Array.isArray(args.points) ? args.points : []).map((mark): TimedPoint => ({ time: 1, mark }))
+    const entry = await pane?.lesson?.say({ text: String(args.text ?? ''), page: Math.max(1, Math.round(Number(args.page)) || 1), duration: 0, points })
+    if (pane && entry) send(pane, 'lesson', { type: 'said', text: entry.text, final: true, entry } satisfies LessonEvent)
+  })
+
+  ipcMain.handle('lessonHear', (e, sound: Uint8Array | null): void => {
+    const pane = paneOf(e)
+    if (!pane?.lesson) return
+    // The first sound of what the reader says opens the ear.
+    pane.hearing ??= recognizer().listen((text) => send(pane, 'lesson', { type: 'said', text, final: false } satisfies LessonEvent))
+    if (sound) pane.hearing.send(new Uint8Array(sound))
+  })
+
+  /**
+   * The reader has stopped speaking. Answers with what they said: nothing when it was no speech after all, and
+   * the lesson goes on as if nothing had been. Otherwise the teacher is broken off and answers.
+   */
+  ipcMain.handle('lessonHeard', async (e, args: { page: number; duration: number; points: TimedPoint[] } | null): Promise<ApiResult<string>> => {
+    const pane = paneOf(e)
+    const hearing = pane?.hearing
+    if (!pane || !hearing) return { ok: true, value: '' }
+    pane.hearing = null
+    if (!args) {
+      hearing.cancel()
+      return { ok: true, value: '' }
+    }
+    try {
+      const heard = await hearing.end()
+      if (!heard.text || !pane.lesson) return { ok: true, value: '' }
+      const entry = await pane.lesson.say({ text: heard.text, page: Math.max(1, Math.round(Number(args.page)) || 1), duration: Number(args.duration) || 0, words: heard.words, points: Array.isArray(args.points) ? args.points : [] })
+      if (entry) send(pane, 'lesson', { type: 'said', text: entry.text, final: true, entry } satisfies LessonEvent)
+      return { ok: true, value: heard.text }
+    } catch (error) {
+      return failure(error)
+    }
+  })
+
+  ipcMain.handle('lessonDelete', (e, id: string): LessonInfo[] => {
+    const pane = paneOf(e)
+    const path = pane?.session?.forLesson(0)?.path
+    if (!pane || !path || pane.lesson?.id === id) return path ? listLessons(path) : []
+    deleteLesson(path, String(id))
+    return listLessons(path)
+  })
+
   ipcMain.handle('saveNotes', (e, args: { text: string; base: string }): ApiResult<{ text: string; kept: boolean }> => {
     const session = paneOf(e)?.session
     if (!session) return noSession()
@@ -767,6 +937,8 @@ function registerIpc(): void {
     }
     if ((of as { service?: unknown } | null)?.service === 'mineru') return settings.mineruKey()
     if ((of as { service?: unknown } | null)?.service === 'mineru-local') return settings.mineruLocalKey()
+    const speech = (of as { speech?: unknown } | null)?.speech
+    if (speech === 'aliyun' || speech === 'volcengine') return settings.speechKey(speech)
     return of?.search === 'tavily' || of?.search === 'brave' ? settings.searchKey(of.search) : null
   })
 
@@ -913,10 +1085,16 @@ function createWindow(pdf: string | null): void {
     if (event.level === 'error') console.error('[renderer]', event.message, `(${event.sourceId}:${event.lineNumber})`)
   })
   const id = window.webContents.id
-  const pane: Pane = { window, session: null, initialPdf: pdf, choice: choiceOf(settings.activeProfile()) }
+  const pane: Pane = { window, session: null, initialPdf: pdf, choice: choiceOf(settings.activeProfile()), lesson: null, hearing: null }
   panes.set(id, pane)
   window.on('closed', () => {
     // Whatever this window was writing stops with it; the other windows go on.
+    pane.hearing?.cancel()
+    if (pane.lesson) {
+      // Nothing is asked of the model for a window that is gone: the lesson is kept as far as it was heard.
+      const left = pane.lesson.leave().then(() => {}, () => {}).finally(() => closing.delete(left))
+      closing.add(left)
+    }
     if (pane.session) {
       const closed = pane.session.close().finally(() => closing.delete(closed))
       closing.add(closed)

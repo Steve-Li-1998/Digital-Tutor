@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
-  ApiProfile, ApiType, Effort, GenerationSettings, LookupSettings, SearchProvider, SummarySettings, TranslationSettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings } from '../shared/types'
-import { API_TYPES, DEFAULT_CONCURRENCY, EFFORTS, apiTypeOf, fitConcurrency, signsIn } from '../shared/types'
+  ApiProfile, ApiType, Effort, GenerationSettings, LookupSettings, SearchProvider, SummarySettings, TranslationSettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings, LessonSettings, SpeechService } from '../shared/types'
+import { API_TYPES, DEFAULT_CONCURRENCY, EFFORTS, SPEECH_SERVICES, apiTypeOf, fitConcurrency, signsIn } from '../shared/types'
 import { readConnection } from './chatgpt'
 import { fitCache } from '../shared/cache'
 import { knownLocale, type LocaleSetting } from '../shared/i18n'
-import { DEFAULT_EFFORT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT } from './config'
+import { DEFAULT_EFFORT, DEFAULT_LESSON_PROMPT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT } from './config'
 import { t } from './i18n'
 import { defaultMinerUHome } from './mineruLocal'
 
@@ -34,6 +34,7 @@ export interface StoredSettings {
   mineru: MinerUSettings
   translation: TranslationSettings
   lookup: LookupSettings
+  lesson: LessonSettings
 }
 
 /** The most search results the setting can allow; both search services take up to this many. */
@@ -47,6 +48,8 @@ const searchKeyId = (provider: SearchProvider): string => `search-${provider}`
 const MINERU_KEY_ID = 'mineru'
 /** And the key of a MinerU service the reader runs themselves. */
 const MINERU_LOCAL_KEY_ID = 'mineru-local'
+/** Where the key of a speech service is kept. */
+const speechKeyId = (service: SpeechService): string => `speech-${service}`
 /** Where such a service listens unless it was started otherwise. */
 export const DEFAULT_MINERU_URL = 'http://127.0.0.1:8000'
 
@@ -77,6 +80,17 @@ export function defaultSettings(): StoredSettings {
     mineru: { service: 'cloud', url: DEFAULT_MINERU_URL, autoStart: false, home: '' },
     translation: { profileId: '', model: '' },
     lookup: { profileId: '', model: '', maxResults: 10, siftProfileId: '', siftModel: '' },
+    lesson: {
+      prompt: DEFAULT_LESSON_PROMPT,
+      speak: 'aliyun',
+      listen: 'aliyun',
+      // The models and voices the two services' documentation led with at the end of 2026. Names of this kind change often: all of them can be set.
+      aliyun: { url: '', speakModel: 'cosyvoice-v3-flash', voice: 'longanyang', listenModel: 'fun-asr-realtime' },
+      volcengine: { appId: '', speakResource: 'seed-tts-2.0', voice: 'zh_female_vv_uranus_bigtts', listenResource: 'volc.seedasr.sauc.duration' },
+      // The app does not know how much a model can hold: the reader says at what size a lesson is condensed.
+      digestDuring: null,
+      digestAtRest: null,
+    },
   }
 }
 
@@ -168,6 +182,12 @@ export function normalize(raw: unknown): StoredSettings {
   const embedder = seen.has(text(lookup.profileId)) ? text(lookup.profileId) : ''
   const lookupMax = Math.round(Number(lookup.maxResults))
   const sifter = seen.has(text(lookup.siftProfileId)) ? text(lookup.siftProfileId) : ''
+  const lesson = (typeof input.lesson === 'object' && input.lesson !== null ? input.lesson : {}) as Record<string, unknown>
+  const aliyun = (typeof lesson.aliyun === 'object' && lesson.aliyun !== null ? lesson.aliyun : {}) as Record<string, unknown>
+  const volcengine = (typeof lesson.volcengine === 'object' && lesson.volcengine !== null ? lesson.volcengine : {}) as Record<string, unknown>
+  const service = (value: unknown, fallback: SpeechService): SpeechService => (SPEECH_SERVICES.includes(value as SpeechService) ? (value as SpeechService) : fallback)
+  const named = (value: unknown, fallback: string): string => text(value).trim() || fallback
+  const tokens = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value >= 1000 ? Math.round(value) : null)
   return {
     profiles,
     activeProfileId: seen.has(active) ? active : profiles[0].id,
@@ -202,6 +222,25 @@ export function normalize(raw: unknown): StoredSettings {
       siftProfileId: sifter,
       siftModel: sifter ? text(lookup.siftModel).trim() : '',
     },
+    lesson: {
+      prompt: text(lesson.prompt).trim() ? text(lesson.prompt) : base.lesson.prompt,
+      speak: service(lesson.speak, base.lesson.speak),
+      listen: service(lesson.listen, base.lesson.listen),
+      aliyun: {
+        url: text(aliyun.url).trim(),
+        speakModel: named(aliyun.speakModel, base.lesson.aliyun.speakModel),
+        voice: named(aliyun.voice, base.lesson.aliyun.voice),
+        listenModel: named(aliyun.listenModel, base.lesson.aliyun.listenModel),
+      },
+      volcengine: {
+        appId: text(volcengine.appId).trim(),
+        speakResource: named(volcengine.speakResource, base.lesson.volcengine.speakResource),
+        voice: named(volcengine.voice, base.lesson.volcengine.voice),
+        listenResource: named(volcengine.listenResource, base.lesson.volcengine.listenResource),
+      },
+      digestDuring: tokens(lesson.digestDuring),
+      digestAtRest: tokens(lesson.digestAtRest),
+    },
   }
 }
 
@@ -235,6 +274,9 @@ export function validateDraft(draft: SettingsDraft): string | null {
   if (!draft.systemPrompt?.trim()) return t('系统提示词不能为空。')
   if (!draft.pagePrompt?.trim()) return t('用户提示词不能为空。')
   if (!draft.translationPrompt?.trim()) return t('翻译提示词不能为空。')
+  if (!draft.lesson?.prompt?.trim()) return t('课堂提示词不能为空。')
+  const speechUrl = draft.lesson.aliyun?.url?.trim() ?? ''
+  if (speechUrl && !/^wss:\/\/[^\s/]+/i.test(speechUrl)) return t('阿里云语音服务的地址要以 wss:// 开头。')
   if (draft.mineru?.service === 'local' && !/^https?:\/\/[^\s/]+/i.test(draft.mineru.url?.trim() ?? '')) return t('本机 MinerU 服务的地址要以 http:// 或 https:// 开头。')
   return null
 }
@@ -285,7 +327,8 @@ export class SettingsStore {
       searchKeys: { tavily: this.searchKey('tavily') !== null, brave: this.searchKey('brave') !== null },
       mineruKey: this.mineruKey() !== null,
       mineruLocalKey: this.mineruLocalKey() !== null,
-      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, mineruUrl: DEFAULT_MINERU_URL, mineruHome: defaultMinerUHome(), model: '', effort: DEFAULT_EFFORT },
+      speechKeys: { aliyun: this.speechKey('aliyun') !== null, volcengine: this.speechKey('volcengine') !== null },
+      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, lessonPrompt: DEFAULT_LESSON_PROMPT, mineruUrl: DEFAULT_MINERU_URL, mineruHome: defaultMinerUHome(), model: '', effort: DEFAULT_EFFORT },
     }
   }
 
@@ -305,6 +348,11 @@ export class SettingsStore {
   /** The key of the reader's own MinerU service, if one is saved. */
   mineruLocalKey(): string | null {
     return this.secrets.get(MINERU_LOCAL_KEY_ID)
+  }
+
+  /** The key of a speech service, if one is saved. */
+  speechKey(service: SpeechService): string | null {
+    return this.secrets.get(speechKeyId(service))
   }
 
   keyOf(id: string): string | null {
@@ -333,6 +381,7 @@ export class SettingsStore {
       searchKeys: undefined,
       mineruKey: undefined,
       mineruLocalKey: undefined,
+      speechKeys: undefined,
       revision: undefined,
     })
     // Write through a temporary file so a crash cannot leave half a settings file.
@@ -362,6 +411,11 @@ export class SettingsStore {
     else if (typeof draft.mineruKey === 'string') this.secrets.set(MINERU_KEY_ID, draft.mineruKey.trim())
     if (draft.mineruLocalKey === null || draft.mineruLocalKey?.trim() === '') this.secrets.delete(MINERU_LOCAL_KEY_ID)
     else if (typeof draft.mineruLocalKey === 'string') this.secrets.set(MINERU_LOCAL_KEY_ID, draft.mineruLocalKey.trim())
+    for (const service of SPEECH_SERVICES) {
+      const key = draft.speechKeys?.[service]
+      if (key === null || key?.trim() === '') this.secrets.delete(speechKeyId(service))
+      else if (typeof key === 'string') this.secrets.set(speechKeyId(service), key.trim())
+    }
     this.current = next
     this.revision += 1
     return this.view()

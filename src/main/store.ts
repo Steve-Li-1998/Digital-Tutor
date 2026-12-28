@@ -48,6 +48,10 @@ export const emptyStore = (): LoadedStore => ({ version: 0, info: null, lines: [
  * which pages each of them holds, and what opens a segment is worked out for every request and kept nowhere.
  * The vectors and the translations are in tables of the same database.
  *
+ * Tables that came later without a new format, which an app from before them never reads and loses nothing
+ * by: `lessons` and `lesson_lines`, the spoken lessons (see `lessonStore.ts`). Opening a database of this
+ * format makes them where they are missing.
+ *
  * A database says its format in the number SQLite keeps for the app in the head of the file (`user_version`):
  * it holds for all tables at once, and is there whether or not anything was explained yet.
  */
@@ -122,6 +126,35 @@ CREATE TABLE IF NOT EXISTS segment_pages (
   full INTEGER NOT NULL,
   PRIMARY KEY (segment, seq)
 );
+CREATE TABLE IF NOT EXISTS lessons (
+  id TEXT PRIMARY KEY,
+  created TEXT NOT NULL,
+  zone TEXT,
+  ended TEXT,
+  seconds INTEGER NOT NULL DEFAULT 0,
+  first_page INTEGER,
+  last_page INTEGER,
+  summary TEXT,
+  digest TEXT,
+  digest_upto INTEGER
+);
+CREATE TABLE IF NOT EXISTS lesson_lines (
+  id TEXT PRIMARY KEY,
+  lesson TEXT NOT NULL,
+  pos INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  api_type TEXT,
+  profile TEXT,
+  model TEXT,
+  effort TEXT,
+  sent TEXT,
+  zone TEXT,
+  step INTEGER NOT NULL DEFAULT 0,
+  finish_reason TEXT,
+  raw TEXT NOT NULL,
+  heard INTEGER
+);
+CREATE INDEX IF NOT EXISTS lesson_lines_pos ON lesson_lines (lesson, pos);
 `
 
 /** What a line says of itself, as the columns of its row, in the order `META_COLUMNS` names them. */

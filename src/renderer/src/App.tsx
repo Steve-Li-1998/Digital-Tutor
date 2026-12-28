@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type {
   Delta, Effort,
-  ApiResult, DocState, ImageAttachment, LayoutProgress, PageView, QaView, Question, SegmentState, SettingsView, SummaryState, TranslationState,
+  ApiResult, DocState, ImageAttachment, LayoutProgress, NotesChange, PageView, QaView, Question, SegmentState, SettingsView, SummaryState, TranslationState,
 } from '../../shared/types'
-import { fitConcurrency } from '../../shared/types'
+import { LESSON_PAGE, fitConcurrency } from '../../shared/types'
 import { AiPanel, type LiveQuestion, type LiveReply, type WaitingQuestions } from './components/AiPanel'
 
 /** A page nothing was read of: the same list every time, so that nothing is taken to have changed. */
@@ -44,6 +44,9 @@ import { ModelPicker } from './components/ModelPicker'
 import { SettingsPage } from './components/SettingsPage'
 import { Thumbnails } from './components/Thumbnails'
 import { Viewer } from './components/Viewer'
+import { GenStatus } from './components/GenStatus'
+import { LessonControls, LessonPanel } from './components/LessonPanel'
+import { useLesson } from './useLesson'
 import type { Toast } from './components/Toasts'
 import { NotesPanel } from './components/NotesPanel'
 import { changed, redone, startHistory, undone, type NotesHistory } from './notesHistory'
@@ -201,11 +204,14 @@ export function App() {
           new Promise((resolve) => {
             const decide = (approved: boolean): void => {
               setLiveQuestion((prev) => prev && { ...prev, approval: undefined })
+              setLessonApproval(null)
               // What the reader has just typed is in the file before the change is made to it.
               if (approved) void saveNotes().finally(() => resolve(true))
               else resolve(false)
             }
-            setLiveQuestion((prev) => (prev && prev.page === on ? { ...prev, approval: { change, decide } } : prev))
+            // Asked for in a lesson, it is shown as the lesson's; else as that of the question being answered.
+            if (on === LESSON_PAGE) setLessonApproval({ change, decide })
+            else setLiveQuestion((prev) => (prev && prev.page === on ? { ...prev, approval: { change, decide } } : prev))
           }),
       ),
     [],
@@ -216,6 +222,25 @@ export function App() {
 
   const readonly = doc !== null && doc.status !== 'new' && doc.status !== 'ok'
   const numPages = pdf?.numPages ?? 0
+  // The spoken lesson on this PDF, while one goes on. What goes wrong in it is told like everything else.
+  const [lessonError, setLessonError] = useState<string | null>(null)
+  const [lessonApproval, setLessonApproval] = useState<{ change: NotesChange; decide: (approved: boolean) => void } | null>(null)
+  const lesson = useLesson({ docKey: doc?.pdfPath ?? null, page, numPages, turn: setPage, onProblem: setLessonError })
+  // A change of the notes the teacher asked for is over with the turn it was asked in: when the teacher is
+  // broken off, and when the lesson ends.
+  const lessonBroken = lesson.broken
+  useEffect(() => {
+    setLessonApproval((pending) => {
+      pending?.decide(false)
+      return null
+    })
+  }, [lessonBroken, lesson.active])
+  // What kept a lesson from beginning is no longer told once one has begun, nor for another PDF.
+  const lessonOn = lesson.active
+  const lessonDoc = doc?.pdfPath ?? null
+  useEffect(() => {
+    setLessonError(null)
+  }, [lessonOn, lessonDoc])
   // Caching goes with the profile in use: each API has its own lifetimes.
   const activeProfile = settings?.profiles.find((p) => p.id === settings.activeProfileId)
   // The model in use as the app names it elsewhere: by the name its API gives it, where that is known.
@@ -407,7 +432,9 @@ export function App() {
   )
 
   // How far explanations should reach right now: the whole PDF, or a few pages past the one being read.
-  const target = settings ? generationTarget(settings.generation, page, numPages) : 0
+  // During a lesson the teacher turns the pages: where explanations follow the reading, no new one is begun
+  // for that, and they go on by themselves once the lesson is over.
+  const target = settings ? (lesson.active && settings.generation.mode === 'ahead' ? 0 : generationTarget(settings.generation, page, numPages)) : 0
   const behind = nextPage <= target
 
   // What the generation loop looks at. It reads these through a ref, so it always sees the current
@@ -975,6 +1002,7 @@ export function App() {
     ...(askError && !needKey && staleThinking !== 'question' ? [{ id: `answer:${askError}`, kind: 'error' as const, text: t('回答没有完成：{error}', { error: askError }) }] : []),
     // Generation that stopped for the same summaries has said so already.
     ...(summaryError && !needKey && summaryError !== genError ? [{ id: `summaries:${summaryError}`, kind: 'error' as const, text: t('概述没有补齐：{error}', { error: summaryError }) }] : []),
+    ...(lessonError ? [{ id: `lesson:${lessonError}`, kind: 'error' as const, text: t('课堂：{error}', { error: lessonError }) }] : []),
   ]
   // What state the record of the PDF is in, where the reader should know of it or can do something about it. Told the
   // same way; put away, it is told again when the PDF is opened anew.
@@ -1059,7 +1087,7 @@ export function App() {
             ? t('讲解生成已暂停：{error}', { error: genError })
             : askError
               ? t('回答没有完成：{error}', { error: askError })
-              : liveQuestion?.approval
+              : liveQuestion?.approval || lessonApproval
                 ? t('AI 想修改笔记，等待你批准')
                 : null
   const finished = !doc || !pdf || readonly ? null : nextPage > numPages
@@ -1138,6 +1166,26 @@ export function App() {
           </span>
         </div>
         <div className="top-right">
+          {/* Where explanations follow the reading they rest during a lesson, and say nothing of themselves meanwhile. */}
+          {!(lesson.active && settings?.generation.mode === 'ahead') && (
+            <GenStatus
+              numPages={numPages}
+              generated={reach}
+              explainedCount={trunk.length}
+              nextPage={nextPage}
+              skipped={skipped.size}
+              generationDone={generationDone}
+              generationIdle={generationIdle}
+              generationStopped={!paused && (genError !== null || needKey)}
+              paused={paused}
+              pausing={paused && liveTrunk !== null}
+              summarizing={liveTrunk?.summarizing ?? null}
+              summaryProgress={summaries.filling ? (summaries.progress ?? null) : null}
+              onPause={pause}
+              onResume={resume}
+              onRetry={retry}
+            />
+          )}
           <button className="secondary" onClick={() => void open()} disabled={opening}>
             <Icon name="book" size={15} />
             {t('打开课件')}
@@ -1175,12 +1223,13 @@ export function App() {
           </>
         )}
         <Viewer
+          lesson={lesson.active ? { teacher: lesson.teacherLaser, own: lesson.ownLaser, highlight: lesson.highlight, teacherPage: lesson.teacherPage, following: lesson.following, onFollow: lesson.follow, laserOn: lesson.laserOn, onLaser: lesson.setLaserOn, pen: lesson.pen } : null}
           thumbsShown={layout.thumbs}
           onToggleThumbs={() => changeLayout({ thumbs: !layout.thumbs })}
           aiShown={layout.ai}
           onToggleAi={() => changeLayout({ ai: !layout.ai })}
           aiWaiting={layout.ai ? null : waitingFor}
-          aiBanner={Boolean(liveQuestion?.approval) && dismissed !== waitingFor}
+          aiBanner={Boolean(liveQuestion?.approval || lessonApproval) && dismissed !== waitingFor}
           toasts={toasts}
           onDismissBanner={() => setDismissed(waitingFor)}
           translation={{
@@ -1239,22 +1288,16 @@ export function App() {
           explanation={trunk.find((p) => p.page === page)}
           liveTrunk={liveTrunk}
           generated={reach}
-          explainedCount={trunk.length}
           nextPage={nextPage}
           skipped={skipped}
           onSkip={(skip) => void skipPages([page], skip)}
           canChangePages={!readonly && !liveTrunk && !liveQuestion && (paused || generationIdle || generationDone || genError !== null)}
           onRemove={(following) => void removeExplanation(following)}
           onExplainAgain={() => void explainAgain(page)}
-          generationDone={generationDone}
-          generationIdle={generationIdle}
           generationStopped={!paused && (genError !== null || needKey)}
           onSwitchVersion={(id, direction) => void switchVersion(id, direction)}
           paused={paused}
           pausing={paused && liveTrunk !== null}
-          summarizing={liveTrunk?.summarizing ?? null}
-          summaryProgress={summaries.filling ? (summaries.progress ?? null) : null}
-          onPause={pause}
           onResume={resume}
           onRetry={retry}
           qa={branches[page] ?? []}
@@ -1288,6 +1331,12 @@ export function App() {
           }
           quote={quote}
           onQuote={quoteSelection}
+          lesson={{
+            active: lesson.active || lesson.ending,
+            panel: <LessonPanel lesson={lesson} page={page} canBegin={!readonly && !opening} />,
+            controls: <LessonControls lesson={lesson} />,
+            approval: lessonApproval,
+          }}
           picker={settings && <ModelPicker settings={settings} onSelect={selectModel} onEffort={selectEffort} />}
           cacheIndicator={activeCache && <CacheIndicator settings={activeCache} last={lastCache} whole={!segment?.enabled} tokens={rewriteTokens} />}
           cacheNote={activeCache && <CacheNote settings={activeCache} last={lastCache} whole={!segment?.enabled} tokens={rewriteTokens} />}

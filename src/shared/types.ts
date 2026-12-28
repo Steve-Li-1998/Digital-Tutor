@@ -655,6 +655,45 @@ export interface Settings {
   mineru: MinerUSettings
   translation: TranslationSettings
   lookup: LookupSettings
+  lesson: LessonSettings
+}
+
+/** The page a change of the notes is asked for on when it is asked for in a spoken lesson, which is on no page. */
+export const LESSON_PAGE = 0
+
+/** The services that speak and listen in a lesson. */
+export type SpeechService = 'aliyun' | 'volcengine'
+export const SPEECH_SERVICES: readonly SpeechService[] = ['aliyun', 'volcengine']
+
+/** What a spoken lesson goes by. The keys of the services are kept apart, like every key. */
+export interface LessonSettings {
+  /** The system prompt of a lesson. `{language}` stands for the language to speak in. */
+  prompt: string
+  /** The service that reads out, and the one that listens. */
+  speak: SpeechService
+  listen: SpeechService
+  aliyun: {
+    /** Where the service is reached. Empty: the address every account has; a workspace has one of its own. */
+    url: string
+    speakModel: string
+    /** A voice belongs to the model it is used with. */
+    voice: string
+    listenModel: string
+  }
+  volcengine: {
+    /** Only for an account of the old console, which names an app beside its key. */
+    appId: string
+    /** What the account is billed by for speaking; it decides which voices there are. */
+    speakResource: string
+    voice: string
+    listenResource: string
+  }
+  /**
+   * The sizes, in tokens, at which the conversation of a lesson is replaced by a digest: while the lesson goes
+   * on, and when it rests or is left. One pair for every model. Null: not set, and no lesson begins until both are.
+   */
+  digestDuring: number | null
+  digestAtRest: number | null
 }
 
 export interface SettingsView extends Settings {
@@ -666,7 +705,9 @@ export interface SettingsView extends Settings {
   mineruKey: boolean
   /** Whether a key for the reader's own MinerU service is saved. Such a service often needs none. */
   mineruLocalKey: boolean
-  defaults: { systemPrompt: string; pagePrompt: string; translationPrompt: string; mineruUrl: string; mineruHome: string; model: string; effort: Effort }
+  /** Which speech services have a key saved. */
+  speechKeys: Record<SpeechService, boolean>
+  defaults: { systemPrompt: string; pagePrompt: string; translationPrompt: string; lessonPrompt: string; mineruUrl: string; mineruHome: string; model: string; effort: Effort }
 }
 
 /** `key`: a string sets it, `null` removes it, leaving it out keeps the stored one. */
@@ -682,6 +723,8 @@ export interface SettingsDraft extends Omit<Settings, 'profiles'> {
   mineruKey?: string | null
   /** The key of the reader's own MinerU service, in the same way. */
   mineruLocalKey?: string | null
+  /** The keys of the speech services, in the same way. */
+  speechKeys?: Partial<Record<SpeechService, string | null>>
   /**
    * The `revision` of the settings this draft was edited from. When the settings were saved from another
    * window since, the draft is refused instead of undoing that save. Left out: saved whatever happened.
@@ -806,7 +849,7 @@ export interface TutorApi {
   copyText(text: string): Promise<void>
   getSettings(): Promise<SettingsView>
   /** A saved key, for the reader to look at in the settings. Null: none is saved. */
-  revealKey(of: { profile: string } | { search: SearchProvider } | { service: 'mineru' | 'mineru-local' }): Promise<string | null>
+  revealKey(of: { profile: string } | { search: SearchProvider } | { service: 'mineru' | 'mineru-local' } | { speech: SpeechService }): Promise<string | null>
   saveSettings(draft: SettingsDraft): Promise<ApiResult<SettingsView>>
   /**
    * Signs a profile in to ChatGPT: the browser opens, and this resolves with the account once the reader has
@@ -831,6 +874,27 @@ export interface TutorApi {
   resetUsage(model: string | null): Promise<UsageDay[]>
   /** Stops the answer being written. The question and what was written of the answer stay in the thread. */
   stopAnswer(): Promise<void>
+  /** The spoken lessons given on the PDF in this window, the latest first. */
+  lessons(): Promise<import('./lesson').LessonInfo[]>
+  /** What was said in a lesson and heard, in order. */
+  lessonEntries(id: string): Promise<ApiResult<import('./lesson').LessonEntry[]>>
+  /** Begins a lesson with the reader on `page`, or takes one up again (`resume`). What it says comes through `onLesson`. */
+  lessonBegin(args: { page: number; total: number; resume?: string }): Promise<ApiResult<{ id: string; entries: import('./lesson').LessonEntry[] }>>
+  /** Leaves the lesson. Resolves once it is put away; `onLesson` tells of the lessons there are then. */
+  lessonEnd(): Promise<void>
+  /** Tells how far the reading has come. */
+  lessonProgress(report: import('./lesson').LessonProgress): Promise<void>
+  /** Says something to the teacher in writing. `points`: where the reader pointed or drew shortly before, in order. */
+  lessonSay(args: { text: string; page: number; points?: Array<import('./lesson').TimedPoint['mark']> }): Promise<void>
+  /** More of the sound of what the reader is saying: one channel, 16-bit samples at 16 kHz. */
+  lessonHear(sound: Uint8Array): Promise<void>
+  /**
+   * The reader has stopped speaking: where they pointed meanwhile, and how long they spoke. Null: it was no
+   * speech after all. Answers with what was understood, which is empty when nothing was.
+   */
+  lessonHeard(args: { page: number; duration: number; points: import('./lesson').TimedPoint[] } | null): Promise<ApiResult<string>>
+  lessonDelete(id: string): Promise<import('./lesson').LessonInfo[]>
+  onLesson(listener: (event: import('./lesson').LessonEvent) => void): () => void
   /**
    * Registers where questions come from that were written while an answer is being worked on. Asked each time
    * the model has used its tools, before the request that goes on with it: what is handed over goes along,

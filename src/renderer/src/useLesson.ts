@@ -1,0 +1,541 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { BoardPointMark, HighlightMark, LessonEntry, LessonEvent, LessonInfo, LessonSentence, LessonState, LinePart, Mark, PointMark, TimedPoint } from '../../shared/lesson'
+import { Laser } from './laser'
+import { t } from './i18n'
+import { LessonMic, LessonPlayer } from './lessonAudio'
+
+/** What the reader does with their laser pointer on a page: places are from 0 to 1 of the page. */
+export interface Pen {
+  /** The pointer moves over the page with no button held. */
+  move(page: number, x: number, y: number): void
+  /** The button goes down: a point, or the start of a line. */
+  down(page: number, x: number, y: number): void
+  /** The pointer moves with the button held: a line is drawn. */
+  drag(page: number, x: number, y: number): void
+  up(page: number, x: number, y: number): void
+  /** The pointer has left the page. */
+  leave(): void
+}
+
+/** A point the reader made shortly before speaking still belongs to what they then say. */
+const POINT_BEFORE_MS = 2500
+/** For what is typed the time is longer: writing takes a while. */
+const POINT_BEFORE_TYPING_MS = 30_000
+/** How the teacher's dot gets to a point that stands by itself, and to one of a line whose time was not known ahead. */
+const GLIDE_MS = 220
+/** A stroke of the reader's shorter than this, as a share of the page, is a point. */
+const STROKE_MIN = 0.02
+/** How far apart, in time or in distance, the places are that a stroke of the reader's is kept by. */
+const SAMPLE_MS = 220
+const SAMPLE_FAR = 0.05
+/** The most points a line of the reader's is written with. */
+const STROKE_POINTS = 12
+
+export interface LessonView {
+  /** A lesson goes on in this window. */
+  active: boolean
+  /** One is being begun, or left. */
+  starting: boolean
+  ending: boolean
+  id: string | null
+  /** What the main process is doing, and what the window is: reading out, hearing the reader. */
+  state: LessonState | null
+  speaking: boolean
+  hearing: boolean
+  /** What was said and heard so far, the last entry growing as it is read out. */
+  entries: LessonEntry[]
+  board: string[]
+  /** What the reader is understood to be saying just now. */
+  partial: string
+  /** The teacher's laser pointer and the reader's own. */
+  teacherLaser: Laser
+  ownLaser: Laser
+  /** The reader's mouse is their laser pointer on the pages. */
+  laserOn: boolean
+  setLaserOn(on: boolean): void
+  pen: Pen
+  highlight: HighlightMark | null
+  /** The page the teacher is on. */
+  teacherPage: number | null
+  /** Where on the board the teacher points: a passage, counted from 1 (0: told by the words alone), and words of the part meant. `key` tells one pointing from the next. */
+  boardPoint: { passage: number; text?: string; key: number } | null
+  /** The reader points at a part of a passage on the board, which reads `text`. */
+  pointBoard(passage: number, text: string): void
+  /** The page shown follows the teacher. */
+  following: boolean
+  follow(): void
+  muted: boolean
+  setMuted(muted: boolean): void
+  paused: boolean
+  setPaused(paused: boolean): void
+  /** How loud the microphone is, from 0 to 1. Null without one. */
+  level: number | null
+  /** What a tool of the teacher's is doing just now. */
+  action: { kind: string; detail: string } | null
+  lessons: LessonInfo[]
+  begin(resume?: string): Promise<void>
+  end(): Promise<void>
+  /** Says something to the teacher in writing. Whatever is being read out is broken off, as by speaking. */
+  say(text: string): Promise<void>
+  /** Counts the times the teacher was broken off: what waited on the turn that ended with it is over. */
+  broken: number
+  remove(id: string): Promise<void>
+}
+
+/** Adds what was heard of a sentence to the entry of the message it belongs to. */
+function grown(entries: LessonEntry[], line: string, text: string, marks: LessonEntry['marks']): LessonEntry[] {
+  const at = entries.findIndex((entry) => entry.id === line)
+  if (at < 0) return [...entries, { id: line, by: 'teacher', text, marks }]
+  const next = [...entries]
+  next[at] = { ...next[at]!, text, marks }
+  return next
+}
+
+/**
+ * The spoken lesson of the PDF in this window. `page`: the page shown; `turn`: shows another. `docKey` changes
+ * with the PDF; `onProblem` is told what went wrong.
+ */
+export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey: string | null; page: number; numPages: number; turn: (page: number) => void; onProblem: (message: string) => void }): LessonView {
+  const [id, setId] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
+  const [ending, setEnding] = useState(false)
+  const [state, setState] = useState<LessonState | null>(null)
+  const [speaking, setSpeaking] = useState(false)
+  const [hearing, setHearing] = useState(false)
+  const [entries, setEntries] = useState<LessonEntry[]>([])
+  const [board, setBoard] = useState<string[]>([])
+  const [partial, setPartial] = useState('')
+  const [laserOn, setLaserOnState] = useState(false)
+  const teacherLaser = useRef(new Laser()).current
+  // The reader's dot is small while it only follows the mouse, which is for their eyes alone.
+  const ownLaser = useRef(new Laser(true)).current
+  /** The message the line the teacher is drawing belongs to: it ends with that message. */
+  const drawnIn = useRef<string | null>(null)
+  /** The stroke the reader is making: where it has been, with the computer's clock. */
+  const stroke = useRef<Array<{ at: number; page: number; x: number; y: number }> | null>(null)
+  const [highlight, setHighlight] = useState<HighlightMark | null>(null)
+  const [teacherPage, setTeacherPage] = useState<number | null>(null)
+  const [following, setFollowing] = useState(true)
+  const [muted, setMutedState] = useState(false)
+  const [paused, setPausedState] = useState(false)
+  const [level, setLevel] = useState<number | null>(null)
+  const [action, setAction] = useState<{ kind: string; detail: string } | null>(null)
+  const [lessons, setLessons] = useState<LessonInfo[]>([])
+  const [broken, setBroken] = useState(0)
+  const [boardPoint, setBoardPoint] = useState<{ passage: number; text?: string; key: number } | null>(null)
+
+  const player = useRef<LessonPlayer | null>(null)
+  const mic = useRef<LessonMic | null>(null)
+  /** What each message has been heard to say so far, by the sentences done and the one being read. */
+  const heard = useRef(new Map<string, { done: string; marks: LessonEntry['marks'] }>())
+  /** The page the teacher looked at with a tool: it is turned to when the next thing is read out. */
+  const ahead = useRef<{ page: number; after: number } | null>(null)
+  const lastSentence = useRef(0)
+  /** The page this hook turned to itself: any other change of page is the reader's. */
+  const turned = useRef<number | null>(null)
+  const latest = useRef({ page, numPages, following, paused, muted, id })
+  latest.current = { page, numPages, following, paused, muted, id }
+  /** What the reader pointed at lately, with the time on the computer's clock. */
+  const points = useRef<Array<{ at: number; mark: PointMark | BoardPointMark }>>([])
+  const speechBegan = useRef(0)
+  /** For each sentence that is read: what makes it part of what its message has said. */
+  const sentences = useRef(new Map<number, () => void>())
+
+  const onProblemRef = useRef(onProblem)
+  onProblemRef.current = onProblem
+  const turnRef = useRef(turn)
+  turnRef.current = turn
+
+  const teacherAt = useCallback((next: number): void => {
+    if (next < 1 || (latest.current.numPages > 0 && next > latest.current.numPages)) return
+    setTeacherPage((current) => {
+      if (current !== next) {
+        // What was pointed at belongs to the page it was on, and a line that was being drawn there is over.
+        teacherLaser.lift(performance.now())
+        setHighlight((h) => (h && h.page !== next ? null : h))
+      }
+      return next
+    })
+    if (latest.current.following && latest.current.page !== next) {
+      turned.current = next
+      turnRef.current(next)
+    }
+  }, [])
+
+  const stopSound = useCallback((): void => {
+    player.current?.close()
+    player.current = null
+    mic.current?.close()
+    mic.current = null
+    setLevel(null)
+    setSpeaking(false)
+    setHearing(false)
+  }, [])
+
+  const reset = useCallback((): void => {
+    stopSound()
+    heard.current.clear()
+    ahead.current = null
+    points.current = []
+    stroke.current = null
+    drawnIn.current = null
+    setBoardPoint(null)
+    teacherLaser.clear()
+    ownLaser.clear()
+    setLaserOnState(false)
+    setId(null)
+    setState(null)
+    setEntries([])
+    setBoard([])
+    setPartial('')
+    setHighlight(null)
+    setTeacherPage(null)
+    setAction(null)
+    setFollowing(true)
+    setPausedState(false)
+    setEnding(false)
+    setStarting(false)
+  }, [stopSound])
+
+  // The lessons of the PDF that is open. One that goes on belongs to the PDF it was begun on.
+  useEffect(() => {
+    reset()
+    setLessons([])
+    if (docKey === null) return
+    let stale = false
+    void window.tutor.lessons().then((list) => {
+      if (!stale) setLessons(list)
+    })
+    return () => {
+      stale = true
+    }
+  }, [docKey, reset])
+
+  // A page the reader turns to themselves is theirs: the page shown no longer follows the teacher.
+  useEffect(() => {
+    if (id === null) return
+    if (turned.current === page) {
+      turned.current = null
+      return
+    }
+    setFollowing(page === teacherPage)
+    // Only the page: where the teacher is changes what follows, not whether it does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page])
+
+  const makePlayer = useCallback((): LessonPlayer => {
+    return new LessonPlayer({
+      onHeard: (sentence: LessonSentence, characters: number) => {
+        const so = heard.current.get(sentence.line) ?? { done: '', marks: [] }
+        heard.current.set(sentence.line, so)
+        setEntries((current) => grown(current, sentence.line, so.done + sentence.text.slice(0, characters), so.marks))
+      },
+      onMark: (sentence: LessonSentence, mark: Mark, next) => {
+        const so = heard.current.get(sentence.line) ?? { done: '', marks: [] }
+        heard.current.set(sentence.line, so)
+        so.marks = [...so.marks, { at: so.done.length, mark }]
+        if (mark.kind === 'board') {
+          setBoard((current) => [...current, mark.markdown])
+          return
+        }
+        if (mark.kind === 'clear') {
+          setHighlight(null)
+          return
+        }
+        if (mark.kind === 'board-point') {
+          setBoardPoint({ passage: mark.passage, ...(mark.text ? { text: mark.text } : {}), key: performance.now() })
+          return
+        }
+        teacherAt(mark.page)
+        if (mark.kind === 'highlight') {
+          setHighlight(mark)
+          return
+        }
+        const now = performance.now()
+        // A line left open in another message is over with that message.
+        if (drawnIn.current !== null && drawnIn.current !== sentence.line) teacherLaser.lift(now)
+        const there = teacherLaser.target
+        const reached = teacherLaser.onPage === mark.page && there !== null && Math.abs(there.x - mark.x) < 1e-6 && Math.abs(there.y - mark.y) < 1e-6
+        if (mark.line === 'to' || mark.line === 'end') {
+          // Already on its way here, drawn while the words before this were spoken; else it is drawn now.
+          if (!reached) teacherLaser.to(mark.page, mark.x, mark.y, now, { over: GLIDE_MS, draw: true })
+          drawnIn.current = sentence.line
+          if (mark.line === 'end') {
+            teacherLaser.lift(now + (reached ? 0 : GLIDE_MS))
+            drawnIn.current = null
+          }
+        } else {
+          teacherLaser.lift(now)
+          teacherLaser.to(mark.page, mark.x, mark.y, now, { over: GLIDE_MS })
+          drawnIn.current = null
+          if (mark.line === 'start') {
+            // The dot gets there first; the line begins from there.
+            teacherLaser.to(mark.page, mark.x, mark.y, now)
+            teacherLaser.down()
+            drawnIn.current = sentence.line
+          }
+        }
+        // The next point of the line is drawn towards while the words up to it are spoken.
+        if (next && next.mark.page === mark.page && mark.line !== 'end') {
+          teacherLaser.to(next.mark.page, next.mark.x, next.mark.y, now, { over: next.in, draw: true })
+          drawnIn.current = sentence.line
+        }
+      },
+      onProgress: (report) => {
+        if (report.at === 'started') {
+          // The page the teacher looked at is turned to when they begin to speak of it.
+          if (ahead.current && report.sentence > ahead.current.after) {
+            teacherAt(ahead.current.page)
+            ahead.current = null
+          }
+        } else if (report.at === 'done') {
+          sentences.current.get(report.sentence)?.()
+          sentences.current.delete(report.sentence)
+        }
+        void window.tutor.lessonProgress(report)
+      },
+      onBusy: (busy) => {
+        setSpeaking(busy)
+        // Nothing more to read: a line that was never ended is over with what was said.
+        if (!busy) {
+          teacherLaser.lift(performance.now())
+          drawnIn.current = null
+        }
+      },
+    })
+  }, [teacherAt])
+
+  // What the main process tells of the lesson.
+  useEffect(() => {
+    return window.tutor.onLesson((event: LessonEvent) => {
+      if (event.type === 'ended') {
+        setLessons(event.lessons)
+        reset()
+        return
+      }
+      if (event.type === 'problem') {
+        onProblemRef.current(event.message)
+        return
+      }
+      if (latest.current.id === null && !player.current) return
+      if (event.type === 'state') {
+        setState(event.state)
+        if (event.state !== 'thinking') setAction(null)
+      } else if (event.type === 'sentence') {
+        lastSentence.current = event.sentence.id
+        const sentence = { ...event.sentence, pcm: new Uint8Array(event.sentence.pcm) }
+        const whole = player.current
+        if (!whole) return
+        // Once a sentence is heard to its end it is part of what its message has said.
+        const done = (): void => {
+          const so = heard.current.get(sentence.line)
+          if (so) so.done += sentence.text
+        }
+        sentences.current.set(sentence.id, done)
+        whole.add(sentence)
+      } else if (event.type === 'flush') {
+        player.current?.flush()
+        sentences.current.clear()
+        ahead.current = null
+        setBroken((n) => n + 1)
+        // Broken off: what was being drawn ends here and fades.
+        teacherLaser.lift(performance.now())
+        drawnIn.current = null
+        setPartial('')
+      } else if (event.type === 'said') {
+        if (event.final) {
+          setPartial('')
+          if (event.entry) setEntries((current) => [...current.filter((entry) => entry.id !== event.entry!.id), event.entry!])
+        } else setPartial(event.text)
+      } else if (event.type === 'action') {
+        setAction({ kind: event.kind, detail: event.detail })
+        if (event.kind === 'page') {
+          const next = Number(event.detail)
+          if (Number.isInteger(next)) ahead.current = { page: next, after: lastSentence.current }
+        }
+      }
+    })
+  }, [reset])
+
+  const begin = useCallback(async (resume?: string): Promise<void> => {
+    if (latest.current.id !== null || starting) return
+    setStarting(true)
+    // The player is there before the first sentence can come; the microphone may be refused, and the lesson goes on without.
+    player.current = makePlayer()
+    const result = await window.tutor.lessonBegin({ page: latest.current.page, total: latest.current.numPages, ...(resume ? { resume } : {}) })
+    if (!result.ok) {
+      stopSound()
+      setStarting(false)
+      onProblemRef.current(result.message)
+      return
+    }
+    setId(result.value.id)
+    setEntries(result.value.entries)
+    setBoard(result.value.entries.flatMap((entry) => (entry.by === 'teacher' ? entry.marks.flatMap((placed) => (placed.mark.kind === 'board' ? [placed.mark.markdown] : [])) : [])))
+    for (const entry of result.value.entries) if (entry.by === 'teacher') heard.current.set(entry.id, { done: entry.text, marks: entry.marks })
+    setFollowing(true)
+    setStarting(false)
+    const ear = new LessonMic({
+      onBegin: (sound) => {
+        // Whatever is being read stops where it is; whether it goes on is decided by what was said.
+        player.current?.cut()
+        player.current?.hold()
+        speechBegan.current = Date.now() - sound.length * 64
+        setHearing(true)
+        for (const piece of sound) void window.tutor.lessonHear(piece)
+      },
+      onSound: (sound) => void window.tutor.lessonHear(sound),
+      onEnd: (duration) => {
+        ear.busy = true
+        const began = speechBegan.current
+        const said: TimedPoint[] = points.current
+          .filter((point) => point.at >= began - POINT_BEFORE_MS)
+          .map((point) => ({ time: Math.min(Math.max(point.at - began, 0), duration), mark: point.mark }))
+        points.current = []
+        void window.tutor.lessonHeard({ page: latest.current.page, duration, points: said }).then((heardNow) => {
+          setHearing(false)
+          setPartial('')
+          ear.busy = false
+          if (!heardNow.ok) onProblemRef.current(heardNow.message)
+          // No speech after all: the reading goes on where it stopped.
+          if ((!heardNow.ok || !heardNow.value) && !latest.current.paused) player.current?.release()
+        })
+      },
+      onDrop: () => {
+        // Muted while the reader was heard: nothing is made of what came so far, and the reading goes on.
+        points.current = []
+        void window.tutor.lessonHeard(null)
+        setHearing(false)
+        setPartial('')
+        if (!latest.current.paused) player.current?.release()
+      },
+      onLevel: setLevel,
+    })
+    try {
+      await ear.open()
+      ear.mute(latest.current.muted)
+      mic.current = ear
+    } catch (error) {
+      ear.close()
+      onProblemRef.current(error instanceof Error && error.name === 'NotAllowedError' ? t('没有麦克风的使用权限，这堂课只能听，不能说话。') : t('没能打开麦克风：{detail}', { detail: error instanceof Error ? error.message : String(error) }))
+    }
+  }, [makePlayer, starting, stopSound])
+
+  const end = useCallback(async (): Promise<void> => {
+    if (latest.current.id === null) return
+    setEnding(true)
+    // What the teacher was drawing ends with the lesson, and fades while the lesson is put away.
+    teacherLaser.hide(performance.now())
+    ownLaser.clear()
+    setLaserOnState(false)
+    player.current?.cut()
+    stopSound()
+    await window.tutor.lessonHeard(null)
+    await window.tutor.lessonEnd()
+  }, [stopSound])
+
+  const say = useCallback(async (text: string): Promise<void> => {
+    if (latest.current.id === null || !text.trim()) return
+    // How far the reading had come is told first: the teacher is told how far they were heard.
+    player.current?.cut()
+    // Where they pointed or drew shortly before writing belongs to what they write.
+    const since = Date.now() - POINT_BEFORE_TYPING_MS
+    const made = points.current.filter((point) => point.at >= since).map((point) => point.mark)
+    points.current = []
+    await window.tutor.lessonSay({ text, page: latest.current.page, points: made })
+  }, [])
+
+  const follow = useCallback((): void => {
+    setFollowing(true)
+    setTeacherPage((current) => {
+      if (current !== null && current !== latest.current.page) {
+        turned.current = current
+        turnRef.current(current)
+      }
+      return current
+    })
+  }, [])
+
+  const setMuted = useCallback((next: boolean): void => {
+    setMutedState(next)
+    mic.current?.mute(next)
+  }, [])
+
+  const setPaused = useCallback((next: boolean): void => {
+    setPausedState(next)
+    if (next) player.current?.hold()
+    else player.current?.release()
+  }, [])
+
+  const setLaserOn = useCallback((on: boolean): void => {
+    setLaserOnState(on)
+    stroke.current = null
+    if (!on) ownLaser.clear()
+  }, [ownLaser])
+
+  /** Keeps what the reader pointed at or drew, for the words they say with it. */
+  const keep = useCallback((made: Array<{ at: number; mark: PointMark | BoardPointMark }>): void => {
+    const now = Date.now()
+    points.current = [...points.current.filter((p) => now - p.at < 60_000), ...made]
+  }, [])
+
+  const pointBoard = useCallback((passage: number, text: string): void => {
+    if (latest.current.id === null) return
+    keep([{ at: Date.now(), mark: { kind: 'board-point', passage, ...(text ? { text } : {}) } }])
+  }, [keep])
+
+  const pen = useMemo((): Pen => ({
+    move: (onPage, x, y) => ownLaser.to(onPage, x, y, performance.now()),
+    down: (onPage, x, y) => {
+      ownLaser.to(onPage, x, y, performance.now())
+      // What is pressed is what counts: the dot shows it.
+      ownLaser.pulse(performance.now())
+      ownLaser.down()
+      stroke.current = [{ at: Date.now(), page: onPage, x, y }]
+    },
+    drag: (onPage, x, y) => {
+      const so = stroke.current
+      if (!so || so[0]!.page !== onPage) return
+      ownLaser.to(onPage, x, y, performance.now(), { draw: true })
+      const last = so.at(-1)!
+      const now = Date.now()
+      if (now - last.at >= SAMPLE_MS || Math.hypot(x - last.x, y - last.y) >= SAMPLE_FAR) so.push({ at: now, page: onPage, x, y })
+    },
+    up: (onPage, x, y) => {
+      const so = stroke.current
+      stroke.current = null
+      ownLaser.lift(performance.now())
+      if (!so || latest.current.id === null) return
+      const first = so[0]!
+      if (first.page === onPage) so.push({ at: Date.now(), page: onPage, x, y })
+      let length = 0
+      for (let i = 1; i < so.length; i++) length += Math.hypot(so[i]!.x - so[i - 1]!.x, so[i]!.y - so[i - 1]!.y)
+      // Hardly moved: it was a point.
+      const point = (place: { page: number; x: number; y: number }, line?: LinePart): PointMark => ({ kind: 'point', page: place.page, x: place.x, y: place.y, ...(line ? { line } : {}) })
+      if (length < STROKE_MIN) return keep([{ at: first.at, mark: point(first) }])
+      // No more places than a line is written with: evenly from those there are, the first and the last among them.
+      const count = Math.min(so.length, STROKE_POINTS)
+      const chosen = Array.from({ length: count }, (_, i) => so[Math.round((i * (so.length - 1)) / (count - 1))]!)
+      keep(chosen.map((place, i) => ({ at: place.at, mark: point(place, i === 0 ? 'start' : i === count - 1 ? 'end' : 'to') })))
+    },
+    leave: () => {
+      stroke.current = null
+      ownLaser.hide(performance.now())
+    },
+  }), [keep, ownLaser])
+
+  const remove = useCallback(async (which: string): Promise<void> => {
+    setLessons(await window.tutor.lessonDelete(which))
+  }, [])
+
+  // The lesson does not outlive the window's view of it.
+  useEffect(() => () => {
+    player.current?.close()
+    mic.current?.close()
+  }, [])
+
+  return {
+    active: id !== null, starting, ending, id, state, speaking, hearing, entries, board, partial, highlight, teacherPage, teacherLaser, ownLaser, laserOn, setLaserOn, pen,
+    following, follow, muted, setMuted, paused, setPaused, level, action, lessons, begin, end, say, broken, boardPoint, pointBoard, remove,
+  }
+}
