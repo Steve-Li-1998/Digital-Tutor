@@ -4,7 +4,7 @@ import type { CacheSettings, Effort, ReplyUsage, StoreLine } from '../shared/typ
 import { TTL_MS } from '../shared/cache'
 import { MarkReader, SentenceCutter, characterTimes, readMarks, withPoints, type LessonEntry, type LessonEvent, type LessonProgress, type PlacedMark, type Sentence, type TimedPoint, type TimedWord } from '../shared/lesson'
 import type { Backend, NativeWeb } from './backend'
-import type { ToolDefinition } from './claude'
+import { isStaleThinking, type ToolDefinition } from './claude'
 import {
   LESSON_BOARD_INTRO, LESSON_DIGEST_CANCELLED, LESSON_DIGEST_INTRO, LESSON_DIGEST_PROMPT, LESSON_GO_ON, LESSON_HEARD, LESSON_PAGES_INTRO, LESSON_SUMMARY_PROMPT, LESSON_TOOL_NOT_RUN, MAX_TOOL_ROUNDS, STOPPED_TOOL,
   isTimeTag, lessonBegins, lessonInterrupted, lessonLooking, lessonResumes, localZone,
@@ -12,7 +12,7 @@ import {
 import { t } from './i18n'
 import { addLessonLines, loadLesson, saveLesson, setHeard, type LessonLine, type StoredLesson } from './lessonStore'
 import { Stopped, readReply, replyOf, type Call } from './replies'
-import { durationOf, type Synthesizer } from './speech'
+import { durationOf, silenceFor, type Synthesizer } from './speech'
 import { roleOf } from './store'
 
 /**
@@ -139,6 +139,12 @@ export class Lesson {
   private tokens = 0
   /** When the last request was sent, which the cache is counted from. Null: none in this run of the app. */
   private lastSent: number | null = null
+  /**
+   * The API refused thinking of this lesson as written under another prompt: until a digest stands for the
+   * messages that hold it, requests ask for such thinking to be left out. Not kept: a lesson taken up again
+   * finds it out anew, with a request that is refused and costs nothing.
+   */
+  private dropStale = false
   private since = Date.now()
   private rest: ReturnType<typeof setTimeout> | null = null
   private voiceFailed = false
@@ -221,16 +227,27 @@ export class Lesson {
     const { model, effort, cache } = this.host.model()
     const sending = this.chain(tail)
     const { native, tools } = this.host.offered(this.client, sending)
-    const now = this.host.now()
-    const sent = now.toISOString()
-    this.lastSent = now.getTime()
-    const turn = await this.client.send({
-      model, effort, cache, chain: this.host.stamped(sending, sent), tools, native, dropStaleThinking: false, signal,
-      // One for the whole lesson, so that a plan that keeps its cache by it finds the lesson again.
-      session: this.lesson.id,
-      onDelta: (delta) => {
-        if (delta.kind === 'text') onText(delta.delta)
-      },
+    const send = (): Promise<Awaited<ReturnType<Backend['send']>>> => {
+      const now = this.host.now()
+      sent = now.toISOString()
+      this.lastSent = now.getTime()
+      return this.client.send({
+        model, effort, cache, chain: this.host.stamped(sending, sent), tools, native, dropStaleThinking: this.dropStale, signal,
+        // One for the whole lesson, so that a plan that keeps its cache by it finds the lesson again.
+        session: this.lesson.id,
+        onDelta: (delta) => {
+          if (delta.kind === 'text') onText(delta.delta)
+        },
+      })
+    }
+    let sent = ''
+    const turn = await send().catch((error: unknown) => {
+      // The prompt of a lesson is whatever the settings have now. Where it is no longer the one the thinking in the
+      // conversation was written under, the API refuses the request: it is sent once more, asking the API to
+      // leave that thinking out. A lesson is spoken, so the reader is not asked first.
+      if (!isStaleThinking(error) || this.dropStale || signal.aborted) throw error
+      this.dropStale = true
+      return send()
     })
     if (turn.usage) {
       this.host.usage(model, turn.usage)
@@ -433,9 +450,11 @@ export class Lesson {
           ;({ pcm, rate, words } = spoken)
         } catch (error) {
           if (signal.aborted) return
-          // Without its sound a sentence is still shown. The reader is told once, not for every sentence.
+          // Without its sound a sentence is still shown, for as long as it takes to read: the lesson keeps its
+          // pace, and does not run ahead of the reader. They are told once, not for every sentence.
           if (!this.voiceFailed) this.emit({ type: 'problem', message: this.host.explain(error) })
           this.voiceFailed = true
+          ;({ pcm, rate } = silenceFor(sentence.text))
         }
       }
       if (signal.aborted) return
@@ -610,6 +629,8 @@ export class Lesson {
       this.lesson = { ...this.lesson, digest: readMarks(text).text.trim() || text, digestUpto: this.lines.length }
       saveLesson(this.path, this.lesson)
       this.tokens = 0
+      // What is sent from here on holds none of the thinking from before.
+      this.dropStale = false
       return true
     } catch {
       // Not made up for: the lesson goes on with the messages themselves.

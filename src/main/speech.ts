@@ -48,6 +48,21 @@ export interface Recognizer {
 /** How long a sound of 16-bit samples lasts, in milliseconds. */
 export const durationOf = (spoken: Pick<Spoken, 'pcm' | 'rate'>): number => (spoken.pcm.byteLength / 2 / spoken.rate) * 1000
 
+/**
+ * Silence for as long as a sentence takes to read to oneself: what a sentence is given where no voice could be
+ * had for it, so that it is shown, pointed along and waited for at the pace of one that is spoken. A character
+ * of Chinese, Japanese or Korean counts a fifth of a second, any other that is not a space a fifteenth.
+ */
+export function silenceFor(text: string): Pick<Spoken, 'pcm' | 'rate'> {
+  const rate = 8000
+  let ms = 0
+  for (const character of text) {
+    if (/\s/u.test(character)) continue
+    ms += /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(character) ? 200 : 1000 / 15
+  }
+  return { pcm: new Uint8Array(Math.round((Math.max(ms, 300) / 1000) * rate) * 2), rate }
+}
+
 /** A service refused, or what it sent could not be read: what the reader is told of it. */
 export class SpeechFailure extends Error {}
 

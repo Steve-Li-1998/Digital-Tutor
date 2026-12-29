@@ -366,14 +366,17 @@ describe('a lesson', () => {
     expect(Lesson.resume(s.path, 'nope', s.host, s.client, s.synth, s.emit, 1)).toBeNull()
   })
 
-  it('shows a sentence without its sound when the voice fails, and says so once', async () => {
-    const s = setup([() => reply(text('一。二。'))])
+  it('shows a sentence in silence, for as long as it takes to read, when the voice fails, and says so once', async () => {
+    const s = setup([() => reply(text('一二三四五。Hello there.'))])
     s.synth.speak = async () => {
       throw new Error('no voice')
     }
     Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)
     await s.until(() => s.sentences().length === 2)
-    expect(s.sentences().every((x) => x.pcm.byteLength === 0)).toBe(true)
+    expect(s.sentences().every((x) => x.pcm.every((byte) => byte === 0))).toBe(true)
+    // Five characters at a fifth of a second each and the full stop at a fifteenth; eleven at a fifteenth.
+    expect(s.sentences().map((x) => Math.round((x.pcm.byteLength / 2 / x.rate) * 1000))).toEqual([1067, 733])
+    expect(s.sentences()[0]!.times.at(-1)).toBeCloseTo(1067, 0)
     expect(s.events.filter((e) => e.type === 'problem')).toEqual([{ type: 'problem', message: 'no voice' }])
   })
 
@@ -385,5 +388,35 @@ describe('a lesson', () => {
     await lesson.say({ text: '再试一次', page: 1 })
     await s.until(() => s.asked.length === 2)
     expect(s.asked[1]!.slice(1).map((m) => m.slice(0, 22))).toEqual(['user: (The lesson begi', 'user: (The student is '])
+  })
+
+  it('asks again without the thinking the API no longer takes, until a digest has taken its place', async () => {
+    const dropped: boolean[] = []
+    const stale = Object.assign(new Error('400 Invalid `signature` in `thinking` block. The block is bound to a different conversation.'), { status: 400 })
+    const noting = (raw: unknown) => (args: SendArgs) => {
+      dropped.push(args.dropStaleThinking)
+      return raw
+    }
+    const s = setup(
+      [
+        (args) => {
+          dropped.push(args.dropStaleThinking)
+          return Promise.reject(stale)
+        },
+        noting(reply(text('第一页。'), view('c1', 2))),
+        noting(reply(text('DIGEST OF IT'))),
+        noting(reply(text('第二页。<wait/>'))),
+      ],
+      { during: 500, atRest: 1e9 },
+    )
+    s.tokens.next = 600
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)
+    await s.until(() => s.sentences().length === 1)
+    s.hearAll(lesson)
+    await s.until(() => s.state() === 'listening')
+    // Refused, sent again as it was, the digest asked for the same way, and after the digest as ever.
+    expect(dropped).toEqual([false, true, true, false])
+    expect(s.asked[1]).toEqual(s.asked[0])
+    expect(s.events.filter((e) => e.type === 'problem')).toEqual([])
   })
 })

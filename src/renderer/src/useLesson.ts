@@ -224,7 +224,10 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
       onHeard: (sentence: LessonSentence, characters: number) => {
         const so = heard.current.get(sentence.line) ?? { done: '', marks: [] }
         heard.current.set(sentence.line, so)
-        setEntries((current) => grown(current, sentence.line, so.done + sentence.text.slice(0, characters), so.marks))
+        // Worked out now, not when the entries are set: by then the sentence may be counted as done already.
+        const text = so.done + sentence.text.slice(0, characters)
+        const marks = so.marks
+        setEntries((current) => grown(current, sentence.line, text, marks))
       },
       onMark: (sentence: LessonSentence, mark: Mark, next) => {
         const so = heard.current.get(sentence.line) ?? { done: '', marks: [] }
