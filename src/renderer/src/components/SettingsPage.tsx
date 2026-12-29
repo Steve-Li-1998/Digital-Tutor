@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { CACHE_TTLS, fitCache } from '../../../shared/cache'
 import { EXPLAIN_LANGUAGES, LANGUAGE_NAMES, LOCALES, type LocaleSetting } from '../../../shared/i18n'
 import { t } from '../i18n'
-import { moved } from '../order'
+import { followDrag, moved } from '../order'
 import { MAX_CONCURRENCY, MIN_CONCURRENCY, DEFAULT_CONCURRENCY, fitConcurrency, signsIn } from '../../../shared/types'
 import type { LessonSettings, SpeechService } from '../../../shared/types'
 import type { ApiType, GenerationSettings, LookupSettings, ModelInfo, VectorSets, ProfileDraft, SearchProvider, SettingsView, SummarySettings, TranslationSettings, WebSettings, MinerUSettings, LocalMinerUState } from '../../../shared/types'
@@ -89,7 +89,7 @@ export function SettingsPage({ onClose, onSaved }: Props) {
   const [pagePrompt, setPagePrompt] = useState('')
   const [translationPrompt, setTranslationPrompt] = useState('')
   const [lesson, setLesson] = useState<LessonSettings | null>(null)
-  const [speechKeys, setSpeechKeys] = useState<Partial<Record<SpeechService, string | null>>>({})
+  const [speechKeys, setSpeechKeys] = useState<Record<string, string | null | undefined>>({})
   const [localeSetting, setLocaleSetting] = useState<LocaleSetting>('system')
   const [explainLanguage, setExplainLanguage] = useState('')
   // A language that is not among those listed is written by hand.
@@ -284,39 +284,16 @@ export function SettingsPage({ onClose, onSaved }: Props) {
     if (activeId === selected.id) setActiveId(rest[0].id)
   }
 
-  // Dragging a profile up or down the list. It takes its new place at once, as soon as the pointer is past
-  // the middle of a neighbour. Followed on the window, as the pointer may leave the list.
-  const startDrag = (event: React.PointerEvent, id: string): void => {
-    if (event.button !== 0) return
-    const startY = event.clientY
-    let dragging = false
-    const move = (e: PointerEvent): void => {
-      // A click with a slightly unsteady hand is still a click.
-      if (!dragging && Math.abs(e.clientY - startY) < 5) return
-      if (!dragging) {
-        dragging = true
+  // Dragging a profile up or down the list.
+  const startDrag = (event: React.PointerEvent, id: string): void =>
+    followDrag(event, id, () => listRef.current, {
+      start: () => {
         setDraggedId(id)
         setSelectedId(id)
-      }
-      const others = [...(listRef.current?.querySelectorAll<HTMLElement>('.profile-item') ?? [])].filter((row) => row.dataset.id !== id)
-      const above = others.filter((row) => {
-        const { top, height } = row.getBoundingClientRect()
-        return top + height / 2 < e.clientY
-      })
-      setProfiles((list) => moved(list, id, above.length))
-    }
-    const stop = (): void => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', stop)
-      window.removeEventListener('pointercancel', stop)
-      window.removeEventListener('blur', stop)
-      setDraggedId(null)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', stop)
-    window.addEventListener('pointercancel', stop)
-    window.addEventListener('blur', stop)
-  }
+      },
+      place: (index) => setProfiles((list) => moved(list, id, index)),
+      stop: () => setDraggedId(null),
+    })
   const moveByKey = (event: React.KeyboardEvent, id: string, index: number): void => {
     if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
     event.preventDefault()

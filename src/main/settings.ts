@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
-  ApiProfile, ApiType, Effort, GenerationSettings, LookupSettings, SearchProvider, SummarySettings, TranslationSettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings, LessonSettings, SpeechService } from '../shared/types'
-import { API_TYPES, DEFAULT_CONCURRENCY, EFFORTS, SPEECH_SERVICES, apiTypeOf, fitConcurrency, signsIn } from '../shared/types'
+  ApiProfile, ApiType, Effort, GenerationSettings, LookupSettings, SearchProvider, SummarySettings, TranslationSettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings, LessonSettings, SpeechAccount, SpeechService } from '../shared/types'
+import { API_TYPES, DEFAULT_CONCURRENCY, EFFORTS, SPEECH_DEFAULTS, SPEECH_SERVICES, apiTypeOf, fitConcurrency, signsIn } from '../shared/types'
 import { readConnection } from './chatgpt'
 import { fitCache } from '../shared/cache'
 import { knownLocale, type LocaleSetting } from '../shared/i18n'
@@ -48,8 +48,13 @@ const searchKeyId = (provider: SearchProvider): string => `search-${provider}`
 const MINERU_KEY_ID = 'mineru'
 /** And the key of a MinerU service the reader runs themselves. */
 const MINERU_LOCAL_KEY_ID = 'mineru-local'
-/** Where the key of a speech service is kept. */
-const speechKeyId = (service: SpeechService): string => `speech-${service}`
+/**
+ * Where the key of an account with a speech service is kept. The services had one account each at first,
+ * which went by the name of its service: those accounts keep that as their id, and so their keys.
+ */
+const speechKeyId = (account: string): string => `speech-${account}`
+/** The names the services go by, for an account that is made of what was set for its service. */
+const SPEECH_NAMES: Record<SpeechService, string> = { aliyun: '阿里云百炼', volcengine: '火山引擎（豆包语音）' }
 /** Where such a service listens unless it was started otherwise. */
 export const DEFAULT_MINERU_URL = 'http://127.0.0.1:8000'
 
@@ -82,11 +87,10 @@ export function defaultSettings(): StoredSettings {
     lookup: { profileId: '', model: '', maxResults: 10, siftProfileId: '', siftModel: '' },
     lesson: {
       prompt: DEFAULT_LESSON_PROMPT,
-      speak: 'aliyun',
-      listen: 'aliyun',
-      // The models and voices the two services' documentation led with at the end of 2026. Names of this kind change often: all of them can be set.
-      aliyun: { url: '', speakModel: 'cosyvoice-v3-flash', voice: 'longanyang', listenModel: 'fun-asr-realtime' },
-      volcengine: { appId: '', speakResource: 'seed-tts-2.0', voice: 'zh_female_vv_uranus_bigtts', listenResource: 'volc.seedasr.sauc.duration' },
+      // No account yet: the reader adds the one they have.
+      accounts: [],
+      speak: { account: '', model: '', voice: '' },
+      listen: { account: '', model: '' },
       // The app does not know how much a model can hold: the reader says at what size a lesson is condensed.
       digestDuring: null,
       digestAtRest: null,
@@ -130,8 +134,56 @@ export function sifterOf(settings: StoredSettings): StoredProfile | null {
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
-/** Turns whatever is on disk into valid settings, falling back to defaults field by field. */
-export function normalize(raw: unknown): StoredSettings {
+/**
+ * The accounts with speech services and what speaks and listens, from what a lesson's settings say. Settings
+ * from before there were accounts had one set of fields for each service: a service becomes an account of its
+ * name where something was entered for it or a key of it is kept (`hasKey`), and what was chosen stays chosen.
+ */
+function speechOf(lesson: Record<string, unknown>, hasKey: (account: string) => boolean): Pick<LessonSettings, 'accounts' | 'speak' | 'listen'> {
+  const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {})
+  const isService = (value: unknown): value is SpeechService => SPEECH_SERVICES.includes(value as SpeechService)
+  const accounts: SpeechAccount[] = []
+  let speak = record(lesson.speak)
+  let listen = record(lesson.listen)
+  if (Array.isArray(lesson.accounts)) {
+    const seen = new Set<string>()
+    for (const item of lesson.accounts) {
+      const a = record(item)
+      const id = text(a.id).trim()
+      if (!id || seen.has(id) || !isService(a.service)) continue
+      seen.add(id)
+      accounts.push({ id, name: text(a.name).trim() || '未命名', service: a.service, url: a.service === 'aliyun' ? text(a.url).trim() : '', appId: a.service === 'volcengine' ? text(a.appId).trim() : '' })
+    }
+  } else {
+    const aliyun = record(lesson.aliyun)
+    const volcengine = record(lesson.volcengine)
+    if (text(aliyun.url).trim() || hasKey('aliyun')) accounts.push({ id: 'aliyun', name: t(SPEECH_NAMES.aliyun), service: 'aliyun', url: text(aliyun.url).trim(), appId: '' })
+    if (text(volcengine.appId).trim() || hasKey('volcengine')) accounts.push({ id: 'volcengine', name: t(SPEECH_NAMES.volcengine), service: 'volcengine', url: '', appId: text(volcengine.appId).trim() })
+    const spoke = isService(lesson.speak) ? lesson.speak : 'aliyun'
+    const heard = isService(lesson.listen) ? lesson.listen : 'aliyun'
+    speak = spoke === 'aliyun' ? { account: spoke, model: aliyun.speakModel, voice: aliyun.voice } : { account: spoke, model: volcengine.speakResource, voice: volcengine.voice }
+    listen = { account: heard, model: heard === 'aliyun' ? aliyun.listenModel : volcengine.listenResource }
+  }
+  // An account that is gone takes the choice with it; the first there is stands in, with what its service starts with.
+  const chosen = (value: unknown): SpeechAccount | undefined => accounts.find((a) => a.id === text(value)) ?? accounts[0]
+  const speaker = chosen(speak.account)
+  const listener = chosen(listen.account)
+  const kept = (account: SpeechAccount | undefined, said: Record<string, unknown>, field: 'model' | 'voice', fallback: string): string =>
+    account && text(said.account) === account.id && text(said[field]).trim() ? text(said[field]).trim() : fallback
+  return {
+    accounts,
+    speak: speaker
+      ? { account: speaker.id, model: kept(speaker, speak, 'model', SPEECH_DEFAULTS[speaker.service].speak), voice: kept(speaker, speak, 'voice', SPEECH_DEFAULTS[speaker.service].voice) }
+      : { account: '', model: '', voice: '' },
+    listen: listener ? { account: listener.id, model: kept(listener, listen, 'model', SPEECH_DEFAULTS[listener.service].listen) } : { account: '', model: '' },
+  }
+}
+
+/**
+ * Turns whatever is on disk into valid settings, falling back to defaults field by field. `hasSpeechKey`: whether
+ * a key is kept for a speech service, for settings from before the accounts (see `speechOf`).
+ */
+export function normalize(raw: unknown, hasSpeechKey: (account: string) => boolean = () => false): StoredSettings {
   const base = defaultSettings()
   if (typeof raw !== 'object' || raw === null) return base
   const input = raw as Record<string, unknown>
@@ -183,10 +235,6 @@ export function normalize(raw: unknown): StoredSettings {
   const lookupMax = Math.round(Number(lookup.maxResults))
   const sifter = seen.has(text(lookup.siftProfileId)) ? text(lookup.siftProfileId) : ''
   const lesson = (typeof input.lesson === 'object' && input.lesson !== null ? input.lesson : {}) as Record<string, unknown>
-  const aliyun = (typeof lesson.aliyun === 'object' && lesson.aliyun !== null ? lesson.aliyun : {}) as Record<string, unknown>
-  const volcengine = (typeof lesson.volcengine === 'object' && lesson.volcengine !== null ? lesson.volcengine : {}) as Record<string, unknown>
-  const service = (value: unknown, fallback: SpeechService): SpeechService => (SPEECH_SERVICES.includes(value as SpeechService) ? (value as SpeechService) : fallback)
-  const named = (value: unknown, fallback: string): string => text(value).trim() || fallback
   const tokens = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value >= 1000 ? Math.round(value) : null)
   return {
     profiles,
@@ -224,20 +272,7 @@ export function normalize(raw: unknown): StoredSettings {
     },
     lesson: {
       prompt: text(lesson.prompt).trim() ? text(lesson.prompt) : base.lesson.prompt,
-      speak: service(lesson.speak, base.lesson.speak),
-      listen: service(lesson.listen, base.lesson.listen),
-      aliyun: {
-        url: text(aliyun.url).trim(),
-        speakModel: named(aliyun.speakModel, base.lesson.aliyun.speakModel),
-        voice: named(aliyun.voice, base.lesson.aliyun.voice),
-        listenModel: named(aliyun.listenModel, base.lesson.aliyun.listenModel),
-      },
-      volcengine: {
-        appId: text(volcengine.appId).trim(),
-        speakResource: named(volcengine.speakResource, base.lesson.volcengine.speakResource),
-        voice: named(volcengine.voice, base.lesson.volcengine.voice),
-        listenResource: named(volcengine.listenResource, base.lesson.volcengine.listenResource),
-      },
+      ...speechOf(lesson, hasSpeechKey),
       digestDuring: tokens(lesson.digestDuring),
       digestAtRest: tokens(lesson.digestAtRest),
     },
@@ -275,8 +310,15 @@ export function validateDraft(draft: SettingsDraft): string | null {
   if (!draft.pagePrompt?.trim()) return t('用户提示词不能为空。')
   if (!draft.translationPrompt?.trim()) return t('翻译提示词不能为空。')
   if (!draft.lesson?.prompt?.trim()) return t('课堂提示词不能为空。')
-  const speechUrl = draft.lesson.aliyun?.url?.trim() ?? ''
-  if (speechUrl && !/^wss:\/\/[^\s/]+/i.test(speechUrl)) return t('阿里云语音服务的地址要以 wss:// 开头。')
+  const accounts = new Set<string>()
+  for (const a of Array.isArray(draft.lesson.accounts) ? draft.lesson.accounts : []) {
+    const label = a.name?.trim() || t('未命名')
+    if (!a.id?.trim() || accounts.has(a.id)) return t('语音配置“{label}”的标识重复或为空。', { label })
+    accounts.add(a.id)
+    if (!a.name?.trim()) return t('每组语音配置都需要一个名称。')
+    const speechUrl = a.service === 'aliyun' ? (a.url?.trim() ?? '') : ''
+    if (speechUrl && !/^wss:\/\/[^\s/]+/i.test(speechUrl)) return t('阿里云语音服务的地址要以 wss:// 开头。')
+  }
   if (draft.mineru?.service === 'local' && !/^https?:\/\/[^\s/]+/i.test(draft.mineru.url?.trim() ?? '')) return t('本机 MinerU 服务的地址要以 http:// 或 https:// 开头。')
   return null
 }
@@ -296,7 +338,7 @@ export class SettingsStore {
   private read(): StoredSettings {
     if (!existsSync(this.file)) return defaultSettings()
     try {
-      return normalize(JSON.parse(readFileSync(this.file, 'utf8')))
+      return normalize(JSON.parse(readFileSync(this.file, 'utf8')), (account) => this.secrets.get(speechKeyId(account)) !== null)
     } catch {
       return defaultSettings()
     }
@@ -327,7 +369,7 @@ export class SettingsStore {
       searchKeys: { tavily: this.searchKey('tavily') !== null, brave: this.searchKey('brave') !== null },
       mineruKey: this.mineruKey() !== null,
       mineruLocalKey: this.mineruLocalKey() !== null,
-      speechKeys: { aliyun: this.speechKey('aliyun') !== null, volcengine: this.speechKey('volcengine') !== null },
+      speechKeys: Object.fromEntries(this.current.lesson.accounts.map((a) => [a.id, this.speechKey(a.id) !== null])),
       defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, pagePrompt: DEFAULT_PAGE_PROMPT, translationPrompt: DEFAULT_TRANSLATION_PROMPT, lessonPrompt: DEFAULT_LESSON_PROMPT, mineruUrl: DEFAULT_MINERU_URL, mineruHome: defaultMinerUHome(), model: '', effort: DEFAULT_EFFORT },
     }
   }
@@ -350,9 +392,13 @@ export class SettingsStore {
     return this.secrets.get(MINERU_LOCAL_KEY_ID)
   }
 
-  /** The key of a speech service, if one is saved. */
-  speechKey(service: SpeechService): string | null {
-    return this.secrets.get(speechKeyId(service))
+  /** The key of an account with a speech service, if one is saved. */
+  speechKey(account: string): string | null {
+    return this.secrets.get(speechKeyId(account))
+  }
+
+  speechAccount(id: string): SpeechAccount | undefined {
+    return this.current.lesson.accounts.find((a) => a.id === id)
   }
 
   keyOf(id: string): string | null {
@@ -411,10 +457,15 @@ export class SettingsStore {
     else if (typeof draft.mineruKey === 'string') this.secrets.set(MINERU_KEY_ID, draft.mineruKey.trim())
     if (draft.mineruLocalKey === null || draft.mineruLocalKey?.trim() === '') this.secrets.delete(MINERU_LOCAL_KEY_ID)
     else if (typeof draft.mineruLocalKey === 'string') this.secrets.set(MINERU_LOCAL_KEY_ID, draft.mineruLocalKey.trim())
-    for (const service of SPEECH_SERVICES) {
-      const key = draft.speechKeys?.[service]
-      if (key === null || key?.trim() === '') this.secrets.delete(speechKeyId(service))
-      else if (typeof key === 'string') this.secrets.set(speechKeyId(service), key.trim())
+    for (const old of this.current.lesson.accounts) {
+      const now = next.lesson.accounts.find((a) => a.id === old.id)
+      // The key of one service is none of the other's: it goes with the account, and with its change of service.
+      if (!now || now.service !== old.service) this.secrets.delete(speechKeyId(old.id))
+    }
+    for (const account of next.lesson.accounts) {
+      const key = draft.speechKeys?.[account.id]
+      if (key === null || key?.trim() === '') this.secrets.delete(speechKeyId(account.id))
+      else if (typeof key === 'string') this.secrets.set(speechKeyId(account.id), key.trim())
     }
     this.current = next
     this.revision += 1

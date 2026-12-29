@@ -1,13 +1,17 @@
-import type { LessonSettings, SettingsView, SpeechService } from '../../../shared/types'
+import { useRef, useState } from 'react'
+import { SPEECH_DEFAULTS, type LessonSettings, type SettingsView, type SpeechAccount, type SpeechService } from '../../../shared/types'
 import { t } from '../i18n'
+import { followDrag, moved } from '../order'
 import { withParts } from './withParts'
+import { Icon } from './Icon'
 import { KeyInput } from './KeyInput'
 import { Select } from './Select'
 
 /** The names the services go by. */
 const SERVICE_NAMES: Record<SpeechService, string> = { aliyun: '阿里云百炼', volcengine: '火山引擎（豆包语音）' }
 
-type Keys = Partial<Record<SpeechService, string | null>>
+/** What was typed as the key of an account, by its id. Null: the saved key is to be cleared. */
+type Keys = Record<string, string | null | undefined>
 
 /** A size in tokens, as the reader types it. Empty: not set. */
 function TokensField({ label, value, onChange, note }: { label: string; value: number | null; onChange: (value: number | null) => void; note: string }) {
@@ -37,7 +41,10 @@ function TextField({ label, value, onChange, placeholder, note }: { label: strin
   )
 }
 
-/** The part of the settings a spoken lesson goes by: who speaks and listens, the prompt, and when a lesson is condensed. */
+/**
+ * The part of the settings a spoken lesson goes by: the accounts with speech services and their keys, which of
+ * them speaks and which listens, the prompt, and when a lesson is condensed.
+ */
 export function LessonSettingsSection({ view, lesson, onLesson, keys, onKeys }: {
   view: SettingsView
   lesson: LessonSettings
@@ -45,94 +52,199 @@ export function LessonSettingsSection({ view, lesson, onLesson, keys, onKeys }: 
   keys: Keys
   onKeys: (keys: Keys) => void
 }) {
-  const options = (Object.keys(SERVICE_NAMES) as SpeechService[]).map((service) => ({ value: service, label: t(SERVICE_NAMES[service]) }))
-  const used = [...new Set([lesson.speak, lesson.listen])]
-  const keyField = (service: SpeechService) => {
-    const typed = keys[service]
-    const saved = view.speechKeys[service] && typed !== null
-    return (
-      <>
-        <label className="field">
-          <span>{t('{service} 的 API Key', { service: t(SERVICE_NAMES[service]) })}</span>
-          <KeyInput
-            key={`speech-${service}:${view.revision}`}
-            typed={typed ?? undefined}
-            saved={Boolean(saved)}
-            stored={() => window.tutor.revealKey({ speech: service })}
-            onChange={(value) => {
-              const next = { ...keys }
-              if (value === undefined) delete next[service]
-              else next[service] = value
-              onKeys(next)
-            }}
-            placeholder={saved ? t('已保存，留空则不修改') : typed === null ? t('保存后将清除已保存的密钥') : t('只保存在系统的凭据管理器里')}
-          />
-        </label>
-        {saved && (
-          <div className="profile-actions">
-            <button className="link" onClick={() => onKeys({ ...keys, [service]: null })}>
-              {t('清除已保存的密钥')}
-            </button>
-          </div>
-        )}
-      </>
-    )
+  const { accounts } = lesson
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [draggedId, setDraggedId] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  // What a drag goes by is the lesson as it is at each move, not as it was when the row was pressed.
+  const latest = useRef({ lesson, onLesson })
+  latest.current = { lesson, onLesson }
+  const reorder = (id: string, index: number): void => {
+    const { lesson: now, onLesson: tell } = latest.current
+    const next = moved(now.accounts, id, index)
+    if (next !== now.accounts) tell({ ...now, accounts: next })
   }
+  const selected = accounts.find((a) => a.id === selectedId) ?? accounts.find((a) => a.id === lesson.speak.account) ?? accounts[0]
+  const serviceOf = (id: string): SpeechService | undefined => accounts.find((a) => a.id === id)?.service
+  /** What speaks and listens once the accounts are `next`: an account that is gone, or is of another service now, takes its model with it. */
+  const fitted = (next: SpeechAccount[]): Pick<LessonSettings, 'accounts' | 'speak' | 'listen'> => {
+    const of = (id: string): SpeechAccount | undefined => next.find((a) => a.id === id) ?? next[0]
+    const speaker = of(lesson.speak.account)
+    const listener = of(lesson.listen.account)
+    const same = (account: SpeechAccount, id: string): boolean => account.id === id && account.service === serviceOf(id)
+    return {
+      accounts: next,
+      speak: !speaker ? { account: '', model: '', voice: '' } : same(speaker, lesson.speak.account) ? lesson.speak : { account: speaker.id, model: SPEECH_DEFAULTS[speaker.service].speak, voice: SPEECH_DEFAULTS[speaker.service].voice },
+      listen: !listener ? { account: '', model: '' } : same(listener, lesson.listen.account) ? lesson.listen : { account: listener.id, model: SPEECH_DEFAULTS[listener.service].listen },
+    }
+  }
+  const patch = (change: Partial<SpeechAccount>): void => {
+    if (selected) onLesson({ ...lesson, ...fitted(accounts.map((a) => (a.id === selected.id ? { ...a, ...change } : a))) })
+  }
+  const add = (): void => {
+    const id = crypto.randomUUID()
+    onLesson({ ...lesson, ...fitted([...accounts, { id, name: t('配置 {n}', { n: accounts.length + 1 }), service: 'aliyun', url: '', appId: '' }]) })
+    setSelectedId(id)
+  }
+  const remove = (): void => {
+    if (!selected) return
+    const { [selected.id]: _typed, ...rest } = keys
+    onKeys(rest)
+    onLesson({ ...lesson, ...fitted(accounts.filter((a) => a.id !== selected.id)) })
+    setSelectedId(null)
+  }
+  const options = accounts.map((a) => ({ value: a.id, label: a.name || t('未命名') }))
+  const typed = selected ? keys[selected.id] : undefined
+  // A key saved for an account of another service is none of this one's, and goes when this is saved.
+  const saved = Boolean(selected && view.speechKeys[selected.id] && typed !== null && view.lesson.accounts.find((a) => a.id === selected.id)?.service === selected.service)
+  const speaks = serviceOf(lesson.speak.account)
+  const listens = serviceOf(lesson.listen.account)
   return (
     <section className="settings-section">
       <h2>{t('语音课堂')}</h2>
       <p className="muted">
         {t('上课时由正在使用的那组配置和模型主讲，它写的话交给语音服务读出来；你说的话由语音服务转成文字再交给模型。语音服务按用量另外计费。')}
       </p>
-      <div className="field-row">
-        <label className="field">
-          <span>{t('朗读用的服务')}</span>
-          <Select value={lesson.speak} onChange={(value) => onLesson({ ...lesson, speak: value as SpeechService })} options={options} aria-label={t('朗读用的服务')} />
-        </label>
-        <label className="field">
-          <span>{t('听写用的服务')}</span>
-          <Select value={lesson.listen} onChange={(value) => onLesson({ ...lesson, listen: value as SpeechService })} options={options} aria-label={t('听写用的服务')} />
-        </label>
+      <p className="muted">{t('语音服务的账号可以保存多组，朗读和听写各用其中一组。')}</p>
+      <div className="profiles">
+        <div className={draggedId ? 'profile-list dragging' : 'profile-list'} ref={listRef}>
+          {accounts.map((a, index) => (
+            <button
+              key={a.id}
+              data-id={a.id}
+              className={`profile-item${a.id === selected?.id ? ' on' : ''}${a.id === draggedId ? ' dragged' : ''}`}
+              title={accounts.length > 1 ? t('拖动调整顺序（或按 Alt+↑/↓）') : undefined}
+              onClick={() => setSelectedId(a.id)}
+              onPointerDown={(e) =>
+                followDrag(e, a.id, () => listRef.current, {
+                  start: () => {
+                    setDraggedId(a.id)
+                    setSelectedId(a.id)
+                  },
+                  place: (place) => reorder(a.id, place),
+                  stop: () => setDraggedId(null),
+                })
+              }
+              onKeyDown={(e) => {
+                if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
+                e.preventDefault()
+                reorder(a.id, index + (e.key === 'ArrowUp' ? -1 : 1))
+              }}
+            >
+              <span className="profile-name">{a.name || t('未命名')}</span>
+              {a.id === lesson.speak.account && <span className="badge">{t('朗读')}</span>}
+              {a.id === lesson.listen.account && <span className="badge">{t('听写')}</span>}
+            </button>
+          ))}
+          <button className="profile-add" onClick={add}>
+            <Icon name="plus" size={14} />
+            {t('添加配置')}
+          </button>
+        </div>
+
+        <div className="profile-form">
+          {!selected ? (
+            <p className="muted">{t('还没有语音服务的配置。添加一组并填上密钥，才能上课。')}</p>
+          ) : (
+            <>
+              <label className="field">
+                <span>{t('名称')}</span>
+                <input value={selected.name} onChange={(e) => patch({ name: e.target.value })} />
+              </label>
+              <label className="field">
+                <span>{t('语音服务')}</span>
+                <Select
+                  value={selected.service}
+                  onChange={(value) => patch({ service: value as SpeechService, url: '', appId: '' })}
+                  options={(Object.keys(SERVICE_NAMES) as SpeechService[]).map((service) => ({ value: service, label: t(SERVICE_NAMES[service]) }))}
+                  aria-label={t('语音服务')}
+                />
+              </label>
+              <label className="field">
+                <span>{t('API Key')}</span>
+                <KeyInput
+                  key={`speech-${selected.id}:${selected.service}:${view.revision}`}
+                  typed={typed ?? undefined}
+                  saved={saved}
+                  stored={() => window.tutor.revealKey({ speech: selected.id })}
+                  onChange={(value) => {
+                    const { [selected.id]: _old, ...rest } = keys
+                    onKeys(value === undefined ? rest : { ...rest, [selected.id]: value })
+                  }}
+                  placeholder={saved ? t('已保存，留空则不修改') : typed === null ? t('保存后将清除已保存的密钥') : t('只保存在系统的凭据管理器里')}
+                />
+                <small className="muted">
+                  {saved && typed === undefined ? t('已保存。密钥保存在系统凭据管理器里，不会写入设置文件。') : t('密钥保存在系统凭据管理器里，不会写入设置文件。')}
+                </small>
+              </label>
+              {selected.service === 'aliyun' ? (
+                <TextField
+                  label={t('阿里云的服务地址（可不填）')}
+                  value={selected.url}
+                  placeholder="wss://dashscope.aliyuncs.com/api-ws/v1/inference"
+                  onChange={(url) => patch({ url })}
+                  note={t('不填就用通用地址。按业务空间区分地址的账号，填控制台给出的那个 wss:// 地址。')}
+                />
+              ) : (
+                <TextField
+                  label={t('火山引擎的 App ID（新版控制台不用填）')}
+                  value={selected.appId}
+                  onChange={(appId) => patch({ appId })}
+                  note={t('旧版控制台的账号填 App ID，上面的 API Key 一栏填 Access Token。')}
+                />
+              )}
+              <div className="profile-actions">
+                {saved && (
+                  <button className="link" onClick={() => onKeys({ ...keys, [selected.id]: null })}>
+                    {t('清除已保存的密钥')}
+                  </button>
+                )}
+                <button className="link danger" onClick={remove}>
+                  {t('删除这组配置')}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
-      {used.includes('aliyun') && (
+      {speaks && listens && (
         <>
-          {keyField('aliyun')}
-          <TextField
-            label={t('阿里云的服务地址（可不填）')}
-            value={lesson.aliyun.url}
-            placeholder="wss://dashscope.aliyuncs.com/api-ws/v1/inference"
-            onChange={(url) => onLesson({ ...lesson, aliyun: { ...lesson.aliyun, url } })}
-            note={t('不填就用通用地址。按业务空间区分地址的账号，填控制台给出的那个 wss:// 地址。')}
-          />
-          {lesson.speak === 'aliyun' && (
-            <div className="field-row">
-              <TextField label={t('朗读模型')} value={lesson.aliyun.speakModel} onChange={(speakModel) => onLesson({ ...lesson, aliyun: { ...lesson.aliyun, speakModel } })} />
-              <TextField label={t('音色')} value={lesson.aliyun.voice} onChange={(voice) => onLesson({ ...lesson, aliyun: { ...lesson.aliyun, voice } })} note={t('音色要属于所选的朗读模型。')} />
-            </div>
-          )}
-          {lesson.listen === 'aliyun' && (
-            <TextField label={t('听写模型')} value={lesson.aliyun.listenModel} onChange={(listenModel) => onLesson({ ...lesson, aliyun: { ...lesson.aliyun, listenModel } })} />
-          )}
-        </>
-      )}
-      {used.includes('volcengine') && (
-        <>
-          {keyField('volcengine')}
-          <TextField
-            label={t('火山引擎的 App ID（新版控制台不用填）')}
-            value={lesson.volcengine.appId}
-            onChange={(appId) => onLesson({ ...lesson, volcengine: { ...lesson.volcengine, appId } })}
-            note={t('旧版控制台的账号填 App ID，上面的 API Key 一栏填 Access Token。')}
-          />
-          {lesson.speak === 'volcengine' && (
-            <div className="field-row">
-              <TextField label={t('朗读的资源 ID')} value={lesson.volcengine.speakResource} onChange={(speakResource) => onLesson({ ...lesson, volcengine: { ...lesson.volcengine, speakResource } })} />
-              <TextField label={t('音色')} value={lesson.volcengine.voice} onChange={(voice) => onLesson({ ...lesson, volcengine: { ...lesson.volcengine, voice } })} note={t('音色要属于所选的资源。')} />
-            </div>
-          )}
-          {lesson.listen === 'volcengine' && (
-            <TextField label={t('听写的资源 ID')} value={lesson.volcengine.listenResource} onChange={(listenResource) => onLesson({ ...lesson, volcengine: { ...lesson.volcengine, listenResource } })} />
-          )}
+          <div className="field-row">
+            <label className="field">
+              <span>{t('朗读用的配置')}</span>
+              <Select
+                value={lesson.speak.account}
+                onChange={(account) => {
+                  const service = serviceOf(account)
+                  if (service) onLesson({ ...lesson, speak: service === speaks ? { ...lesson.speak, account } : { account, model: SPEECH_DEFAULTS[service].speak, voice: SPEECH_DEFAULTS[service].voice } })
+                }}
+                options={options}
+                aria-label={t('朗读用的配置')}
+              />
+            </label>
+            <label className="field">
+              <span>{t('听写用的配置')}</span>
+              <Select
+                value={lesson.listen.account}
+                onChange={(account) => {
+                  const service = serviceOf(account)
+                  if (service) onLesson({ ...lesson, listen: service === listens ? { ...lesson.listen, account } : { account, model: SPEECH_DEFAULTS[service].listen } })
+                }}
+                options={options}
+                aria-label={t('听写用的配置')}
+              />
+            </label>
+          </div>
+          <div className="field-row">
+            <TextField label={speaks === 'aliyun' ? t('朗读模型') : t('朗读的资源 ID')} value={lesson.speak.model} onChange={(model) => onLesson({ ...lesson, speak: { ...lesson.speak, model } })} />
+            <TextField
+              label={t('音色')}
+              value={lesson.speak.voice}
+              onChange={(voice) => onLesson({ ...lesson, speak: { ...lesson.speak, voice } })}
+              note={speaks === 'aliyun' ? t('音色要属于所选的朗读模型。') : t('音色要属于所选的资源。')}
+            />
+          </div>
+          <TextField label={listens === 'aliyun' ? t('听写模型') : t('听写的资源 ID')} value={lesson.listen.model} onChange={(model) => onLesson({ ...lesson, listen: { ...lesson.listen, model } })} />
         </>
       )}
       <div className="field-row">

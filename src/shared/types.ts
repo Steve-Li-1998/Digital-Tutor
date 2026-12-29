@@ -665,29 +665,40 @@ export const LESSON_PAGE = 0
 export type SpeechService = 'aliyun' | 'volcengine'
 export const SPEECH_SERVICES: readonly SpeechService[] = ['aliyun', 'volcengine']
 
-/** What a spoken lesson goes by. The keys of the services are kept apart, like every key. */
+/**
+ * What each service speaks and listens with unless the reader says otherwise: the models and voices the two
+ * services' documentation led with at the end of 2026. With Volcengine a "model" is the resource the account
+ * is billed by. Names of this kind change often: all of them can be set.
+ */
+export const SPEECH_DEFAULTS: Record<SpeechService, { speak: string; voice: string; listen: string }> = {
+  aliyun: { speak: 'cosyvoice-v3-flash', voice: 'longanyang', listen: 'fun-asr-realtime' },
+  volcengine: { speak: 'seed-tts-2.0', voice: 'zh_female_vv_uranus_bigtts', listen: 'volc.seedasr.sauc.duration' },
+}
+
+/** An account with a speech service: how it is reached. Its key is kept apart, like every key. */
+export interface SpeechAccount {
+  id: string
+  name: string
+  service: SpeechService
+  /** Alibaba Cloud only: where the service is reached. Empty: the address every account has; a workspace has one of its own. */
+  url: string
+  /** Volcengine only, and only for an account of the old console, which names an app beside its key. */
+  appId: string
+}
+
+/** What a spoken lesson goes by. */
 export interface LessonSettings {
   /** The system prompt of a lesson. `{language}` stands for the language to speak in. */
   prompt: string
-  /** The service that reads out, and the one that listens. */
-  speak: SpeechService
-  listen: SpeechService
-  aliyun: {
-    /** Where the service is reached. Empty: the address every account has; a workspace has one of its own. */
-    url: string
-    speakModel: string
-    /** A voice belongs to the model it is used with. */
-    voice: string
-    listenModel: string
-  }
-  volcengine: {
-    /** Only for an account of the old console, which names an app beside its key. */
-    appId: string
-    /** What the account is billed by for speaking; it decides which voices there are. */
-    speakResource: string
-    voice: string
-    listenResource: string
-  }
+  /** The accounts with speech services there are to choose from. */
+  accounts: SpeechAccount[]
+  /**
+   * What reads out: the account (empty: none chosen), the model, and the voice, which belongs to the model.
+   * With Volcengine the model is the resource the account is billed by.
+   */
+  speak: { account: string; model: string; voice: string }
+  /** What listens, in the same way. */
+  listen: { account: string; model: string }
   /**
    * The sizes, in tokens, at which the conversation of a lesson is replaced by a digest: while the lesson goes
    * on, and when it rests or is left. One pair for every model. Null: not set, and no lesson begins until both are.
@@ -705,8 +716,8 @@ export interface SettingsView extends Settings {
   mineruKey: boolean
   /** Whether a key for the reader's own MinerU service is saved. Such a service often needs none. */
   mineruLocalKey: boolean
-  /** Which speech services have a key saved. */
-  speechKeys: Record<SpeechService, boolean>
+  /** Which accounts with speech services have a key saved, by their ids. */
+  speechKeys: Record<string, boolean>
   defaults: { systemPrompt: string; pagePrompt: string; translationPrompt: string; lessonPrompt: string; mineruUrl: string; mineruHome: string; model: string; effort: Effort }
 }
 
@@ -724,7 +735,7 @@ export interface SettingsDraft extends Omit<Settings, 'profiles'> {
   /** The key of the reader's own MinerU service, in the same way. */
   mineruLocalKey?: string | null
   /** The keys of the speech services, in the same way. */
-  speechKeys?: Partial<Record<SpeechService, string | null>>
+  speechKeys?: Record<string, string | null | undefined>
   /**
    * The `revision` of the settings this draft was edited from. When the settings were saved from another
    * window since, the draft is refused instead of undoing that save. Left out: saved whatever happened.
@@ -849,7 +860,7 @@ export interface TutorApi {
   copyText(text: string): Promise<void>
   getSettings(): Promise<SettingsView>
   /** A saved key, for the reader to look at in the settings. Null: none is saved. */
-  revealKey(of: { profile: string } | { search: SearchProvider } | { service: 'mineru' | 'mineru-local' } | { speech: SpeechService }): Promise<string | null>
+  revealKey(of: { profile: string } | { search: SearchProvider } | { service: 'mineru' | 'mineru-local' } | { speech: string }): Promise<string | null>
   saveSettings(draft: SettingsDraft): Promise<ApiResult<SettingsView>>
   /**
    * Signs a profile in to ChatGPT: the browser opens, and this resolves with the account once the reader has

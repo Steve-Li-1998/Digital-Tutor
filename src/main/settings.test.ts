@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { SettingsDraft } from '../shared/types'
+import { SPEECH_DEFAULTS, type SettingsDraft } from '../shared/types'
 import { DEFAULT_LESSON_PROMPT, DEFAULT_PAGE_PROMPT, DEFAULT_SYSTEM_PROMPT, DEFAULT_TRANSLATION_PROMPT, fillPagePrompt, fillSystemPrompt } from './config'
 import { defaultMinerUHome } from './mineruLocal'
 import { SettingsStore, canEmbed, defaultSettings, embedderOf, normalize, sifterOf, translatorOf, validateDraft, type SecretStore } from './settings'
@@ -403,37 +403,87 @@ describe('SettingsStore', () => {
 })
 
 describe('the settings of a lesson', () => {
-  it('start with a prompt, a service for each way and no sizes', () => {
+  const account = { id: 'a1', name: 'Mine', service: 'volcengine' as const, url: '', appId: '' }
+
+  it('start with a prompt, no account with a speech service and no sizes', () => {
     const { lesson } = defaultSettings()
-    expect(lesson).toMatchObject({ prompt: DEFAULT_LESSON_PROMPT, speak: 'aliyun', listen: 'aliyun', digestDuring: null, digestAtRest: null })
+    expect(lesson).toEqual({ prompt: DEFAULT_LESSON_PROMPT, accounts: [], speak: { account: '', model: '', voice: '' }, listen: { account: '', model: '' }, digestDuring: null, digestAtRest: null })
     expect(normalize({}).lesson).toEqual(lesson)
   })
 
   it('keep what was set and fall back field by field', () => {
-    const { lesson } = normalize({ lesson: { prompt: 'MINE', speak: 'volcengine', listen: 'nobody', aliyun: { url: ' wss://ws.example/x ', voice: '' }, volcengine: { appId: ' 12 ' }, digestDuring: 120000.4, digestAtRest: 'many' } })
-    expect(lesson).toMatchObject({ prompt: 'MINE', speak: 'volcengine', listen: 'aliyun', digestDuring: 120000, digestAtRest: null })
-    expect(lesson.aliyun).toEqual({ ...defaultSettings().lesson.aliyun, url: 'wss://ws.example/x' })
-    expect(lesson.volcengine.appId).toBe('12')
+    const { lesson } = normalize({
+      lesson: {
+        prompt: 'MINE',
+        accounts: [{ id: ' a1 ', name: '', service: 'aliyun', url: ' wss://ws.example/x ', appId: '12' }, { id: 'a2', name: 'Volc', service: 'volcengine', url: 'wss://no', appId: ' 12 ' }, { id: 'a2', name: 'Twice', service: 'aliyun' }, { id: 'a3', service: 'nobody' }],
+        speak: { account: 'a2', model: ' my-resource ', voice: '' },
+        listen: { account: 'gone', model: 'its-model' },
+        digestDuring: 120000.4,
+        digestAtRest: 'many',
+      },
+    })
+    expect(lesson).toMatchObject({ prompt: 'MINE', digestDuring: 120000, digestAtRest: null })
+    // An account has the fields of its own service only.
+    expect(lesson.accounts).toEqual([{ id: 'a1', name: '未命名', service: 'aliyun', url: 'wss://ws.example/x', appId: '' }, { id: 'a2', name: 'Volc', service: 'volcengine', url: '', appId: '12' }])
+    expect(lesson.speak).toEqual({ account: 'a2', model: 'my-resource', voice: SPEECH_DEFAULTS.volcengine.voice })
+    // An account that is gone takes its model with it: the first there is stands in, with what its service starts with.
+    expect(lesson.listen).toEqual({ account: 'a1', model: SPEECH_DEFAULTS.aliyun.listen })
   })
 
-  it('are refused without a prompt or with an address that is no wss address', () => {
+  it('make accounts of what was set for each service before there were accounts', () => {
+    const old = { prompt: 'MINE', speak: 'volcengine', listen: 'aliyun', aliyun: { url: '', speakModel: 'a-speak', voice: 'a-voice', listenModel: 'a-listen' }, volcengine: { appId: ' 12 ', speakResource: 'v-speak', voice: 'v-voice', listenResource: 'v-listen' }, digestDuring: 100000, digestAtRest: 50000 }
+    // A service nothing was entered for, with no key kept, becomes no account.
+    const one = normalize({ lesson: old }).lesson
+    expect(one.accounts).toEqual([{ id: 'volcengine', name: '火山引擎（豆包语音）', service: 'volcengine', url: '', appId: '12' }])
+    expect(one.speak).toEqual({ account: 'volcengine', model: 'v-speak', voice: 'v-voice' })
+    expect(one.listen).toEqual({ account: 'volcengine', model: SPEECH_DEFAULTS.volcengine.listen })
+    // With its key kept it does, under the id its key is kept by.
+    const both = normalize({ lesson: old }, (id) => id === 'aliyun').lesson
+    expect(both.accounts.map((a) => a.id)).toEqual(['aliyun', 'volcengine'])
+    expect(both.listen).toEqual({ account: 'aliyun', model: 'a-listen' })
+    expect(both).toMatchObject({ prompt: 'MINE', digestDuring: 100000, digestAtRest: 50000 })
+    expect(normalize({ lesson: { speak: 'aliyun', listen: 'aliyun' } }).lesson.accounts).toEqual([])
+
+    // The store asks its keys, so a key entered before is found again without being entered anew.
+    const file = tmpFile()
+    writeFileSync(file, JSON.stringify({ ...defaultSettings(), lesson: { ...old, volcengine: { ...old.volcengine, appId: '' } } }))
+    const secrets = new MemorySecrets()
+    secrets.set('speech-volcengine', 'sk-old')
+    const store = new SettingsStore(file, secrets)
+    expect(store.get().lesson.accounts.map((a) => a.id)).toEqual(['volcengine'])
+    expect(store.view().speechKeys).toEqual({ volcengine: true })
+    expect(store.speechKey(store.get().lesson.speak.account)).toBe('sk-old')
+  })
+
+  it('are refused without a prompt, with an account without a name, or with an address that is no wss address', () => {
     const lesson = defaultSettings().lesson
+    const aliyun = { ...account, service: 'aliyun' as const }
     expect(validateDraft(draft({ lesson: { ...lesson, prompt: ' ' } }))).toContain('课堂提示词')
-    expect(validateDraft(draft({ lesson: { ...lesson, aliyun: { ...lesson.aliyun, url: 'https://x.example' } } }))).toContain('wss://')
-    expect(validateDraft(draft({ lesson: { ...lesson, aliyun: { ...lesson.aliyun, url: 'wss://x.example/y' } } }))).toBeNull()
+    expect(validateDraft(draft({ lesson: { ...lesson, accounts: [{ ...aliyun, url: 'https://x.example' }] } }))).toContain('wss://')
+    expect(validateDraft(draft({ lesson: { ...lesson, accounts: [{ ...aliyun, url: 'wss://x.example/y' }] } }))).toBeNull()
+    expect(validateDraft(draft({ lesson: { ...lesson, accounts: [{ ...account, name: ' ' }] } }))).toContain('名称')
+    expect(validateDraft(draft({ lesson: { ...lesson, accounts: [account, account] } }))).toContain('Mine')
   })
 
-  it('keep the keys of the speech services with the other keys, and never in the file', () => {
+  it('keep the key of each account with the other keys, never in the file, and no longer than the account', () => {
     const file = tmpFile()
     const secrets = new MemorySecrets()
     const store = new SettingsStore(file, secrets)
-    expect(store.view().speechKeys).toEqual({ aliyun: false, volcengine: false })
-    const saved = store.save(draft({ speechKeys: { aliyun: ' sk-speech ' } }))
-    expect(saved.speechKeys).toEqual({ aliyun: true, volcengine: false })
-    expect(store.speechKey('aliyun')).toBe('sk-speech')
+    expect(store.view().speechKeys).toEqual({})
+    const lesson = { ...defaultSettings().lesson, accounts: [account, { ...account, id: 'a2', name: 'Other' }] }
+    const saved = store.save(draft({ lesson, speechKeys: { a1: ' sk-speech ', a2: 'sk-other', gone: 'sk-nobody' } }))
+    expect(saved.speechKeys).toEqual({ a1: true, a2: true })
+    expect(store.speechKey('a1')).toBe('sk-speech')
+    expect(secrets.get('speech-gone')).toBeNull()
+    expect(saved.lesson.speak.account).toBe('a1')
     expect(readFileSync(file, 'utf8')).not.toContain('sk-speech')
     // Left out of a draft, a key stays; null removes it.
-    expect(store.save(draft()).speechKeys.aliyun).toBe(true)
-    expect(store.save(draft({ speechKeys: { aliyun: null } })).speechKeys.aliyun).toBe(false)
+    expect(store.save(draft({ lesson })).speechKeys.a1).toBe(true)
+    expect(store.save(draft({ lesson, speechKeys: { a1: null } })).speechKeys).toEqual({ a1: false, a2: true })
+    // The key of one service is none of the other's, and a key goes with its account.
+    store.save(draft({ lesson, speechKeys: { a1: 'sk-again' } }))
+    store.save(draft({ lesson: { ...lesson, accounts: [{ ...account, service: 'aliyun' }] } }))
+    expect(secrets.get('speech-a1')).toBeNull()
+    expect(secrets.get('speech-a2')).toBeNull()
   })
 })

@@ -337,6 +337,8 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .settings-foot .error-text { margin: 0 auto 0 0; }
 
 .profiles { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; }
+/* A list of accounts with more of the section below it stands a little apart from that. */
+.settings-section > .profiles:not(:last-child) { margin-bottom: 20px; }
 .profile-list { display: flex; flex-direction: column; gap: 4px; }
 .profile-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: none; text-align: left; }
 .profile-item:hover { background: var(--bg-app); }

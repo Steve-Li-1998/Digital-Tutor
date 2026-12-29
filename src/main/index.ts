@@ -283,26 +283,33 @@ function runConfig(pane: Pane): RunConfig {
 
 /** The service that reads out, as the settings have it now. What it is given is read anew for every sentence. */
 function synthesizer(): Synthesizer {
-  const of = () => settings.get().lesson
-  return of().speak === 'volcengine'
-    ? volcSynthesizer(() => ({ key: settings.speechKey('volcengine') ?? '', appId: of().volcengine.appId }), () => ({ resource: of().volcengine.speakResource, voice: of().volcengine.voice }))
-    : aliyunSynthesizer(() => ({ url: of().aliyun.url, key: settings.speechKey('aliyun') ?? '' }), () => ({ model: of().aliyun.speakModel, voice: of().aliyun.voice }))
+  const of = () => settings.get().lesson.speak
+  const access = () => speechAccess(of().account)
+  return settings.speechAccount(of().account)?.service === 'volcengine'
+    ? volcSynthesizer(access, () => ({ resource: of().model, voice: of().voice }))
+    : aliyunSynthesizer(access, () => ({ model: of().model, voice: of().voice }))
 }
 
 /** The service that listens. */
 function recognizer(): Recognizer {
-  const of = () => settings.get().lesson
-  return of().listen === 'volcengine'
-    ? volcRecognizer(() => ({ key: settings.speechKey('volcengine') ?? '', appId: of().volcengine.appId }), () => of().volcengine.listenResource)
-    : aliyunRecognizer(() => ({ url: of().aliyun.url, key: settings.speechKey('aliyun') ?? '' }), () => of().aliyun.listenModel)
+  const of = () => settings.get().lesson.listen
+  const access = () => speechAccess(of().account)
+  return settings.speechAccount(of().account)?.service === 'volcengine' ? volcRecognizer(access, () => of().model) : aliyunRecognizer(access, () => of().model)
+}
+
+/** How an account with a speech service is reached, as the settings have it now. */
+function speechAccess(id: string): { key: string; url: string; appId: string } {
+  const account = settings.speechAccount(id)
+  return { key: settings.speechKey(id) ?? '', url: account?.url ?? '', appId: account?.appId ?? '' }
 }
 
 /** What stands in the way of a lesson, as far as the settings tell. Null: nothing. */
 function lessonProblem(): string | null {
   const { lesson } = settings.get()
   if (lesson.digestDuring === null || lesson.digestAtRest === null) return t('还没有填写课堂的两个压缩阈值。请先在设置的“语音课堂”里填写。')
-  for (const service of new Set([lesson.speak, lesson.listen])) {
-    if (!settings.speechKey(service)) return t('还没有填写语音服务的密钥。请先在设置的“语音课堂”里填写。')
+  for (const account of new Set([lesson.speak.account, lesson.listen.account])) {
+    if (!settings.speechAccount(account)) return t('还没有语音服务的配置。请先在设置的“语音课堂”里添加。')
+    if (!settings.speechKey(account)) return t('还没有填写语音服务的密钥。请先在设置的“语音课堂”里填写。')
   }
   return null
 }
@@ -938,7 +945,7 @@ function registerIpc(): void {
     if ((of as { service?: unknown } | null)?.service === 'mineru') return settings.mineruKey()
     if ((of as { service?: unknown } | null)?.service === 'mineru-local') return settings.mineruLocalKey()
     const speech = (of as { speech?: unknown } | null)?.speech
-    if (speech === 'aliyun' || speech === 'volcengine') return settings.speechKey(speech)
+    if (typeof speech === 'string') return settings.speechAccount(speech) ? settings.speechKey(speech) : null
     return of?.search === 'tavily' || of?.search === 'brave' ? settings.searchKey(of.search) : null
   })
 
