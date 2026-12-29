@@ -804,11 +804,17 @@ body.resizing .body > :not(.splitter) { pointer-events: none; }
 /* With the reader's laser pointer on, the parts of the board can be pointed at: the one under the mouse says so. */
 .lesson-board.lasering .markdown > *, .lesson-board.lasering li { cursor: pointer; border-radius: 4px; }
 .lesson-board.lasering .markdown > *:hover, .lesson-board.lasering li:hover { box-shadow: 0 0 0 2px rgba(42, 111, 229, 0.3); }
-/* A part that is pointed at: the reader's in blue for a moment, the teacher's in red for a little longer. */
+/* A thin line between two passages; what was written last is lit in amber, with a flash as it comes. */
+.lesson-rule { flex: none; width: 100%; margin: 0; border: 0; border-top: 1px solid var(--border); }
+.lesson-passage { margin: -6px -10px; padding: 6px 10px 6px 7px; border-left: 3px solid transparent; border-radius: 4px; transition: background 400ms ease-out, border-color 400ms ease-out; }
+.lesson-passage.fresh { background: rgba(232, 163, 23, 0.1); border-left-color: rgba(232, 163, 23, 0.85); animation: lesson-fresh 700ms ease-out; }
+@keyframes lesson-fresh { 0%, 30% { background: rgba(232, 163, 23, 0.38); } 100% { background: rgba(232, 163, 23, 0.1); } }
+/* A part that is pointed at: the reader's in blue for a moment, the teacher's in red until they point elsewhere. */
+.lesson-board .markdown > *, .lesson-board li { transition: background 400ms ease-out, box-shadow 400ms ease-out; }
 .pointed-own { border-radius: 4px; animation: lesson-pointed-own 1.3s ease-out; }
-.pointed-teacher { border-radius: 4px; animation: lesson-pointed-teacher 4s ease-out; }
+.pointed-teacher { border-radius: 4px; background: rgba(229, 51, 42, 0.1); box-shadow: 0 0 0 3px rgba(229, 51, 42, 0.4); animation: lesson-pointed-teacher 700ms ease-out; }
 @keyframes lesson-pointed-own { 0% { background: rgba(42, 111, 229, 0.28); box-shadow: 0 0 0 4px rgba(42, 111, 229, 0.5); } 100% { background: rgba(42, 111, 229, 0); box-shadow: 0 0 0 4px rgba(42, 111, 229, 0); } }
-@keyframes lesson-pointed-teacher { 0%, 60% { background: rgba(229, 51, 42, 0.16); box-shadow: 0 0 0 4px rgba(229, 51, 42, 0.45); } 100% { background: rgba(229, 51, 42, 0); box-shadow: 0 0 0 4px rgba(229, 51, 42, 0); } }
+@keyframes lesson-pointed-teacher { 0%, 30% { background: rgba(229, 51, 42, 0.24); box-shadow: 0 0 0 4px rgba(229, 51, 42, 0.6); } 100% { background: rgba(229, 51, 42, 0.1); box-shadow: 0 0 0 3px rgba(229, 51, 42, 0.4); } }
 /* The line between the board and the transcript: thin to look at, taller to take hold of. */
 .lesson-divider { flex: none; height: 9px; margin: -4px 0; position: relative; z-index: 1; cursor: row-resize; }
 .lesson-divider::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: var(--border); }
@@ -817,9 +823,11 @@ body.resizing .body > :not(.splitter) { pointer-events: none; }
 .lesson-said { margin: 0; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lesson-said.reader { align-self: flex-end; max-width: 88%; padding: 6px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .lesson-said.partial { opacity: 0.6; }
-.lesson-typed { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 14px 8px 20px; border-top: 1px solid var(--border); }
+.lesson-typed { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px 8px 20px; border-top: 1px solid var(--border); }
 .lesson-typed input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); outline: none; font-size: 13px; }
 .lesson-typed input:focus { border-color: var(--accent); }
+.lesson-typed .image-strip { flex: 0 0 100%; padding-top: 6px; }
+.lesson-said .image-strip { margin: 4px 0 6px; }
 .lesson-status { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--surface); }
 .lesson-status-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 13px; }
 .lesson-status-text strong { font-weight: 500; }

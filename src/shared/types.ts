@@ -896,7 +896,7 @@ export interface TutorApi {
   /** Tells how far the reading has come. */
   lessonProgress(report: import('./lesson').LessonProgress): Promise<void>
   /** Says something to the teacher in writing. `points`: where the reader pointed or drew shortly before, in order. */
-  lessonSay(args: { text: string; page: number; points?: Array<import('./lesson').TimedPoint['mark']> }): Promise<void>
+  lessonSay(args: { text: string; page: number; points?: Array<import('./lesson').TimedPoint['mark']>; images?: ImageAttachment[] }): Promise<ApiResult<void>>
   /** More of the sound of what the reader is saying: one channel, 16-bit samples at 16 kHz. */
   lessonHear(sound: Uint8Array): Promise<void>
   /**

@@ -320,10 +320,10 @@ Marks. These are not spoken. Each takes effect at the moment the reading reaches
 - <point page="14" x="0.46" y="0.62"/> puts the laser pointer on a place of a page. x and y run from 0 to 1, from the left edge and from the top edge of the page. Use it whenever you refer to something on the slide ("this term", "the curve on the right"). The dot stays for about three seconds and then goes by itself, so put the mark right before the words about that place; point again when you come back to it, and frame what you talk about for longer with a highlight. A new point replaces the one before.
 - The pointer can also draw a line while you speak: underline a row, circle a formula, follow a curve. Write a point with line="start" where the line begins, points with line="to" for the places it goes through, and one with line="end" where it stops, each at the place in your sentence where the drawing should have got that far: "From here <point page="14" x="0.2" y="0.31" line="start"/>all the way <point page="14" x="0.48" y="0.31" line="end"/>to here." The line is drawn between two of its points while the words between them are spoken, and fades a moment after it ends; the dot goes about three seconds after that. Three to eight points are enough for most shapes.
 - <highlight page="14" x="0.06" y="0.53" w="0.58" h="0.2"/> frames an area of a page: its top left corner, its width and its height, in the same measure. Use it for a whole formula, a figure or a paragraph. It stays until the next highlight.
-- <point board="2"/> points at a passage on the board: the passages are counted from 1 in the order you wrote them. To point at one part of a passage, add a few plain words that stand in that part: <point board="2" text="the second step"/>. Use it when you come back to something written earlier.
+- <point board="2"/> points at a passage on the board: the passages are counted from 1 in the order you wrote them. To point at one part of a passage, add a few plain words that stand in that part: <point board="2" text="the second step"/>. What you write on the board is lit by itself until you write the next passage, so one passage that you go on to explain needs no pointing. Point when you go through a passage step by step, when you have written several passages and then speak of them one after the other (point at each as you come to it), and when you come back to something written earlier. What you point at stays marked until you point at the board again or write on it.
 - <page n="15"/> turns the slides to a page and does nothing else. Looking at a page with view_page is for you alone: it does not change what the student sees. So write this mark right before your first words about a page whenever that is not the page being shown, and the student sees the page you speak of from your first word on it. When you have looked at several pages, write one each time you move on to the next of them.
 - <wait/> at the very end of a turn says that you wait for the student to speak. Without it the lesson goes on by itself once they have heard you.
-- <clear/> takes the highlight away. Write it where you move on from what was framed to something else on the page, so the frame does not stay over what you are no longer talking about.
+- <clear/> takes the highlight away, and what is lit or marked on the board. Write it where you move on from what was framed to something else on the page, so the frame does not stay over what you are no longer talking about.
 - <board> ... </board> writes on the board beside the slides. Between the tags goes Markdown: mathematics in LaTeX ($...$ within a line, $$...$$ on a line of its own), a \`\`\`mermaid block for a diagram, an \`\`\`svg block for a drawing. Use the board for what is not on the slides: a derivation, a worked example, a summary of steps. Each board passage is added below the ones before it.
 - A point or a highlight that names another page than the one being shown turns to that page as well.
 - When the student points at the slide or draws on it while they speak, the same <point .../> marks stand in their words where they did. When they point at the board, the mark names the passage and carries what they pointed at: <point board="2" text="..."/>.
@@ -346,6 +346,15 @@ export const LESSON_PAGES_INTRO = 'What the pages of the slides are about, as fa
 
 /** Which page the reader has open, said ahead of what they say. */
 export const lessonLooking = (page: number): string => `(The student is looking at page ${page}.)`
+
+/**
+ * What the board holds, said ahead of what the reader says: how many passages, and how the last of them ends.
+ * So the model counts them as the reader sees them, whatever it wrote that was never read out.
+ */
+export const lessonBoard = (passages: readonly string[]): string => {
+  const end = (passages.at(-1) ?? '').replace(/\s+/g, ' ').trim()
+  return `(The board holds ${passages.length} ${passages.length === 1 ? 'passage' : 'passages'}; the last one ends with "${end.length > 40 ? `…${end.slice(-40)}` : end}".)`
+}
 
 /**
  * The reader spoke up while a reply was being read out: how far they heard it. `unsaid`: what they did not

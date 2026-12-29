@@ -505,6 +505,8 @@ export interface LessonEntry {
   text: string
   /** The marks that came into effect: where the teacher pointed, what went on the board; where the reader pointed. */
   marks: PlacedMark[]
+  /** The pictures the reader put to what they wrote. */
+  images?: import('./types').ImageAttachment[]
 }
 
 /** What the reader's side reports of the reading. */

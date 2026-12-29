@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { LessonEntry, LessonInfo } from '../../../shared/lesson'
 import { t } from '../i18n'
 import type { LessonView } from '../useLesson'
 import { Icon } from './Icon'
+import { ImageStrip, useAttachments } from './ImageStrip'
 import { Markdown } from './Markdown'
 import { selectionToText } from '../quote'
 
@@ -19,7 +20,7 @@ function duration(seconds: number): string {
 }
 
 /** Shows for a moment that a part of the board is pointed at: once more from the start when it is pointed at again. */
-function flash(part: HTMLElement, how: 'pointed-own' | 'pointed-teacher'): void {
+function flash(part: HTMLElement, how: 'pointed-own'): void {
   part.classList.remove(how)
   // Read once, so that the browser takes the class as newly given.
   void part.offsetWidth
@@ -49,6 +50,8 @@ interface BoardPointing {
   onPoint: (passage: number, text: string) => void
   /** Where the teacher points. */
   teacher: LessonView['boardPoint']
+  /** The passages written last. */
+  fresh: number[]
 }
 
 /** The board above, the transcript below, each scrolling by itself, with a line between them that can be dragged. */
@@ -69,9 +72,13 @@ function BoardAndTranscript({ board, entries, partial, live, pointing }: { board
     if (el && live) el.scrollTop = el.scrollHeight
   }, [board.length, live])
 
-  // Where the teacher points on the board is shown in red, and brought into view.
+  // Where the teacher points on the board is shown in red and brought into view, and stays so until they point
+  // elsewhere or it is taken away.
   const teacher = pointing?.teacher ?? null
+  const pointed = useRef<HTMLElement | null>(null)
   useEffect(() => {
+    pointed.current?.classList.remove('pointed-teacher')
+    pointed.current = null
     const el = boardRef.current
     if (!teacher || !el) return
     const passages = [...el.querySelectorAll<HTMLElement>('[data-passage]')]
@@ -84,7 +91,10 @@ function BoardAndTranscript({ board, entries, partial, live, pointing }: { board
     const target = part ?? named
     if (!target) return
     target.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-    flash(target, 'pointed-teacher')
+    // Read once, so that pointing at the same part again shows anew.
+    void target.offsetWidth
+    target.classList.add('pointed-teacher')
+    pointed.current = target
     // Only when it is pointed at anew, not when the board grows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [teacher?.key])
@@ -129,9 +139,12 @@ function BoardAndTranscript({ board, entries, partial, live, pointing }: { board
         ) : (
           // Counted from 1, as they are where one of them is pointed at.
           board.map((passage, i) => (
-            <div key={i} className="lesson-passage" data-passage={i + 1}>
-              <Markdown text={passage} />
-            </div>
+            <Fragment key={i}>
+              {i > 0 && <hr className="lesson-rule" />}
+              <div className={pointing?.fresh.includes(i + 1) ? 'lesson-passage fresh' : 'lesson-passage'} data-passage={i + 1}>
+                <Markdown text={passage} />
+              </div>
+            </Fragment>
           ))
         )}
       </div>
@@ -154,9 +167,10 @@ function BoardAndTranscript({ board, entries, partial, live, pointing }: { board
         }}
       >
         {entries.map((entry) => (
-          <p key={entry.id} className={entry.by === 'reader' ? 'lesson-said reader' : 'lesson-said'}>
+          <div key={entry.id} className={entry.by === 'reader' ? 'lesson-said reader' : 'lesson-said'}>
+            {entry.images && <ImageStrip images={entry.images} />}
             {entry.text}
-          </p>
+          </div>
         ))}
         {partial && <p className="lesson-said reader partial">{partial}</p>}
       </div>
@@ -192,14 +206,18 @@ function statusOf(lesson: LessonView, page: number): { main: string; hint: strin
 /** A line to write to the teacher in, for when speaking is not the thing to do. */
 function Typed({ lesson }: { lesson: LessonView }) {
   const [text, setText] = useState('')
+  const attachments = useAttachments()
+  const empty = !text.trim() && attachments.images.length === 0
   const send = (): void => {
-    const said = text.trim()
-    if (!said || lesson.ending) return
+    if (empty || lesson.ending) return
+    const images = attachments.images
     setText('')
-    void lesson.say(said)
+    attachments.setImages([])
+    void lesson.say(text.trim(), images)
   }
   return (
-    <div className="lesson-typed">
+    <div className="lesson-typed" onDrop={lesson.ending ? undefined : attachments.onDrop} onDragOver={lesson.ending ? undefined : attachments.onDragOver}>
+      <ImageStrip images={attachments.images} onRemove={attachments.remove} />
       <input
         type="text"
         value={text}
@@ -207,6 +225,7 @@ function Typed({ lesson }: { lesson: LessonView }) {
         aria-label={t('打字对老师说')}
         disabled={lesson.ending}
         onChange={(event) => setText(event.target.value)}
+        onPaste={attachments.onPaste}
         onKeyDown={(event) => {
           // Not while a word is being put together from several keys.
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -215,7 +234,7 @@ function Typed({ lesson }: { lesson: LessonView }) {
           }
         }}
       />
-      <button className="icon-btn small" onClick={send} disabled={!text.trim() || lesson.ending} aria-label={t('发送')} title={t('发送')}>
+      <button className="icon-btn small" onClick={send} disabled={empty || lesson.ending} aria-label={t('发送')} title={t('发送')}>
         <Icon name="arrow-up" size={15} />
       </button>
     </div>
@@ -261,7 +280,7 @@ export function LessonPanel({ lesson, page, canBegin }: { lesson: LessonView; pa
     const { main, hint } = statusOf(lesson, page)
     return (
       <div className="lesson">
-        <BoardAndTranscript board={lesson.board} entries={lesson.entries} partial={lesson.partial} live pointing={{ on: lesson.laserOn, onPoint: lesson.pointBoard, teacher: lesson.boardPoint }} />
+        <BoardAndTranscript board={lesson.board} entries={lesson.entries} partial={lesson.partial} live pointing={{ on: lesson.laserOn, onPoint: lesson.pointBoard, teacher: lesson.boardPoint, fresh: lesson.boardFresh }} />
         <Typed lesson={lesson} />
         <div className="lesson-status" role="status">
           <Level level={lesson.muted ? null : lesson.level} />

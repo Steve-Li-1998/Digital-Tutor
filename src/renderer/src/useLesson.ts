@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BoardPointMark, HighlightMark, LessonEntry, LessonEvent, LessonInfo, LessonSentence, LessonState, LinePart, Mark, PointMark, TimedPoint } from '../../shared/lesson'
+import type { ImageAttachment } from '../../shared/types'
 import { DOT_STAYS_MS, Laser } from './laser'
 import { t } from './i18n'
 import { LessonMic, LessonPlayer } from './lessonAudio'
@@ -59,6 +60,8 @@ export interface LessonView {
   teacherPage: number | null
   /** Where on the board the teacher points: a passage, counted from 1 (0: told by the words alone), and words of the part meant. `key` tells one pointing from the next. */
   boardPoint: { passage: number; text?: string; key: number } | null
+  /** The passages of the board written last, counted from 1: lit until something else is written or pointed at. */
+  boardFresh: number[]
   /** The reader points at a part of a passage on the board, which reads `text`. */
   pointBoard(passage: number, text: string): void
   /** The page shown follows the teacher. */
@@ -76,7 +79,7 @@ export interface LessonView {
   begin(resume?: string): Promise<void>
   end(): Promise<void>
   /** Says something to the teacher in writing. Whatever is being read out is broken off, as by speaking. */
-  say(text: string): Promise<void>
+  say(text: string, images?: ImageAttachment[]): Promise<void>
   /** Counts the times the teacher was broken off: what waited on the turn that ended with it is over. */
   broken: number
   remove(id: string): Promise<void>
@@ -123,6 +126,12 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   const [lessons, setLessons] = useState<LessonInfo[]>([])
   const [broken, setBroken] = useState(0)
   const [boardPoint, setBoardPoint] = useState<{ passage: number; text?: string; key: number } | null>(null)
+  const [boardFresh, setBoardFresh] = useState<number[]>([])
+  /** How many passages the board holds, and where in what was heard the last of them was written. */
+  const boardCount = useRef(0)
+  const boardAt = useRef<{ line: string; text: string } | null>(null)
+  /** What has been heard of the message being read. */
+  const heardNow = useRef<{ line: string; text: string } | null>(null)
 
   const player = useRef<LessonPlayer | null>(null)
   const mic = useRef<LessonMic | null>(null)
@@ -176,6 +185,10 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     stroke.current = null
     drawnIn.current = null
     setBoardPoint(null)
+    setBoardFresh([])
+    boardCount.current = 0
+    boardAt.current = null
+    heardNow.current = null
     teacherLaser.clear()
     ownLaser.clear()
     setLaserOnState(false)
@@ -227,6 +240,7 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
         // Worked out now, not when the entries are set: by then the sentence may be counted as done already.
         const text = so.done + sentence.text.slice(0, characters)
         const marks = so.marks
+        heardNow.current = { line: sentence.line, text }
         setEntries((current) => grown(current, sentence.line, text, marks))
       },
       onMark: (sentence: LessonSentence, mark: Mark, next) => {
@@ -235,15 +249,27 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
         so.marks = [...so.marks, { at: so.done.length, mark }]
         if (mark.kind === 'board') {
           setBoard((current) => [...current, mark.markdown])
+          const passage = ++boardCount.current
+          // Written right after the one before, with nothing said between: they are lit together.
+          const now = heardNow.current?.line === sentence.line ? heardNow.current.text : so.done
+          const before = boardAt.current
+          const together = before !== null && before.line === sentence.line && now.startsWith(before.text) && !now.slice(before.text.length).trim()
+          boardAt.current = { line: sentence.line, text: now }
+          setBoardFresh((current) => (together ? [...current, passage] : [passage]))
+          setBoardPoint(null)
           return
         }
         if (mark.kind === 'clear') {
           setHighlight(null)
+          setBoardPoint(null)
+          setBoardFresh([])
           return
         }
         if (mark.kind === 'wait') return
         if (mark.kind === 'board-point') {
           setBoardPoint({ passage: mark.passage, ...(mark.text ? { text: mark.text } : {}), key: performance.now() })
+          // Within what was just written both show; pointing elsewhere leaves it.
+          setBoardFresh((current) => (current.includes(mark.passage) ? current : []))
           return
         }
         teacherAt(mark.page)
@@ -361,7 +387,9 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     }
     setId(result.value.id)
     setEntries(result.value.entries)
-    setBoard(result.value.entries.flatMap((entry) => (entry.by === 'teacher' ? entry.marks.flatMap((placed) => (placed.mark.kind === 'board' ? [placed.mark.markdown] : [])) : [])))
+    const held = result.value.entries.flatMap((entry) => (entry.by === 'teacher' ? entry.marks.flatMap((placed) => (placed.mark.kind === 'board' ? [placed.mark.markdown] : [])) : []))
+    setBoard(held)
+    boardCount.current = held.length
     for (const entry of result.value.entries) if (entry.by === 'teacher') heard.current.set(entry.id, { done: entry.text, marks: entry.marks })
     setFollowing(true)
     setStarting(false)
@@ -424,15 +452,16 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     await window.tutor.lessonEnd()
   }, [stopSound])
 
-  const say = useCallback(async (text: string): Promise<void> => {
-    if (latest.current.id === null || !text.trim()) return
+  const say = useCallback(async (text: string, images: ImageAttachment[] = []): Promise<void> => {
+    if (latest.current.id === null || (!text.trim() && !images.length)) return
     // How far the reading had come is told first: the teacher is told how far they were heard.
     player.current?.cut()
     // Where they pointed or drew shortly before writing belongs to what they write.
     const since = Date.now() - POINT_BEFORE_TYPING_MS
     const made = points.current.filter((point) => point.at >= since).map((point) => point.mark)
     points.current = []
-    await window.tutor.lessonSay({ text, page: latest.current.page, points: made })
+    const result = await window.tutor.lessonSay({ text, page: latest.current.page, points: made, images })
+    if (!result.ok) onProblemRef.current(result.message)
   }, [])
 
   const follow = useCallback((): void => {
@@ -526,6 +555,6 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
 
   return {
     active: id !== null, starting, ending, id, state, speaking, hearing, entries, board, partial, highlight, teacherPage, teacherLaser, ownLaser, laserOn, setLaserOn, pen,
-    following, follow, muted, setMuted, paused, setPaused, level, action, lessons, begin, end, say, broken, boardPoint, pointBoard, remove,
+    following, follow, muted, setMuted, paused, setPaused, level, action, lessons, begin, end, say, broken, boardPoint, boardFresh, pointBoard, remove,
   }
 }

@@ -164,6 +164,43 @@ describe('a lesson', () => {
     expect(lessonEntries(lines).map((e) => e.text)).toEqual(['一二三四五。六七', '这一项是什么', '好的。'])
   })
 
+  it('takes pictures with what the reader writes, or by themselves, and shows them in the transcript again', async () => {
+    const s = setup([() => reply(text('讲完了。<wait/>')), () => reply(text('好。<wait/>')), () => reply(text('看到了。<wait/>'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
+    await s.until(() => s.state() === 'listening' && s.sentences().length === 1)
+    s.hearAll(lesson)
+    const picture = { mediaType: 'image/jpeg' as const, data: 'AAAA' }
+    const entry = await lesson.say({ text: '这是什么', page: 3, images: [picture] })
+    expect(entry).toMatchObject({ by: 'reader', text: '这是什么', images: [picture] })
+    await s.until(() => s.asked.length === 2 && s.state() === 'listening')
+    s.hearAll(lesson)
+    expect(await lesson.say({ text: ' ', page: 3, images: [picture] })).toMatchObject({ by: 'reader', text: '', images: [picture] })
+    await s.until(() => s.asked.length === 3 && s.state() === 'listening')
+    const { lines } = loadLesson(s.path, lesson.id)!
+    expect((lines[2]!.raw as { content: unknown }).content).toEqual([
+      { type: 'text', text: '(The student is looking at page 3.)' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AAAA' } },
+      { type: 'text', text: '这是什么' },
+    ])
+    expect(lessonEntries(lines).filter((e) => e.by === 'reader').map((e) => e.images?.length)).toEqual([1, 1])
+    await expect(lesson.say({ text: '', page: 3, images: [{ mediaType: 'image/bmp' as never, data: 'AAAA' }] })).rejects.toThrow()
+    expect(await lesson.say({ text: '', page: 3 })).toBeNull()
+  })
+
+  it('tells the model what the board holds when the reader speaks: only what was read out of it', async () => {
+    const s = setup([() => reply(text('先写。<board>第一步：$a=1$</board>再写。<board>第二步</board>讲完。<wait/>')), () => reply(text('好。<wait/>')), () => reply(text('好。<wait/>'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
+    await s.until(() => s.state() === 'listening' && s.sentences().length === 3)
+    lesson.progress({ sentence: 1, at: 'started' })
+    lesson.progress({ sentence: 1, at: 'done' })
+    lesson.progress({ sentence: 2, at: 'started' })
+    lesson.progress({ sentence: 2, at: 'cut', heard: 1 })
+    await lesson.say({ text: '等等', page: 3 })
+    await s.until(() => s.asked.length === 2 && s.state() === 'listening')
+    expect(s.asked[1]!.at(-1)).toBe('user: (The student is looking at page 3.) | (The board holds 1 passage; the last one ends with "第一步：$a=1$".) | (The student interrupted you. They heard you only up to "先写。再"; nothing after that was spoken.) | 等等')
+    expect(lessonEntries(loadLesson(s.path, lesson.id)!.lines).map((e) => e.text)).toEqual(['先写。再', '等等', '好。'])
+  })
+
   it('says nothing of an interruption when everything was heard', async () => {
     const s = setup([() => reply(text('讲完了。<wait/>')), () => reply(text('好。<wait/>'))])
     const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
@@ -347,6 +384,20 @@ describe('a lesson', () => {
     expect(s.asked).toHaveLength(3)
     expect(s.asked[2]!.slice(-2)).toEqual([expect.stringContaining('DIGEST OF IT'), expect.stringContaining('Say in one sentence')])
     expect(s.events.filter((e) => e.type === 'problem')).toEqual([])
+  })
+
+  it('says what the board holds when a lesson is taken up again, without what was never read out', async () => {
+    const s = setup([() => reply(text('先写。<board>第一步</board>再写。<board>第二步</board>讲完。<wait/>')), () => reply(text('About steps.')), () => reply(text('接着讲。<wait/>'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 4)
+    await s.until(() => s.state() === 'listening' && s.sentences().length === 3)
+    lesson.progress({ sentence: 1, at: 'started' })
+    lesson.progress({ sentence: 1, at: 'done' })
+    lesson.progress({ sentence: 2, at: 'started' })
+    lesson.progress({ sentence: 2, at: 'cut', heard: 1 })
+    await lesson.end()
+    Lesson.resume(s.path, lesson.id, s.host, s.client, s.synth, s.emit, 5)
+    await s.until(() => s.asked.length === 3)
+    expect(s.asked[2]!.at(-1)).toBe('user: (The board holds 1 passage; the last one ends with "第一步".)\n(The student is back to go on with this lesson. They have page 5 open. Pick up where the lesson was.)')
   })
 
   it('ends with a sentence of what it was about, and can be taken up again', async () => {

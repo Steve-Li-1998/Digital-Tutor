@@ -804,12 +804,18 @@ function registerIpc(): void {
   ipcMain.handle('lessonProgress', (e, report: LessonProgress): void => paneOf(e)?.lesson?.progress(report))
 
   // What the reader types in a lesson is said like anything they say aloud. Where they pointed shortly before
-  // goes with it: there is no telling at which word, so it all stands after what they wrote.
-  ipcMain.handle('lessonSay', async (e, args: { text: string; page: number; points?: Array<TimedPoint['mark']> }): Promise<void> => {
-    const pane = paneOf(e)
-    const points = (Array.isArray(args.points) ? args.points : []).map((mark): TimedPoint => ({ time: 1, mark }))
-    const entry = await pane?.lesson?.say({ text: String(args.text ?? ''), page: Math.max(1, Math.round(Number(args.page)) || 1), duration: 0, points })
-    if (pane && entry) send(pane, 'lesson', { type: 'said', text: entry.text, final: true, entry } satisfies LessonEvent)
+  // goes with it: there is no telling at which word, so it all stands after what they wrote. So do pictures.
+  ipcMain.handle('lessonSay', async (e, args: { text: string; page: number; points?: Array<TimedPoint['mark']>; images?: ImageAttachment[] }): Promise<ApiResult<void>> => {
+    try {
+      const pane = paneOf(e)
+      const points = (Array.isArray(args.points) ? args.points : []).map((mark): TimedPoint => ({ time: 1, mark }))
+      const images = Array.isArray(args.images) ? args.images : []
+      const entry = await pane?.lesson?.say({ text: String(args.text ?? ''), page: Math.max(1, Math.round(Number(args.page)) || 1), duration: 0, points, images })
+      if (pane && entry) send(pane, 'lesson', { type: 'said', text: entry.text, final: true, entry } satisfies LessonEvent)
+      return { ok: true, value: undefined }
+    } catch (error) {
+      return failure(error)
+    }
   })
 
   ipcMain.handle('lessonHear', (e, sound: Uint8Array | null): void => {

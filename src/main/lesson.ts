@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
-import type { CacheSettings, Effort, ReplyUsage, StoreLine } from '../shared/types'
+import type { CacheSettings, Effort, ImageAttachment, ReplyUsage, StoreLine } from '../shared/types'
 import { TTL_MS } from '../shared/cache'
 import { MarkReader, SentenceCutter, characterTimes, readMarks, withPoints, type LessonEntry, type LessonEvent, type LessonProgress, type PlacedMark, type Sentence, type TimedPoint, type TimedWord } from '../shared/lesson'
 import type { Backend, NativeWeb } from './backend'
-import { isStaleThinking, type ToolDefinition } from './claude'
+import { isStaleThinking, questionContent, type ToolDefinition } from './claude'
 import {
   LESSON_BOARD_INTRO, LESSON_DIGEST_CANCELLED, LESSON_DIGEST_INTRO, LESSON_DIGEST_PROMPT, LESSON_GO_ON, LESSON_HEARD, LESSON_PAGES_INTRO, LESSON_SUMMARY_PROMPT, LESSON_TOOL_NOT_RUN, MAX_TOOL_ROUNDS, STOPPED_TOOL,
-  isTimeTag, lessonBegins, lessonInterrupted, lessonLooking, lessonResumes, localZone,
+  isTimeTag, lessonBegins, lessonBoard, lessonInterrupted, lessonLooking, lessonResumes, localZone,
 } from './config'
 import { t } from './i18n'
 import { addLessonLines, loadLesson, saveLesson, setHeard, type LessonLine, type StoredLesson } from './lessonStore'
@@ -54,7 +54,7 @@ export interface LessonHost {
   action(call: Call): { kind: string; detail: string } | null
 }
 
-type Content = Array<{ type: string; text?: string; tool_use_id?: string }>
+type Content = Array<{ type: string; text?: string; tool_use_id?: string; source?: { type?: string; media_type?: string; data?: string } }>
 
 const tokensOf = (usage: ReplyUsage | undefined): number => (usage ? usage.input + usage.cacheRead + usage.cacheWrite5m + usage.cacheWrite1h + usage.output : 0)
 
@@ -64,6 +64,15 @@ function readerText(line: StoreLine): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
   return (content as Content).filter((part) => part.type === 'text' && part.text && !isTimeTag(part.text) && !/^\(.*\)$/s.test(part.text)).map((part) => part.text).join('\n')
+}
+
+/** The pictures the reader put to a message of theirs. */
+function readerImages(line: StoreLine): ImageAttachment[] {
+  const content = (line.raw as { content?: unknown }).content
+  if (!Array.isArray(content)) return []
+  return (content as Content).flatMap((part) =>
+    part.type === 'image' && part.source?.type === 'base64' && part.source.data ? [{ mediaType: part.source.media_type as ImageAttachment['mediaType'], data: part.source.data }] : [],
+  )
 }
 
 /** What the transcript shows of the messages of a lesson: what was said and heard, in order. */
@@ -78,7 +87,8 @@ export function lessonEntries(lines: readonly LessonLine[]): LessonEntry[] {
       if (text.trim() || marks.length) entries.push({ id: line.id, by: 'teacher', text, marks })
     } else if (roleOf(line) === 'user' && !line.meta.step) {
       const said = readMarks(readerText(line))
-      if (said.text.trim()) entries.push({ id: line.id, by: 'reader', text: said.text, marks: said.marks })
+      const images = readerImages(line)
+      if (said.text.trim() || images.length) entries.push({ id: line.id, by: 'reader', text: said.text, marks: said.marks, ...(images.length ? { images } : {}) })
     }
   }
   return entries
@@ -182,7 +192,9 @@ export class Lesson {
     if (!stored) return null
     const lesson = new Lesson(path, stored.lesson, host, client, synth, emit)
     lesson.lines = stored.lines
-    lesson.take([lesson.app(lessonResumes(page))])
+    // What the board holds goes first: the lesson may have ended on a passage that was never read out.
+    const board = boardOf(stored.lines)
+    lesson.take([lesson.app([...(board.length ? [lessonBoard(board)] : []), lessonResumes(page)].join('\n'))])
     return lesson
   }
 
@@ -588,17 +600,22 @@ export class Lesson {
 
   /**
    * What the reader said. `points`: where they pointed while saying it; `duration` and `words` place those in
-   * the words. `page`: the page they have open. Whatever the teacher was doing is broken off.
+   * the words. `page`: the page they have open. `images`: pictures they put to what they wrote, which stand
+   * before it. Whatever the teacher was doing is broken off. Throws on a picture the API does not take.
    */
-  async say(args: { text: string; page: number; duration?: number; words?: TimedWord[]; points?: TimedPoint[] }): Promise<LessonEntry | null> {
+  async say(args: { text: string; page: number; duration?: number; words?: TimedWord[]; points?: TimedPoint[]; images?: ImageAttachment[] }): Promise<LessonEntry | null> {
     const text = args.text.trim()
-    if (!text || this.closed) return null
+    const images = args.images ?? []
+    if ((!text && !images.length) || this.closed) return null
+    const pictures = images.length ? (questionContent('', images) as Content) : []
     await this.interrupt()
     if (this.closed) return null
     const tail = this.brokenOff()
     const said = withPoints(text, args.duration ?? 0, args.words, args.points ?? [])
-    const notes = [lessonLooking(args.page), ...(tail === undefined ? [] : [lessonInterrupted(tail.tail, tail.unsaid)])]
-    const line = this.newLine({ role: 'user', content: [...notes.map((note) => ({ type: 'text', text: note })), { type: 'text', text: said }] })
+    // What stands on the board is what was read out of it: a passage in what was broken off is not there.
+    const board = boardOf(this.lines)
+    const notes = [lessonLooking(args.page), ...(board.length ? [lessonBoard(board)] : []), ...(tail === undefined ? [] : [lessonInterrupted(tail.tail, tail.unsaid)])]
+    const line = this.newLine({ role: 'user', content: [...notes.map((note) => ({ type: 'text', text: note })), ...pictures, ...(said ? [{ type: 'text', text: said }] : [])] })
     this.take([line])
     return lessonEntries([line])[0] ?? null
   }

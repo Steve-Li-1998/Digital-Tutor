@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { LESSON_PAGE } from '../../../shared/types'
 import type { ImageAttachment, NotesChange, PageView, QaView, Question as SentQuestion, ReplyUsage, ReplyView, ToolAction } from '../../../shared/types'
-import { imageFiles, sameImages, toAttachment } from '../images'
-import { ImageStrip } from './ImageStrip'
+import { sameImages } from '../images'
+import { ImageStrip, useAttachments } from './ImageStrip'
 import { Icon } from './Icon'
 import { composeQuestion, copyFormulasAsSource, inlineQuote, parseQuestion, type QuoteItem } from '../quote'
 import { Markdown } from './Markdown'
@@ -439,38 +439,6 @@ function Qa({ page, qa, live, awaitingSummaries, canEdit, onRegenerate, onEditQu
         ))}
     </section>
   )
-}
-
-/**
- * Images attached to a question being written or edited: paste or drop adds
- * them, and each can be removed again before sending.
- */
-function useAttachments(initial: ImageAttachment[] = []) {
-  const [images, setImages] = useState<ImageAttachment[]>(initial)
-  const add = async (files: File[]): Promise<void> => {
-    const added = await Promise.all(files.map(toAttachment))
-    setImages((current) => [...current, ...added].slice(0, 10))
-  }
-  return {
-    images,
-    setImages,
-    remove: (index: number): void => setImages((current) => current.filter((_, i) => i !== index)),
-    onPaste: (event: React.ClipboardEvent): void => {
-      const files = imageFiles(event.clipboardData)
-      if (files.length === 0) return
-      event.preventDefault()
-      void add(files)
-    },
-    onDrop: (event: React.DragEvent): void => {
-      const files = imageFiles(event.dataTransfer)
-      if (files.length === 0) return
-      event.preventDefault()
-      void add(files)
-    },
-    onDragOver: (event: React.DragEvent): void => {
-      if (Array.from(event.dataTransfer.types).includes('Files')) event.preventDefault()
-    },
-  }
 }
 
 /** A question the reader asked, with edit, copy and delete under it. */
