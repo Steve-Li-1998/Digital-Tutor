@@ -26,7 +26,7 @@ Download the app from [Releases](https://github.com/Steve-Li-1998/Digital-Tutor/
 
 On first start, enter the API you use and its key in the settings, and you are ready. To use a ChatGPT subscription, choose “OpenAI (ChatGPT subscription)” as the API type and sign in there: no key is needed, and a free ChatGPT account cannot be used this way.
 
-A spoken lesson also needs the key of a speech service (Alibaba Cloud Model Studio or Volcengine) and two sizes at which a lesson is condensed, all entered under “Spoken lesson” in the settings. The lesson is still taught by the text model you chose: the speech service only reads aloud and listens, and bills its own use separately.
+A spoken lesson also needs an account with a speech service (Alibaba Cloud Model Studio or Volcengine) and two sizes at which a lesson is condensed, all entered under “Spoken lesson” in the settings. Accounts are kept in a list like the API profiles: add one, choose its service and enter its key. Several can be saved, also several of the same service. Below the list you choose which account reads aloud and which listens (they may be two different ones), and with them the model and the voice. The lesson is still taught by the text model you chose: the speech service only reads aloud and listens, and bills its own use separately.
 
 ## Where your data is kept
 
