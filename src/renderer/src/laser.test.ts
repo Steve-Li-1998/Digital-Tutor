@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LINE_FADES_MS, LINE_STAYS_MS, Laser, PULSE_MS, TAIL_MS } from './laser'
+import { DOT_GOES_MS, DOT_STAYS_MS, LINE_FADES_MS, LINE_STAYS_MS, Laser, PULSE_MS, TAIL_MS } from './laser'
 
 describe('a laser pointer', () => {
   it('is nowhere until it is put somewhere, and is there at once on a page it was not on', () => {
@@ -104,5 +104,34 @@ describe('a laser pointer', () => {
     const teacher = new Laser()
     teacher.to(3, 0.5, 0.5, 0)
     expect(teacher.at(0).dot!.size).toBe(1)
+  })
+
+  it('goes by itself a while after it was put somewhere, or after its line was ended', () => {
+    const laser = new Laser(false, DOT_STAYS_MS)
+    laser.to(3, 0.2, 0.2, 0)
+    laser.to(3, 0.6, 0.2, 1000, { over: 200 })
+    expect(laser.at(1200).dot).toMatchObject({ x: 0.6 })
+    // Counted from where it arrived, and drawn again until then.
+    expect(laser.at(1200 + DOT_STAYS_MS - DOT_GOES_MS)).toMatchObject({ dot: { x: 0.6, size: 1 }, live: true })
+    expect(laser.at(1200 + DOT_STAYS_MS - DOT_GOES_MS / 2).dot!.size).toBeCloseTo(0.5)
+    expect(laser.at(1200 + DOT_STAYS_MS)).toMatchObject({ dot: null, live: false })
+    // Put in the same place once more it is there again, and goes as before; put there again meanwhile, it stays on.
+    laser.to(3, 0.6, 0.2, 5000)
+    expect(laser.at(5000).dot).toMatchObject({ x: 0.6, y: 0.2, size: 1 })
+    laser.to(3, 0.6, 0.2, 7000)
+    expect(laser.at(5000 + DOT_STAYS_MS).dot).toMatchObject({ x: 0.6, size: 1 })
+    expect(laser.at(7000 + DOT_STAYS_MS).dot).toBeNull()
+    // While it draws a line it stays, however long; the end of the line says when it goes.
+    laser.to(3, 0.2, 0.5, 10_000)
+    laser.down()
+    laser.to(3, 0.8, 0.5, 10_000, { over: 500, draw: true })
+    expect(laser.at(10_000 + 10 * DOT_STAYS_MS).dot).toMatchObject({ x: 0.8 })
+    laser.lift(50_000)
+    expect(laser.at(50_000 + DOT_STAYS_MS - DOT_GOES_MS).dot).toMatchObject({ x: 0.8, size: 1 })
+    expect(laser.at(50_000 + DOT_STAYS_MS).dot).toBeNull()
+    // The reader's own stays where it is.
+    const own = new Laser(true)
+    own.to(3, 0.5, 0.5, 0)
+    expect(own.at(10 * DOT_STAYS_MS)).toMatchObject({ dot: { x: 0.5 }, live: false })
   })
 })

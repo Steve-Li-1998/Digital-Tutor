@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BoardPointMark, HighlightMark, LessonEntry, LessonEvent, LessonInfo, LessonSentence, LessonState, LinePart, Mark, PointMark, TimedPoint } from '../../shared/lesson'
-import { Laser } from './laser'
+import { DOT_STAYS_MS, Laser } from './laser'
 import { t } from './i18n'
 import { LessonMic, LessonPlayer } from './lessonAudio'
 
@@ -106,7 +106,7 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   const [board, setBoard] = useState<string[]>([])
   const [partial, setPartial] = useState('')
   const [laserOn, setLaserOnState] = useState(false)
-  const teacherLaser = useRef(new Laser()).current
+  const teacherLaser = useRef(new Laser(false, DOT_STAYS_MS)).current
   // The reader's dot is small while it only follows the mouse, which is for their eyes alone.
   const ownLaser = useRef(new Laser(true)).current
   /** The message the line the teacher is drawing belongs to: it ends with that message. */

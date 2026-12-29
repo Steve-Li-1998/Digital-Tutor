@@ -13,6 +13,10 @@ export const LINE_STAYS_MS = 900
 export const LINE_FADES_MS = 700
 /** How long the dot stays larger after it was pressed. */
 export const PULSE_MS = 380
+/** How long the teacher's dot stays where it was put, or where its line ended, before it goes by itself. */
+export const DOT_STAYS_MS = 3000
+/** How long it takes to go: it shrinks to nothing over the end of that time. */
+export const DOT_GOES_MS = 300
 /** How large the dot is while it only follows, against its size while it draws; and how much larger a press makes it. */
 const RESTING = 0.5
 const PULSE = 1.1
@@ -63,9 +67,14 @@ export class Laser {
   private moved = 0
   private readonly watchers = new Set<() => void>()
   private pulsed = -Infinity
+  /** When the dot goes by itself. Null: it stays, as while it draws a line. */
+  private leaves: number | null = null
 
-  /** `small`: the dot is small as long as it draws no line, and grows for a moment when it is pressed. */
-  constructor(private readonly small = false) {}
+  /**
+   * `small`: the dot is small as long as it draws no line, and grows for a moment when it is pressed.
+   * `staysFor`: the dot goes by itself that long after it was put somewhere or its line was ended. Null: it stays.
+   */
+  constructor(private readonly small = false, private readonly staysFor: number | null = null) {}
 
   /** The dot was pressed: it is larger for a moment. */
   pulse(now: number): void {
@@ -112,10 +121,13 @@ export class Laser {
       this.y = y
       this.shown = true
       if (draw) this.line = ++this.lines
+      this.leaves = draw || this.staysFor === null ? null : now + this.staysFor
       this.tell()
       return
     }
     if (draw && this.line === null) this.line = ++this.lines
+    // Counted from where it arrives. While it draws it stays: the end of its line says when it goes.
+    this.leaves = this.line !== null || this.staysFor === null ? null : now + Math.max(0, over) + this.staysFor
     this.glide = { fromX: this.x, fromY: this.y, toX: x, toY: y, start: now, duration: Math.max(0, over), draw }
     this.moved = now
     this.tell()
@@ -124,6 +136,7 @@ export class Laser {
   /** Begins a line where the dot is. */
   down(): void {
     if (this.line === null) this.line = ++this.lines
+    this.leaves = null
   }
 
   /** The line that is being drawn is finished: it fades in a while. What the dot was on its way to, it reaches first. */
@@ -132,6 +145,7 @@ export class Laser {
     this.settle(now, true)
     this.finished.set(this.line, now)
     this.line = null
+    if (this.staysFor !== null) this.leaves = now + this.staysFor
     this.tell()
   }
 
@@ -142,6 +156,7 @@ export class Laser {
     this.line = null
     this.glide = null
     this.shown = false
+    this.leaves = null
     this.page = null
     this.tell()
   }
@@ -151,6 +166,7 @@ export class Laser {
     this.lift(now)
     this.settle(now, true)
     this.shown = false
+    this.leaves = null
     this.tell()
   }
 
@@ -185,7 +201,13 @@ export class Laser {
     // A line that is being drawn stays as it is: only what moves or fades asks to be drawn again.
     const fading = this.pieces.some((piece) => piece.line === null || this.finished.has(piece.line))
     const pulse = Math.max(0, 1 - (now - this.pulsed) / PULSE_MS)
-    const size = (this.small && this.line === null ? RESTING : 1) + PULSE * pulse
-    return { page: this.page, dot: this.shown ? { x: this.x, y: this.y, size } : null, pieces, live: this.glide !== null || fading || (this.shown && pulse > 0) }
+    if (this.shown && this.leaves !== null && now >= this.leaves) {
+      this.shown = false
+      this.leaves = null
+    }
+    const going = this.shown && this.leaves !== null ? Math.min(1, (this.leaves - now) / DOT_GOES_MS) : 1
+    const size = ((this.small && this.line === null ? RESTING : 1) + PULSE * pulse) * going
+    // A dot that is to go is drawn again until it has gone.
+    return { page: this.page, dot: this.shown ? { x: this.x, y: this.y, size } : null, pieces, live: this.glide !== null || fading || (this.shown && (pulse > 0 || this.leaves !== null)) }
   }
 }
