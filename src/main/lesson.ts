@@ -6,7 +6,7 @@ import { MarkReader, SentenceCutter, characterTimes, readMarks, withPoints, type
 import type { Backend, NativeWeb } from './backend'
 import type { ToolDefinition } from './claude'
 import {
-  LESSON_BOARD_INTRO, LESSON_DIGEST_INTRO, LESSON_DIGEST_PROMPT, LESSON_GO_ON, LESSON_HEARD, LESSON_PAGES_INTRO, LESSON_SUMMARY_PROMPT, MAX_TOOL_ROUNDS, STOPPED_TOOL,
+  LESSON_BOARD_INTRO, LESSON_DIGEST_CANCELLED, LESSON_DIGEST_INTRO, LESSON_DIGEST_PROMPT, LESSON_GO_ON, LESSON_HEARD, LESSON_PAGES_INTRO, LESSON_SUMMARY_PROMPT, LESSON_TOOL_NOT_RUN, MAX_TOOL_ROUNDS, STOPPED_TOOL,
   isTimeTag, lessonBegins, lessonInterrupted, lessonLooking, lessonResumes, localZone,
 } from './config'
 import { t } from './i18n'
@@ -137,6 +137,8 @@ export class Lesson {
   private readonly waiters = new Set<() => void>()
   /** How many tokens the last request held. */
   private tokens = 0
+  /** When the last request was sent, which the cache is counted from. Null: none in this run of the app. */
+  private lastSent: number | null = null
   private since = Date.now()
   private rest: ReturnType<typeof setTimeout> | null = null
   private voiceFailed = false
@@ -219,7 +221,9 @@ export class Lesson {
     const { model, effort, cache } = this.host.model()
     const sending = this.chain(tail)
     const { native, tools } = this.host.offered(this.client, sending)
-    const sent = this.host.now().toISOString()
+    const now = this.host.now()
+    const sent = now.toISOString()
+    this.lastSent = now.getTime()
     const turn = await this.client.send({
       model, effort, cache, chain: this.host.stamped(sending, sent), tools, native, dropStaleThinking: false, signal,
       // One for the whole lesson, so that a plan that keeps its cache by it finds the lesson again.
@@ -280,10 +284,10 @@ export class Lesson {
       // Nothing said, or turn after turn with nothing looked at: asking again would bring the same.
       if (end.waits || !end.spoke || idle >= IDLE_TURNS || signal.aborted || this.closed) return
       this.keep()
-      await this.caughtUp(signal)
+      const rested = await this.heardOut(signal)
       if (signal.aborted) return
       // Long enough by now: the model writes down where the lesson stands, and goes on from that.
-      const fresh = this.tokens >= this.host.limits().during && (await this.digest(signal))
+      const fresh = rested || (this.tokens >= this.host.limits().during && (await this.digest(signal)))
       if (signal.aborted) return
       this.pending.push(this.app(fresh ? LESSON_GO_ON : LESSON_HEARD))
     }
@@ -317,9 +321,16 @@ export class Lesson {
       if (turn.calls.length === 0 && !turn.paused) return { waits: reading.waits, spoke: reading.length > 0, looked: round > 0 }
       line.meta.step = true
       if (turn.calls.length === 0) continue
-      // The page after this one is only looked at once the reader has nearly heard this one out.
-      await this.caughtUp(signal)
+      // The page after this one is only looked at once the reader has nearly heard this one out. Where the
+      // lesson is brought down to a digest before that, the calls are not run: the model is told so, writes
+      // it into the digest, and asks again once it goes on. A digest that did not come leaves the calls
+      // answered that way all the same, so the model is told of that as well.
+      const rested = await this.heardOut(signal, () => this.closeCalls(LESSON_TOOL_NOT_RUN))
       if (signal.aborted) throw new Stopped(null)
+      if (rested !== null) {
+        this.pending.push(this.app(rested ? LESSON_GO_ON : LESSON_DIGEST_CANCELLED))
+        continue
+      }
       const over = round >= MAX_TOOL_ROUNDS * 20
       for (const call of turn.calls) {
         const action = this.host.action(call)
@@ -343,13 +354,13 @@ export class Lesson {
   }
 
   /** Every tool call of the messages not kept yet has its result: one left open is answered as stopped. */
-  private closeCalls(): void {
+  private closeCalls(why: string = STOPPED_TOOL): void {
     const last = this.pending.at(-1)
     if (!last || roleOf(last) !== 'assistant') return
     const calls = readReply(this.client.api, last.raw).calls
     if (!calls.length) return
     last.meta.step = true
-    const results = calls.map((call) => ({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: STOPPED_TOOL }))
+    const results = calls.map((call) => ({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: why }))
     this.pending.push(this.step({ role: 'user', content: results }))
   }
 
@@ -459,6 +470,35 @@ export class Lesson {
     }
   }
 
+  /**
+   * Waits for the reader to have nearly heard what was said, before the teacher is asked to go on. Where that
+   * takes until the cache is about to run out, as it does when the reading is paused and left, a lesson that
+   * is long enough is brought down to a digest meanwhile, like one that stands still with nothing being read.
+   * `before`: what has to be done to the conversation ahead of the digest. Returns whether there is a new
+   * digest; null when none was tried.
+   */
+  private async heardOut(signal: AbortSignal, before?: () => void): Promise<boolean | null> {
+    const after = this.restAfter()
+    if (after === null) {
+      await this.caughtUp(signal)
+      return null
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), after)
+      timer.unref?.()
+    })
+    const first = await Promise.race([this.caughtUp(signal).then(() => 'heard' as const), late])
+    clearTimeout(timer)
+    if (first === 'heard' || signal.aborted) return null
+    before?.()
+    const fresh = await this.digest(signal)
+    // What the window shows is the reading again, not the writing of the digest.
+    if (!signal.aborted && !this.closed) this.emit({ type: 'state', state: 'thinking' })
+    await this.caughtUp(signal)
+    return fresh
+  }
+
   /** Resolves once every sentence given out so far is heard, but for the one being read. */
   private async caughtUp(signal: AbortSignal): Promise<void> {
     await this.voice
@@ -507,19 +547,24 @@ export class Lesson {
     this.started = this.done = this.sentences
   }
 
-  /** How far the reader heard the teacher, for the note their words begin with. Undefined: to the end. */
-  private brokenOff(): string | null | undefined {
+  /**
+   * How far the reader heard the teacher, for the note their words begin with. Undefined: to the end. `tail`:
+   * the last of what they heard, null when they heard nothing. `unsaid`: what they did not hear of replies a
+   * digest stands for by now, which the model no longer has before it and the digest counts as said.
+   */
+  private brokenOff(): { tail: string | null; unsaid?: string } | undefined {
     const unheard = [...this.heardOf].filter(([line]) => this.lines.some((l) => l.id === line && l.heard !== undefined))
     this.heardOf.clear()
     this.lengthOf.clear()
     if (!unheard.length) return undefined
+    const { digest, digestUpto = 0 } = this.lesson
+    const spoken = (id: string): string => readMarks(replyOf(this.lines.find((l) => l.id === id)!).text).text
+    const gone = unheard.filter(([id]) => digest !== undefined && this.lines.findIndex((l) => l.id === id) < digestUpto)
+    const unsaid = gone.map(([id, heard]) => spoken(id).slice(Math.max(0, heard)).trim()).filter(Boolean).join('\n')
     // The last reply of which anything was heard says where the reader stopped hearing.
-    for (const [id, heard] of unheard.reverse()) {
-      if (heard <= 0) continue
-      const line = this.lines.find((l) => l.id === id)!
-      return readMarks(replyOf(line).text).text.slice(Math.max(0, heard - 40), heard).trim()
-    }
-    return null
+    const last = unheard.reverse().find(([, heard]) => heard > 0)
+    const tail = last ? spoken(last[0]).slice(Math.max(0, last[1] - 40), last[1]).trim() : null
+    return unsaid ? { tail, unsaid } : { tail }
   }
 
   /**
@@ -533,7 +578,7 @@ export class Lesson {
     if (this.closed) return null
     const tail = this.brokenOff()
     const said = withPoints(text, args.duration ?? 0, args.words, args.points ?? [])
-    const notes = [lessonLooking(args.page), ...(tail === undefined ? [] : [lessonInterrupted(tail)])]
+    const notes = [lessonLooking(args.page), ...(tail === undefined ? [] : [lessonInterrupted(tail.tail, tail.unsaid)])]
     const line = this.newLine({ role: 'user', content: [...notes.map((note) => ({ type: 'text', text: note })), { type: 'text', text: said }] })
     this.take([line])
     return lessonEntries([line])[0] ?? null
@@ -576,9 +621,8 @@ export class Lesson {
   private restLater(): void {
     if (this.rest) clearTimeout(this.rest)
     this.rest = null
-    const { cache } = this.host.model()
-    const ttl = TTL_MS[cache.ttl]
-    if (!cache.enabled || ttl < 30 * 60_000 || this.tokens < this.host.limits().atRest) return
+    const after = this.restAfter()
+    if (after === null) return
     this.rest = setTimeout(() => {
       this.rest = null
       if (this.busy || this.closed) return
@@ -587,8 +631,22 @@ export class Lesson {
         this.busy = false
         if (!this.closed) this.emit({ type: 'state', state: 'listening' })
       })
-    }, ttl - 5 * 60_000)
+    }, after)
     this.rest.unref?.()
+  }
+
+  /**
+   * How long from now a lesson standing still is brought down to a digest, in time for its cache. The cache
+   * is counted from when the last request was sent, which is no later than the API counts it from, and the
+   * digest is asked for five minutes before it runs out: at once where that is past already. Null: it is
+   * not brought down, also where the cache has run out, since the digest would then cost what it is to save.
+   */
+  private restAfter(): number | null {
+    const { cache } = this.host.model()
+    const ttl = TTL_MS[cache.ttl]
+    if (!cache.enabled || ttl < 30 * 60_000 || this.tokens < this.host.limits().atRest || this.lastSent === null) return null
+    const left = this.lastSent + ttl - this.host.now().getTime()
+    return left <= 0 ? null : Math.max(0, left - 5 * 60_000)
   }
 
   /** The lesson stops where it is, with nothing more asked of the model: its window is gone. */

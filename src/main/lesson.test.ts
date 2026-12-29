@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LessonEvent, LessonSentence } from '../shared/lesson'
 import type { StoreLine } from '../shared/types'
 import type { Backend, SendArgs, Turn } from './backend'
@@ -215,6 +215,118 @@ describe('a lesson', () => {
     // The messages are still there for the transcript.
     expect(lessonEntries(stored.lines).map((e) => e.text)).toEqual(['第一页。', '第二页。'])
     expect(boardOf(stored.lines)).toEqual(['B2'])
+  })
+
+  describe('left standing with a turn not heard out', () => {
+    afterEach(() => void vi.useRealTimers())
+
+    /** A lesson whose first turn waits for nothing, read to the middle of its first sentence and left there. */
+    async function paused(script: Parameters<typeof setup>[0], takes = 0) {
+      vi.useFakeTimers()
+      const s = setup(script, { during: 1e9, atRest: 500 })
+      s.host.model = () => ({ profile: 'p', model: 'm', effort: null, cache: { enabled: true, ttl: '1h' } })
+      s.host.now = () => new Date()
+      s.tokens.next = 600
+      const until = async (test: () => boolean): Promise<void> => {
+        for (let i = 0; i < 500 && !test(); i++) await vi.advanceTimersByTimeAsync(1)
+        if (!test()) throw new Error('waited in vain')
+      }
+      const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)
+      // The first reply takes this many minutes to come.
+      await vi.advanceTimersByTimeAsync(takes * 60_000)
+      await until(() => s.sentences().length === 2)
+      lesson.progress({ sentence: 1, at: 'started' })
+      return { ...s, lesson, until }
+    }
+
+    it('is brought down to a digest in time for the cache, and goes on from it once the reader has heard the turn', async () => {
+      const s = await paused([() => reply(text('一二三四五。六七八九十。')), () => reply(text('DIGEST OF IT')), () => reply(text('接着讲。<wait/>'))])
+      await vi.advanceTimersByTimeAsync(54 * 60_000)
+      expect(s.asked).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(60_000)
+      await s.until(() => s.asked.length === 2 && s.state() === 'thinking')
+      expect(s.asked[1]!.at(-1)).toContain('about to be replaced by a digest')
+      // Nothing is asked until the reader is back and has heard the turn.
+      await vi.advanceTimersByTimeAsync(3 * 60 * 60_000)
+      expect(s.asked).toHaveLength(2)
+      s.hearAll(s.lesson)
+      await s.until(() => s.asked.length === 3 && s.state() === 'listening')
+      expect(s.asked[2]).toEqual([
+        'system: SYSTEM',
+        'user: (The lesson so far, in a digest you wrote yourself. The messages it stands for are no longer here.)\n\nDIGEST OF IT',
+        'user: (Go on with the lesson from where it stands. Look at the page again first if you need it.)',
+      ])
+      expect(s.events.filter((e) => e.type === 'problem')).toEqual([])
+    })
+
+    /** A reply that takes this long to come. */
+    const slow = (minutes: number, raw: unknown) => (): Promise<unknown> => new Promise((resolve) => setTimeout(() => resolve(raw), minutes * 60_000))
+
+    it('counts the cache from when the request was sent, not from when the reply had come', async () => {
+      const s = await paused([slow(10, reply(text('一二三四五。六七八九十。'))), () => reply(text('DIGEST OF IT'))], 10)
+      // Sent 10 minutes ago: the digest is due 55 minutes after that.
+      await vi.advanceTimersByTimeAsync(44 * 60_000)
+      expect(s.asked).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(60_000)
+      await s.until(() => s.asked.length === 2)
+    })
+
+    it('asks for the digest at once when a reply came with less than five minutes of the cache left, and not at all once it has run out', async () => {
+      const late = await paused([slow(57, reply(text('一二三四五。六七八九十。'))), () => reply(text('DIGEST OF IT'))], 57)
+      await late.until(() => late.asked.length === 2)
+      vi.useRealTimers()
+      const gone = await paused([slow(61, reply(text('一二三四五。六七八九十。')))], 61)
+      await vi.advanceTimersByTimeAsync(3 * 60 * 60_000)
+      expect(gone.asked).toHaveLength(1)
+      expect(gone.events.filter((e) => e.type === 'problem')).toEqual([])
+    })
+
+    it('tells the model what was never spoken when the reader speaks up after that digest', async () => {
+      const s = await paused([() => reply(text('一二三四五。六七八九十。')), () => reply(text('DIGEST OF IT')), () => reply(text('好的。<wait/>'))])
+      await vi.advanceTimersByTimeAsync(55 * 60_000)
+      await s.until(() => s.asked.length === 2 && s.state() === 'thinking')
+      s.lesson.progress({ sentence: 1, at: 'cut', heard: 3 })
+      await s.lesson.say({ text: '等一下', page: 1 })
+      await s.until(() => s.asked.length === 3 && s.state() === 'listening')
+      expect(s.asked[2]!.slice(1)).toEqual([
+        expect.stringContaining('DIGEST OF IT'),
+        'user: (The student is looking at page 1.) | (The student interrupted you. The digest counts all of what you last said as said, but they heard it only up to "一二三". This part was never spoken: "四五。六七八九十。") | 等一下',
+      ])
+      expect(loadLesson(s.path, s.lesson.id)!.lines[1]!.heard).toBe(3)
+    })
+
+    it('does not run a call the teacher made after speaking, and tells it so for the digest', async () => {
+      const s = await paused([() => reply(text('一二三四五。六七八九十。'), view('c1', 2)), () => reply(text('DIGEST OF IT')), () => reply(view('c2', 2)), () => reply(text('第二页。<wait/>'))])
+      await vi.advanceTimersByTimeAsync(55 * 60_000)
+      await s.until(() => s.asked.length === 2 && s.state() === 'thinking')
+      expect(s.asked[1]!.slice(-3)).toEqual([
+        'assistant: 一二三四五。六七八九十。 | [tool_use]',
+        'user: [result Not run: the conversation of this lesson is about to be replaced by a digest. Call the tool again afterwards if you still need it.]',
+        expect.stringContaining('about to be replaced by a digest'),
+      ])
+      expect(s.events.filter((e) => e.type === 'action')).toEqual([])
+      s.hearAll(s.lesson)
+      await s.until(() => s.asked.length === 4)
+      expect(s.asked[2]!.slice(1)).toEqual([expect.stringContaining('DIGEST OF IT'), 'user: (Go on with the lesson from where it stands. Look at the page again first if you need it.)'])
+      // Asked again, the call is run.
+      expect(s.asked[3]!.at(-1)).toBe('user: [result PAGE 2]')
+      expect(s.events.filter((e) => e.type === 'problem')).toEqual([])
+    })
+
+    it('tells the teacher when the digest did not come after its call was answered that way', async () => {
+      const s = await paused([() => reply(text('一二三四五。六七八九十。'), view('c1', 2)), () => Promise.reject(new Error('offline')), () => reply(text('好。<wait/>'))])
+      await vi.advanceTimersByTimeAsync(55 * 60_000)
+      await s.until(() => s.asked.length === 2 && s.state() === 'thinking')
+      s.hearAll(s.lesson)
+      await s.until(() => s.asked.length === 3 && s.state() === 'listening')
+      // The conversation is whole, the request for the digest is not in it.
+      expect(s.asked[2]!.slice(1)).toEqual([
+        expect.stringContaining('user: (The lesson begins.'),
+        'assistant: 一二三四五。六七八九十。 | [tool_use]',
+        'user: [result Not run: the conversation of this lesson is about to be replaced by a digest. Call the tool again afterwards if you still need it.]',
+        'user: (The digest was cancelled: the conversation stays as it is. Call the tool again if you still need it, and go on with the lesson.)',
+      ])
+    })
   })
 
   it('waits for a digest being written when the lesson is ended, and does not write it again', async () => {

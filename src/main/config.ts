@@ -221,6 +221,12 @@ export const NOTES_CLOSED = 'The notes cannot be changed while the slides are be
 /** The result of a tool the reader's stop left without one. */
 export const STOPPED_TOOL = 'The reader stopped the answer; this tool did not finish.'
 
+/** What a tool call of a lesson is answered with when the lesson is brought down to a digest before it was run. */
+export const LESSON_TOOL_NOT_RUN = 'Not run: the conversation of this lesson is about to be replaced by a digest. Call the tool again afterwards if you still need it.'
+
+/** Goes on with a lesson whose digest did not come after a tool call was answered with that. */
+export const LESSON_DIGEST_CANCELLED = '(The digest was cancelled: the conversation stays as it is. Call the tool again if you still need it, and go on with the lesson.)'
+
 export function isTimeTag(text: string): boolean {
   return TIME_TAG.test(text)
 }
@@ -341,11 +347,16 @@ export const LESSON_PAGES_INTRO = 'What the pages of the slides are about, as fa
 /** Which page the reader has open, said ahead of what they say. */
 export const lessonLooking = (page: number): string => `(The student is looking at page ${page}.)`
 
-/** The reader spoke up while a reply was being read out: how far they heard it. */
-export const lessonInterrupted = (tail: string | null): string =>
-  tail === null
-    ? '(The student spoke up before any of what you last wrote was spoken.)'
-    : `(The student interrupted you. They heard you only up to "${tail}"; nothing after that was spoken.)`
+/**
+ * The reader spoke up while a reply was being read out: how far they heard it. `unsaid`: what they did not
+ * hear, given when a digest has taken the place of that reply, so that the model has it nowhere else.
+ */
+export const lessonInterrupted = (tail: string | null, unsaid?: string): string =>
+  unsaid
+    ? `(The student interrupted you. The digest counts all of what you last said as said, but ${tail === null ? 'none of it was spoken' : `they heard it only up to "${tail}"`}. This part was never spoken: "${unsaid}")`
+    : tail === null
+      ? '(The student spoke up before any of what you last wrote was spoken.)'
+      : `(The student interrupted you. They heard you only up to "${tail}"; nothing after that was spoken.)`
 
 /** Asks for the digest a lesson goes on from once the conversation has grown long. */
 export const LESSON_DIGEST_PROMPT = `(Not from the student. The conversation of this lesson has grown long and is about to be replaced by a digest that you write now, for yourself to go on from. Write it as plain text, no marks, nothing meant to be spoken. Put in it: which pages were taught and what was said about each, in the order it happened; what the student asked and what you answered; what they seemed to find hard or already knew; anything you promised to come back to; exactly where the lesson stands now and what comes next. Be specific rather than short: what is not in the digest is lost.)`
