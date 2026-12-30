@@ -403,7 +403,7 @@ describe('SettingsStore', () => {
 })
 
 describe('the settings of a lesson', () => {
-  const account = { id: 'a1', name: 'Mine', service: 'volcengine' as const, url: '', appId: '' }
+  const account = { id: 'a1', name: 'Mine', service: 'volcengine' as const, url: '', appId: '', region: '' }
 
   it('start with a prompt, no account with a speech service and no sizes', () => {
     const { lesson } = defaultSettings()
@@ -424,7 +424,7 @@ describe('the settings of a lesson', () => {
     })
     expect(lesson).toMatchObject({ prompt: 'MINE', digestDuring: 120000, digestAtRest: null })
     // An account has the fields of its own service only.
-    expect(lesson.accounts).toEqual([{ id: 'a1', name: '未命名', service: 'aliyun', url: 'wss://ws.example/x', appId: '' }, { id: 'a2', name: 'Volc', service: 'volcengine', url: '', appId: '12' }])
+    expect(lesson.accounts).toEqual([{ id: 'a1', name: '未命名', service: 'aliyun', url: 'wss://ws.example/x', appId: '', region: '' }, { id: 'a2', name: 'Volc', service: 'volcengine', url: '', appId: '12', region: '' }])
     expect(lesson.speak).toEqual({ account: 'a2', model: 'my-resource', voice: SPEECH_DEFAULTS.volcengine.voice })
     // An account that is gone takes its model with it: the first there is stands in, with what its service starts with.
     expect(lesson.listen).toEqual({ account: 'a1', model: SPEECH_DEFAULTS.aliyun.listen })
@@ -434,7 +434,7 @@ describe('the settings of a lesson', () => {
     const old = { prompt: 'MINE', speak: 'volcengine', listen: 'aliyun', aliyun: { url: '', speakModel: 'a-speak', voice: 'a-voice', listenModel: 'a-listen' }, volcengine: { appId: ' 12 ', speakResource: 'v-speak', voice: 'v-voice', listenResource: 'v-listen' }, digestDuring: 100000, digestAtRest: 50000 }
     // A service nothing was entered for, with no key kept, becomes no account.
     const one = normalize({ lesson: old }).lesson
-    expect(one.accounts).toEqual([{ id: 'volcengine', name: '火山引擎（豆包语音）', service: 'volcengine', url: '', appId: '12' }])
+    expect(one.accounts).toEqual([{ id: 'volcengine', name: '火山引擎（豆包语音）', service: 'volcengine', url: '', appId: '12', region: '' }])
     expect(one.speak).toEqual({ account: 'volcengine', model: 'v-speak', voice: 'v-voice' })
     expect(one.listen).toEqual({ account: 'volcengine', model: SPEECH_DEFAULTS.volcengine.listen })
     // With its key kept it does, under the id its key is kept by.
@@ -463,6 +463,31 @@ describe('the settings of a lesson', () => {
     expect(validateDraft(draft({ lesson: { ...lesson, accounts: [{ ...aliyun, url: 'wss://x.example/y' }] } }))).toBeNull()
     expect(validateDraft(draft({ lesson: { ...lesson, accounts: [{ ...account, name: ' ' }] } }))).toContain('名称')
     expect(validateDraft(draft({ lesson: { ...lesson, accounts: [account, account] } }))).toContain('Mine')
+  })
+
+  it('give an account of the later services the fields of its own service, and take an https address only', () => {
+    const { lesson } = normalize({
+      lesson: {
+        accounts: [
+          { id: 'e', name: 'Eleven', service: 'elevenlabs', url: ' https://api.eu.residency.elevenlabs.io ', appId: '1', region: 'eastus' },
+          { id: 'z', name: 'Azure', service: 'azure', url: 'https://no', region: ' westeurope ' },
+          { id: 'm', name: 'Mini', service: 'minimax', url: '', region: 'x' },
+        ],
+        speak: { account: 'z', model: 'left over', voice: '' },
+        listen: { account: 'z', model: '' },
+      },
+    })
+    expect(lesson.accounts).toEqual([
+      { id: 'e', name: 'Eleven', service: 'elevenlabs', url: 'https://api.eu.residency.elevenlabs.io', appId: '', region: '' },
+      { id: 'z', name: 'Azure', service: 'azure', url: '', appId: '', region: 'westeurope' },
+      { id: 'm', name: 'Mini', service: 'minimax', url: '', appId: '', region: '' },
+    ])
+    expect(lesson.speak.voice).toBe(SPEECH_DEFAULTS.azure.voice)
+    expect(lesson.listen.model).toBe('zh-CN')
+    const mine = defaultSettings().lesson
+    const eleven = { ...account, service: 'elevenlabs' as const }
+    expect(validateDraft(draft({ lesson: { ...mine, accounts: [{ ...eleven, url: 'wss://x.example' }] } }))).toContain('https://')
+    expect(validateDraft(draft({ lesson: { ...mine, accounts: [{ ...eleven, service: 'minimax', url: 'https://api.minimax.io' }] } }))).toBeNull()
   })
 
   it('keep the key of each account with the other keys, never in the file, and no longer than the account', () => {

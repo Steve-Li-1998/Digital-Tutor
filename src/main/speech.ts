@@ -77,3 +77,59 @@ export interface Sock {
 }
 export type Socket = new (url: string, options: { headers: Record<string, string> }) => Sock
 export const nodeSocket = (): Socket => WebSocket as unknown as Socket
+
+/** Pieces of sound as one. */
+export function joined(chunks: readonly Uint8Array[]): Uint8Array {
+  const whole = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0))
+  let at = 0
+  for (const chunk of chunks) {
+    whole.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return whole
+}
+
+/** Sound of one channel in 16-bit samples as a WAV file: for a service that takes files only. */
+export function wavOf(pcm: Uint8Array, rate: number): Uint8Array {
+  const head = Buffer.alloc(44)
+  head.write('RIFF', 0, 'latin1')
+  head.writeUInt32LE(36 + pcm.byteLength, 4)
+  head.write('WAVEfmt ', 8, 'latin1')
+  head.writeUInt32LE(16, 16)
+  head.writeUInt16LE(1, 20)
+  head.writeUInt16LE(1, 22)
+  head.writeUInt32LE(rate, 24)
+  head.writeUInt32LE(rate * 2, 28)
+  head.writeUInt16LE(2, 32)
+  head.writeUInt16LE(16, 34)
+  head.write('data', 36, 'latin1')
+  head.writeUInt32LE(pcm.byteLength, 40)
+  return joined([head, pcm])
+}
+
+/** The samples of a sound that may have come as a WAV file though bare samples were asked for. */
+export function samplesOf(sound: Uint8Array): Uint8Array {
+  const text = (at: number): string => String.fromCharCode(...sound.subarray(at, at + 4))
+  if (sound.byteLength < 12 || text(0) !== 'RIFF' || text(8) !== 'WAVE') return sound
+  const view = new DataView(sound.buffer, sound.byteOffset, sound.byteLength)
+  for (let at = 12; at + 8 <= sound.byteLength; ) {
+    const size = view.getUint32(at + 4, true)
+    if (text(at) === 'data') return sound.subarray(at + 8, Math.min(sound.byteLength, at + 8 + size))
+    at += 8 + size + (size & 1)
+  }
+  return sound
+}
+
+/** What a service said went wrong, from an answer that is not the one hoped for. */
+export async function refusal(response: Response): Promise<string> {
+  const body = (await response.text().catch(() => '')).trim()
+  let said = ''
+  try {
+    const parsed = JSON.parse(body) as { detail?: unknown; error?: unknown; message?: unknown; base_resp?: { status_msg?: unknown } }
+    const inner = (value: unknown): string => (typeof value === 'string' ? value : typeof value === 'object' && value !== null && typeof (value as { message?: unknown }).message === 'string' ? (value as { message: string }).message : '')
+    said = inner(parsed.detail) || inner(parsed.error) || inner(parsed.message) || inner(parsed.base_resp?.status_msg)
+  } catch {
+    // Not JSON: what came stands as it is.
+  }
+  return `${response.status} ${said || body.slice(0, 300)}`.trim()
+}

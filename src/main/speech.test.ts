@@ -1,8 +1,11 @@
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { durationOf, type Socket } from './speech'
+import { durationOf, samplesOf, wavOf, type Socket } from './speech'
 import { aliyunRecognizer, aliyunSynthesizer, aliyunWords } from './speechAliyun'
 import { readVolcFrame, volcFrame, volcRecognizer, volcSynthesizer, volcWords } from './speechVolc'
+import { elevenRecognizer, elevenSynthesizer, elevenWords } from './speechElevenLabs'
+import { minimaxRecognizer, minimaxSynthesizer, minimaxWords } from './speechMinimax'
+import { azureLanguages, azureRecognizer, azureSynthesizer, azureWords, type AzureHearing } from './speechAzure'
 
 /** A socket that is not one: what is sent to it is handed to `answer`, which says what comes back. */
 function fakeSocket(answer: (sent: string | Uint8Array, socket: FakeSocket) => void, made: FakeSocket[] = []) {
@@ -214,5 +217,220 @@ describe('Volcengine', () => {
     const listening = volcRecognizer(() => ({ key: 'KEY', appId: '' }), () => 'r', socket).listen(() => {})
     await new Promise((resolve) => setTimeout(resolve, 5))
     await expect(listening.end()).rejects.toThrow('火山引擎语音服务：45000151')
+  })
+})
+
+describe('Sound as a file', () => {
+  it('is given a head that says what it is, and is found again under one', () => {
+    const wav = Buffer.from(wavOf(new Uint8Array([1, 2, 3, 4]), 16000))
+    expect(wav.byteLength).toBe(48)
+    expect(wav.toString('latin1', 0, 4) + wav.toString('latin1', 8, 16) + wav.toString('latin1', 36, 40)).toBe('RIFFWAVEfmt data')
+    expect([wav.readUInt16LE(20), wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt32LE(28), wav.readUInt16LE(34), wav.readUInt32LE(40)]).toEqual([1, 1, 16000, 32000, 16, 4])
+    expect([...samplesOf(new Uint8Array(wav))]).toEqual([1, 2, 3, 4])
+    expect([...samplesOf(new Uint8Array([5, 6, 7]))]).toEqual([5, 6, 7])
+  })
+})
+
+const none = new AbortController().signal
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+describe('ElevenLabs', () => {
+  it('speaks a sentence in one request and reads the sound and when each character is heard', async () => {
+    const seen: Array<{ url: string; init: RequestInit }> = []
+    const fetcher = (async (url: string, init: RequestInit) => {
+      seen.push({ url, init })
+      return json({
+        audio_base64: Buffer.from(new Uint8Array(4800)).toString('base64'),
+        alignment: { characters: ['你', ' ', '好'], character_start_times_seconds: [0, 0.05, 0.06], character_end_times_seconds: [0.05, 0.06, 0.1] },
+      })
+    }) as unknown as typeof fetch
+    const spoken = await elevenSynthesizer(() => ({ key: 'KEY', url: '' }), () => ({ model: 'eleven_flash_v2_5', voice: 'voice/1' }), fetcher).speak('你 好', none)
+    expect(spoken.rate).toBe(24000)
+    expect(durationOf(spoken)).toBe(100)
+    expect(spoken.words).toEqual([{ text: '你', start: 0, end: 50 }, { text: '好', start: 60, end: 100 }])
+    expect(seen[0]!.url).toBe('https://api.elevenlabs.io/v1/text-to-speech/voice%2F1/with-timestamps?output_format=pcm_24000')
+    expect(seen[0]!.init.headers).toMatchObject({ 'xi-api-key': 'KEY' })
+    expect(JSON.parse(seen[0]!.init.body as string)).toEqual({ text: '你 好', model_id: 'eleven_flash_v2_5' })
+    expect(elevenWords(null)).toEqual([])
+  })
+
+  it('goes to the address of the account, and tells what the service says when it refuses', async () => {
+    let asked = ''
+    const refuse = (async (url: string) => {
+      asked = url
+      return json({ detail: { status: 'invalid_api_key', message: 'Invalid API key' } }, 401)
+    }) as unknown as typeof fetch
+    const synthesizer = elevenSynthesizer(() => ({ key: 'KEY', url: 'https://api.eu.residency.elevenlabs.io/' }), () => ({ model: '', voice: 'v' }), refuse)
+    await expect(synthesizer.speak('a', none)).rejects.toThrow('ElevenLabs 语音服务：401 Invalid API key')
+    expect(asked.startsWith('https://api.eu.residency.elevenlabs.io/v1/text-to-speech/v/')).toBe(true)
+    await expect(elevenSynthesizer(() => ({ key: '', url: '' }), () => ({ model: '', voice: 'v' }), refuse).speak('a', none)).rejects.toThrow('API Key')
+  })
+
+  it('listens: sends the sound once the session has begun, commits when the reader stops, and gives the words', async () => {
+    const made: FakeSocket[] = []
+    const socket = fakeSocket((sent, s) => {
+      const message = JSON.parse(sent as string) as { commit: boolean }
+      if (!message.commit) s.give(JSON.stringify({ message_type: 'partial_transcript', text: 'hello' }))
+      else {
+        s.give(JSON.stringify({ message_type: 'committed_transcript', text: 'Hello there.' }))
+        s.give(JSON.stringify({ message_type: 'committed_transcript_with_timestamps', text: 'Hello there.', words: [{ text: 'Hello', start: 0.1, end: 0.4, type: 'word' }, { text: ' ', start: 0.4, end: 0.5, type: 'spacing' }, { text: 'there.', start: 0.5, end: 0.9, type: 'word' }] }))
+      }
+    }, made)
+    const partial: string[] = []
+    const listening = elevenRecognizer(() => ({ key: 'KEY', url: '' }), () => 'scribe_v2_realtime', socket).listen((text) => partial.push(text))
+    // Sound that comes before the session has begun waits for it.
+    listening.send(new Uint8Array([1, 2]))
+    expect(made[0]!.sent).toEqual([])
+    made[0]!.give(JSON.stringify({ message_type: 'session_started', session_id: 's' }))
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const heard = await listening.end()
+    expect(heard).toEqual({ text: 'Hello there.', words: [{ text: 'Hello', start: 100, end: 400 }, { text: 'there.', start: 500, end: 900 }] })
+    expect(partial).toEqual(['hello', 'Hello there.'])
+    expect(made[0]!.url).toBe('wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_16000&commit_strategy=manual&include_timestamps=true')
+    expect(made[0]!.options.headers).toEqual({ 'xi-api-key': 'KEY' })
+    const sent = made[0]!.sent.map((message) => JSON.parse(message as string) as { message_type: string; audio_base_64: string; commit: boolean; sample_rate: number })
+    expect(sent.map((message) => message.commit)).toEqual([false, true])
+    expect(sent[0]).toEqual({ message_type: 'input_audio_chunk', audio_base_64: Buffer.from([1, 2]).toString('base64'), commit: false, sample_rate: 16000 })
+    expect(made[0]!.readyState).toBe(3)
+  })
+
+  it('takes it for nothing said when the service found nothing to understand, and tells of an error', async () => {
+    const quiet: FakeSocket[] = []
+    const silent = elevenRecognizer(() => ({ key: 'KEY', url: '' }), () => '', fakeSocket((_sent, s) => s.give(JSON.stringify({ message_type: 'insufficient_audio_activity', error: 'too little' })), quiet)).listen(() => {})
+    quiet[0]!.give(JSON.stringify({ message_type: 'session_started' }))
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(await silent.end()).toEqual({ text: '' })
+    const bad: FakeSocket[] = []
+    const failing = elevenRecognizer(() => ({ key: 'KEY', url: '' }), () => '', fakeSocket(() => {}, bad)).listen(() => {})
+    bad[0]!.give(JSON.stringify({ message_type: 'auth_error', error: 'You must be authenticated' }))
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await expect(failing.end()).rejects.toThrow('ElevenLabs 语音服务：You must be authenticated')
+  })
+})
+
+describe('MiniMax', () => {
+  it('speaks a sentence in one request, reads the sound from its hexadecimal, and fetches the words', async () => {
+    const seen: Array<{ url: string; init?: RequestInit }> = []
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      seen.push({ url, init })
+      if (url === 'https://files.example/sub.json') return json([{ text: '你好。', time_begin: 0, time_end: 100, timestamped_words: [{ word: '你', time_begin: 0, time_end: 40 }, { word: '好', time_begin: 40, time_end: 100 }] }])
+      return json({ data: { audio: Buffer.from(new Uint8Array(4800)).toString('hex'), status: 2, subtitle_file: 'https://files.example/sub.json' }, base_resp: { status_code: 0, status_msg: 'success' } })
+    }) as unknown as typeof fetch
+    const spoken = await minimaxSynthesizer(() => ({ key: 'KEY', url: '' }), () => ({ model: 'speech-2.8-turbo', voice: 'male-qn-qingse' }), fetcher).speak('你好。', none)
+    expect(durationOf(spoken)).toBe(100)
+    expect(spoken.words).toEqual([{ text: '你', start: 0, end: 40 }, { text: '好', start: 40, end: 100 }])
+    expect(seen[0]!.url).toBe('https://api.minimax.cn/v1/t2a_v2')
+    expect(seen[0]!.init!.headers).toMatchObject({ Authorization: 'Bearer KEY' })
+    expect(JSON.parse(seen[0]!.init!.body as string)).toMatchObject({ model: 'speech-2.8-turbo', text: '你好。', stream: false, voice_setting: { voice_id: 'male-qn-qingse' }, audio_setting: { sample_rate: 24000, format: 'pcm', channel: 1 }, subtitle_enable: true, subtitle_type: 'word' })
+  })
+
+  it('speaks without the words when their file cannot be had, and tells of a refusal that comes as an answer', async () => {
+    const noFile = (async (url: string) => (url.endsWith('t2a_v2') ? json({ data: { audio: '0000', subtitle_file: 'https://files.example/gone' }, base_resp: { status_code: 0 } }) : new Response('gone', { status: 404 }))) as unknown as typeof fetch
+    const spoken = await minimaxSynthesizer(() => ({ key: 'KEY', url: 'https://api.minimax.io' }), () => ({ model: 'm', voice: 'v' }), noFile).speak('a', none)
+    expect(spoken.words).toBeUndefined()
+    expect(spoken.pcm.byteLength).toBe(2)
+    const refuse = (async () => json({ data: null, base_resp: { status_code: 1004, status_msg: 'login fail' } })) as unknown as typeof fetch
+    await expect(minimaxSynthesizer(() => ({ key: 'KEY', url: '' }), () => ({ model: 'm', voice: 'v' }), refuse).speak('a', none)).rejects.toThrow('MiniMax 语音服务：1004 login fail')
+    // A passage that has no words of its own stands as one.
+    expect(minimaxWords([{ text: '一句。', time_begin: 5, time_end: 9 }])).toEqual([{ text: '一句。', start: 5, end: 9 }])
+    expect(minimaxWords('nothing')).toEqual([])
+  })
+
+  it('listens by keeping the sound until the reader stops and sending it as one file', async () => {
+    let sent: { url: string; init: RequestInit } | null = null
+    const fetcher = (async (url: string, init: RequestInit) => {
+      sent = { url, init }
+      return json({ text: ' 你好 ', duration: 1 })
+    }) as unknown as typeof fetch
+    const recognizer = minimaxRecognizer(() => ({ key: 'KEY', url: '' }), () => 'asr-1.0', fetcher)
+    const listening = recognizer.listen(() => {})
+    listening.send(new Uint8Array(3200))
+    listening.send(new Uint8Array(3200))
+    expect(await listening.end()).toEqual({ text: '你好' })
+    expect(sent!.url).toBe('https://api.minimax.cn/v1/speech_to_text')
+    const form = sent!.init.body as FormData
+    expect(form.get('model')).toBe('asr-1.0')
+    const file = form.get('file') as File
+    expect([file.name, file.type, file.size]).toEqual(['speech.wav', 'audio/wav', 6444])
+    // Next to nothing is not sent at all.
+    sent = null
+    const short = recognizer.listen(() => {})
+    short.send(new Uint8Array(100))
+    expect(await short.end()).toEqual({ text: '' })
+    expect(sent).toBeNull()
+  })
+})
+
+describe('Azure', () => {
+  it('speaks over a connection it keeps, and counts the words in milliseconds', async () => {
+    const opened: Array<{ region: string; voice: string; closed: boolean }> = []
+    const open = (access: { region: string }, voice: string) => {
+      const mine = { region: access.region, voice, closed: false }
+      opened.push(mine)
+      return {
+        speak: async (text: string) => {
+          if (text === 'bad') throw new Error('voice not found')
+          return { audio: new Uint8Array(4800).buffer, words: [{ text: '你好', offset: 500_000, duration: 300_000 }] }
+        },
+        close: () => void (mine.closed = true),
+      }
+    }
+    let voice = 'zh-CN-XiaoxiaoNeural'
+    const synthesizer = azureSynthesizer(() => ({ key: 'KEY', region: 'eastus' }), () => voice, open)
+    const spoken = await synthesizer.speak('你好', none)
+    expect(spoken.rate).toBe(24000)
+    expect(spoken.words).toEqual([{ text: '你好', start: 50, end: 80 }])
+    await synthesizer.speak('再来', none)
+    expect(opened.length).toBe(1)
+    // Another voice is another connection, and so is one that failed.
+    voice = 'de-DE-KatjaNeural'
+    await synthesizer.speak('Hallo', none)
+    expect(opened.map((o) => [o.voice, o.closed])).toEqual([['zh-CN-XiaoxiaoNeural', true], ['de-DE-KatjaNeural', false]])
+    await expect(synthesizer.speak('bad', none)).rejects.toThrow('Azure 语音服务：voice not found')
+    expect(opened[1]!.closed).toBe(true)
+    await expect(azureSynthesizer(() => ({ key: 'KEY', region: ' ' }), () => voice, open).speak('a', none)).rejects.toThrow('区域')
+  })
+
+  it('reads the languages to listen for and the words of a passage', () => {
+    expect(azureLanguages(' zh-CN， en-US,de-DE , en-US fr-FR;ja-JP ')).toEqual(['zh-CN', 'en-US', 'de-DE', 'fr-FR'])
+    expect(azureLanguages(' ')).toEqual(['zh-CN'])
+    expect(azureWords(JSON.stringify({ NBest: [{ Words: [{ Word: 'hello', Offset: 1_000_000, Duration: 2_000_000 }, { Word: 'x' }] }] }))).toEqual([{ text: 'hello', start: 100, end: 300 }])
+    expect(azureWords('not json')).toEqual([])
+  })
+
+  it('listens: hands on the sound, puts the passages together, and ends when the service is through', async () => {
+    let hearing: AzureHearing | null = null
+    const log: string[] = []
+    const open = (_access: unknown, languages: string[], told: AzureHearing) => {
+      hearing = told
+      log.push(`open ${languages.join('+')}`)
+      return { write: (pcm: Uint8Array) => void log.push(`write ${pcm.byteLength}`), finish: () => (log.push('finish'), queueMicrotask(() => told.stopped())), close: () => void log.push('close') }
+    }
+    const partial: string[] = []
+    const listening = azureRecognizer(() => ({ key: 'KEY', region: 'eastus' }), () => 'en-US, zh-CN', open).listen((text) => partial.push(text))
+    listening.send(new Uint8Array(320))
+    hearing!.partial('hello')
+    hearing!.final('Hello.', JSON.stringify({ NBest: [{ Words: [{ Word: 'hello', Offset: 0, Duration: 4_000_000 }] }] }))
+    hearing!.partial('how')
+    hearing!.final('How are you?', '')
+    expect(await listening.end()).toEqual({ text: 'Hello. How are you?', words: [{ text: 'hello', start: 0, end: 400 }] })
+    expect(partial).toEqual(['hello', 'Hello.', 'Hello. how', 'Hello. How are you?'])
+    expect(log).toEqual(['open en-US+zh-CN', 'write 320', 'finish', 'close'])
+  })
+
+  it('writes Chinese passages one after the other, and tells of a failure when it is asked what was said', async () => {
+    let hearing: AzureHearing | null = null
+    const open = (_access: unknown, _languages: string[], told: AzureHearing) => {
+      hearing = told
+      return { write: () => {}, finish: () => queueMicrotask(() => told.stopped()), close: () => {} }
+    }
+    const listening = azureRecognizer(() => ({ key: 'KEY', region: 'eastus' }), () => 'zh-CN', open).listen(() => {})
+    hearing!.final('你好。', '')
+    hearing!.final('这是什么？', '')
+    expect((await listening.end()).text).toBe('你好。这是什么？')
+    const failing = azureRecognizer(() => ({ key: 'KEY', region: 'eastus' }), () => 'zh-CN', open).listen(() => {})
+    hearing!.failed('401 Unauthorized')
+    await expect(failing.end()).rejects.toThrow('Azure 语音服务：401 Unauthorized')
+    await expect(azureRecognizer(() => ({ key: '', region: 'eastus' }), () => '', open).listen(() => {}).end()).rejects.toThrow('密钥')
   })
 })

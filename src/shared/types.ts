@@ -662,17 +662,24 @@ export interface Settings {
 export const LESSON_PAGE = 0
 
 /** The services that speak and listen in a lesson. */
-export type SpeechService = 'aliyun' | 'volcengine'
-export const SPEECH_SERVICES: readonly SpeechService[] = ['aliyun', 'volcengine']
+export type SpeechService = 'aliyun' | 'volcengine' | 'elevenlabs' | 'azure' | 'minimax'
+export const SPEECH_SERVICES: readonly SpeechService[] = ['aliyun', 'volcengine', 'elevenlabs', 'azure', 'minimax']
+
+/** The services that are reached at an address the reader may set. Empty stands for the one every account has. */
+export const SPEECH_WITH_URL: readonly SpeechService[] = ['aliyun', 'elevenlabs', 'minimax']
 
 /**
- * What each service speaks and listens with unless the reader says otherwise: the models and voices the two
+ * What each service speaks and listens with unless the reader says otherwise: the models and voices the
  * services' documentation led with at the end of 2026. With Volcengine a "model" is the resource the account
- * is billed by. Names of this kind change often: all of them can be set.
+ * is billed by. Azure has no model to speak with, the voice says it all, and what it listens with is the
+ * language to listen for. Names of this kind change often: all of them can be set.
  */
 export const SPEECH_DEFAULTS: Record<SpeechService, { speak: string; voice: string; listen: string }> = {
   aliyun: { speak: 'cosyvoice-v3-flash', voice: 'longanyang', listen: 'fun-asr-realtime' },
   volcengine: { speak: 'seed-tts-2.0', voice: 'zh_female_vv_uranus_bigtts', listen: 'volc.seedasr.sauc.duration' },
+  elevenlabs: { speak: 'eleven_flash_v2_5', voice: 'JBFqnCBsd6RMkjVDRZzb', listen: 'scribe_v2_realtime' },
+  azure: { speak: '', voice: 'zh-CN-XiaoxiaoMultilingualNeural', listen: 'zh-CN' },
+  minimax: { speak: 'speech-2.8-turbo', voice: 'male-qn-qingse', listen: 'asr-1.0' },
 }
 
 /** An account with a speech service: how it is reached. Its key is kept apart, like every key. */
@@ -680,10 +687,16 @@ export interface SpeechAccount {
   id: string
   name: string
   service: SpeechService
-  /** Alibaba Cloud only: where the service is reached. Empty: the address every account has; a workspace has one of its own. */
+  /**
+   * Where the service is reached, for those of `SPEECH_WITH_URL`. Empty: the address every account has. With
+   * Alibaba Cloud a workspace has one of its own, with ElevenLabs an account kept in one region, and MiniMax
+   * has one platform in China and one for everywhere else.
+   */
   url: string
   /** Volcengine only, and only for an account of the old console, which names an app beside its key. */
   appId: string
+  /** Azure only: the region the resource is in, as Azure writes it (`eastus`). */
+  region: string
 }
 
 /** What a spoken lesson goes by. */
@@ -694,10 +707,10 @@ export interface LessonSettings {
   accounts: SpeechAccount[]
   /**
    * What reads out: the account (empty: none chosen), the model, and the voice, which belongs to the model.
-   * With Volcengine the model is the resource the account is billed by.
+   * With Volcengine the model is the resource the account is billed by; Azure has none.
    */
   speak: { account: string; model: string; voice: string }
-  /** What listens, in the same way. */
+  /** What listens, in the same way. With Azure the model is the language to listen for, or several with commas between them. */
   listen: { account: string; model: string }
   /**
    * The sizes, in tokens, at which the conversation of a lesson is replaced by a digest: while the lesson goes

@@ -8,7 +8,22 @@ import { KeyInput } from './KeyInput'
 import { Select } from './Select'
 
 /** The names the services go by. */
-const SERVICE_NAMES: Record<SpeechService, string> = { aliyun: '阿里云百炼', volcengine: '火山引擎（豆包语音）' }
+const SERVICE_NAMES: Record<SpeechService, string> = { aliyun: '阿里云百炼', volcengine: '火山引擎（豆包语音）', elevenlabs: 'ElevenLabs', azure: 'Azure 语音', minimax: 'MiniMax' }
+
+/** What the fields that differ from service to service are called, and what is said under them. Null: the service has no such thing. */
+const SPEAK_MODEL: Record<SpeechService, string | null> = { aliyun: '朗读模型', volcengine: '朗读的资源 ID', elevenlabs: '朗读模型', azure: null, minimax: '朗读模型' }
+const VOICE_NOTE: Record<SpeechService, string> = {
+  aliyun: '音色要属于所选的朗读模型。',
+  volcengine: '音色要属于所选的资源。',
+  elevenlabs: '填音色的 ID（Voice ID），不是它的名字。',
+  azure: '填音色的名字，例如 zh-CN-XiaoxiaoMultilingualNeural。',
+  minimax: '填音色的 ID（voice_id）。',
+}
+const LISTEN_MODEL: Record<SpeechService, string> = { aliyun: '听写模型', volcengine: '听写的资源 ID', elevenlabs: '听写模型', azure: '听写的语言', minimax: '听写模型' }
+const LISTEN_NOTE: Partial<Record<SpeechService, string>> = {
+  azure: '例如 zh-CN。可以填几种，用逗号隔开，最多四种，由服务判断说的是哪一种。',
+  minimax: 'MiniMax 要等你说完一段才识别，说话的过程中不显示文字。',
+}
 
 /** What was typed as the key of an account, by its id. Null: the saved key is to be cleared. */
 type Keys = Record<string, string | null | undefined>
@@ -83,7 +98,7 @@ export function LessonSettingsSection({ view, lesson, onLesson, keys, onKeys }: 
   }
   const add = (): void => {
     const id = crypto.randomUUID()
-    onLesson({ ...lesson, ...fitted([...accounts, { id, name: t('配置 {n}', { n: accounts.length + 1 }), service: 'aliyun', url: '', appId: '' }]) })
+    onLesson({ ...lesson, ...fitted([...accounts, { id, name: t('配置 {n}', { n: accounts.length + 1 }), service: 'aliyun', url: '', appId: '', region: '' }]) })
     setSelectedId(id)
   }
   const remove = (): void => {
@@ -155,7 +170,7 @@ export function LessonSettingsSection({ view, lesson, onLesson, keys, onKeys }: 
                 <span>{t('语音服务')}</span>
                 <Select
                   value={selected.service}
-                  onChange={(value) => patch({ service: value as SpeechService, url: '', appId: '' })}
+                  onChange={(value) => patch({ service: value as SpeechService, url: '', appId: '', region: '' })}
                   options={(Object.keys(SERVICE_NAMES) as SpeechService[]).map((service) => ({ value: service, label: t(SERVICE_NAMES[service]) }))}
                   aria-label={t('语音服务')}
                 />
@@ -185,12 +200,36 @@ export function LessonSettingsSection({ view, lesson, onLesson, keys, onKeys }: 
                   onChange={(url) => patch({ url })}
                   note={t('不填就用通用地址。按业务空间区分地址的账号，填控制台给出的那个 wss:// 地址。')}
                 />
-              ) : (
+              ) : selected.service === 'volcengine' ? (
                 <TextField
                   label={t('火山引擎的 App ID（新版控制台不用填）')}
                   value={selected.appId}
                   onChange={(appId) => patch({ appId })}
                   note={t('旧版控制台的账号填 App ID，上面的 API Key 一栏填 Access Token。')}
+                />
+              ) : selected.service === 'elevenlabs' ? (
+                <TextField
+                  label={t('ElevenLabs 的服务地址（可不填）')}
+                  value={selected.url}
+                  placeholder="https://api.elevenlabs.io"
+                  onChange={(url) => patch({ url })}
+                  note={t('不填就用通用地址。数据存放在指定地区的账号，填那个地区的 https:// 地址。')}
+                />
+              ) : selected.service === 'azure' ? (
+                <TextField
+                  label={t('Azure 的区域')}
+                  value={selected.region}
+                  placeholder="eastus"
+                  onChange={(region) => patch({ region })}
+                  note={t('语音资源所在的区域，按 Azure 门户里的写法填，例如 eastus、westeurope。上面的 API Key 一栏填这个资源的密钥。')}
+                />
+              ) : (
+                <TextField
+                  label={t('MiniMax 的服务地址（可不填）')}
+                  value={selected.url}
+                  placeholder="https://api.minimax.cn"
+                  onChange={(url) => patch({ url })}
+                  note={t('不填就用国内平台的地址。国际平台的账号填 https://api.minimax.io。')}
                 />
               )}
               <div className="profile-actions">
@@ -236,15 +275,20 @@ export function LessonSettingsSection({ view, lesson, onLesson, keys, onKeys }: 
             </label>
           </div>
           <div className="field-row">
-            <TextField label={speaks === 'aliyun' ? t('朗读模型') : t('朗读的资源 ID')} value={lesson.speak.model} onChange={(model) => onLesson({ ...lesson, speak: { ...lesson.speak, model } })} />
+            {SPEAK_MODEL[speaks] && <TextField label={t(SPEAK_MODEL[speaks])} value={lesson.speak.model} onChange={(model) => onLesson({ ...lesson, speak: { ...lesson.speak, model } })} />}
             <TextField
               label={t('音色')}
               value={lesson.speak.voice}
               onChange={(voice) => onLesson({ ...lesson, speak: { ...lesson.speak, voice } })}
-              note={speaks === 'aliyun' ? t('音色要属于所选的朗读模型。') : t('音色要属于所选的资源。')}
+              note={t(VOICE_NOTE[speaks])}
             />
           </div>
-          <TextField label={listens === 'aliyun' ? t('听写模型') : t('听写的资源 ID')} value={lesson.listen.model} onChange={(model) => onLesson({ ...lesson, listen: { ...lesson.listen, model } })} />
+          <TextField
+            label={t(LISTEN_MODEL[listens])}
+            value={lesson.listen.model}
+            onChange={(model) => onLesson({ ...lesson, listen: { ...lesson.listen, model } })}
+            note={LISTEN_NOTE[listens] && t(LISTEN_NOTE[listens])}
+          />
         </>
       )}
       <div className="field-row">

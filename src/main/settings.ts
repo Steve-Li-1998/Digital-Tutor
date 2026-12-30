@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type {
   ApiProfile, ApiType, Effort, GenerationSettings, LookupSettings, SearchProvider, SummarySettings, TranslationSettings, WebSettings, SettingsDraft, SettingsView, MinerUSettings, LessonSettings, SpeechAccount, SpeechService } from '../shared/types'
-import { API_TYPES, DEFAULT_CONCURRENCY, EFFORTS, SPEECH_DEFAULTS, SPEECH_SERVICES, apiTypeOf, fitConcurrency, signsIn } from '../shared/types'
+import { API_TYPES, DEFAULT_CONCURRENCY, EFFORTS, SPEECH_DEFAULTS, SPEECH_SERVICES, SPEECH_WITH_URL, apiTypeOf, fitConcurrency, signsIn } from '../shared/types'
 import { readConnection } from './chatgpt'
 import { fitCache } from '../shared/cache'
 import { knownLocale, type LocaleSetting } from '../shared/i18n'
@@ -54,7 +54,7 @@ const MINERU_LOCAL_KEY_ID = 'mineru-local'
  */
 const speechKeyId = (account: string): string => `speech-${account}`
 /** The names the services go by, for an account that is made of what was set for its service. */
-const SPEECH_NAMES: Record<SpeechService, string> = { aliyun: '阿里云百炼', volcengine: '火山引擎（豆包语音）' }
+const SPEECH_NAMES: Pick<Record<SpeechService, string>, 'aliyun' | 'volcengine'> = { aliyun: '阿里云百炼', volcengine: '火山引擎（豆包语音）' }
 /** Where such a service listens unless it was started otherwise. */
 export const DEFAULT_MINERU_URL = 'http://127.0.0.1:8000'
 
@@ -152,13 +152,13 @@ function speechOf(lesson: Record<string, unknown>, hasKey: (account: string) => 
       const id = text(a.id).trim()
       if (!id || seen.has(id) || !isService(a.service)) continue
       seen.add(id)
-      accounts.push({ id, name: text(a.name).trim() || '未命名', service: a.service, url: a.service === 'aliyun' ? text(a.url).trim() : '', appId: a.service === 'volcengine' ? text(a.appId).trim() : '' })
+      accounts.push({ id, name: text(a.name).trim() || '未命名', service: a.service, url: SPEECH_WITH_URL.includes(a.service) ? text(a.url).trim() : '', appId: a.service === 'volcengine' ? text(a.appId).trim() : '', region: a.service === 'azure' ? text(a.region).trim() : '' })
     }
   } else {
     const aliyun = record(lesson.aliyun)
     const volcengine = record(lesson.volcengine)
-    if (text(aliyun.url).trim() || hasKey('aliyun')) accounts.push({ id: 'aliyun', name: t(SPEECH_NAMES.aliyun), service: 'aliyun', url: text(aliyun.url).trim(), appId: '' })
-    if (text(volcengine.appId).trim() || hasKey('volcengine')) accounts.push({ id: 'volcengine', name: t(SPEECH_NAMES.volcengine), service: 'volcengine', url: '', appId: text(volcengine.appId).trim() })
+    if (text(aliyun.url).trim() || hasKey('aliyun')) accounts.push({ id: 'aliyun', name: t(SPEECH_NAMES.aliyun), service: 'aliyun', url: text(aliyun.url).trim(), appId: '', region: '' })
+    if (text(volcengine.appId).trim() || hasKey('volcengine')) accounts.push({ id: 'volcengine', name: t(SPEECH_NAMES.volcengine), service: 'volcengine', url: '', appId: text(volcengine.appId).trim(), region: '' })
     const spoke = isService(lesson.speak) ? lesson.speak : 'aliyun'
     const heard = isService(lesson.listen) ? lesson.listen : 'aliyun'
     speak = spoke === 'aliyun' ? { account: spoke, model: aliyun.speakModel, voice: aliyun.voice } : { account: spoke, model: volcengine.speakResource, voice: volcengine.voice }
@@ -318,6 +318,8 @@ export function validateDraft(draft: SettingsDraft): string | null {
     if (!a.name?.trim()) return t('每组语音配置都需要一个名称。')
     const speechUrl = a.service === 'aliyun' ? (a.url?.trim() ?? '') : ''
     if (speechUrl && !/^wss:\/\/[^\s/]+/i.test(speechUrl)) return t('阿里云语音服务的地址要以 wss:// 开头。')
+    const webUrl = a.service === 'elevenlabs' || a.service === 'minimax' ? (a.url?.trim() ?? '') : ''
+    if (webUrl && !/^https:\/\/[^\s/]+/i.test(webUrl)) return t('语音配置“{label}”的服务地址要以 https:// 开头。', { label })
   }
   if (draft.mineru?.service === 'local' && !/^https?:\/\/[^\s/]+/i.test(draft.mineru.url?.trim() ?? '')) return t('本机 MinerU 服务的地址要以 http:// 或 https:// 开头。')
   return null

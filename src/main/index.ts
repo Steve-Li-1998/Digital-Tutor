@@ -21,6 +21,9 @@ import { deleteLesson, listLessons, loadLesson } from './lessonStore'
 import type { Listening, Recognizer, Synthesizer } from './speech'
 import { aliyunRecognizer, aliyunSynthesizer } from './speechAliyun'
 import { volcRecognizer, volcSynthesizer } from './speechVolc'
+import { elevenRecognizer, elevenSynthesizer } from './speechElevenLabs'
+import { azureRecognizer, azureSynthesizer } from './speechAzure'
+import { minimaxRecognizer, minimaxSynthesizer } from './speechMinimax'
 import type { LessonEntry, LessonEvent, LessonInfo, LessonProgress, TimedPoint } from '../shared/lesson'
 import { Session, type RunConfig } from './session'
 import { fetchPage, searchWeb } from './web'
@@ -285,22 +288,44 @@ function runConfig(pane: Pane): RunConfig {
 function synthesizer(): Synthesizer {
   const of = () => settings.get().lesson.speak
   const access = () => speechAccess(of().account)
-  return settings.speechAccount(of().account)?.service === 'volcengine'
-    ? volcSynthesizer(access, () => ({ resource: of().model, voice: of().voice }))
-    : aliyunSynthesizer(access, () => ({ model: of().model, voice: of().voice }))
+  const voice = () => ({ model: of().model, voice: of().voice })
+  switch (settings.speechAccount(of().account)?.service) {
+    case 'volcengine':
+      return volcSynthesizer(access, () => ({ resource: of().model, voice: of().voice }))
+    case 'elevenlabs':
+      return elevenSynthesizer(access, voice)
+    case 'azure':
+      return azureSynthesizer(access, () => of().voice)
+    case 'minimax':
+      return minimaxSynthesizer(access, voice)
+    default:
+      return aliyunSynthesizer(access, voice)
+  }
 }
 
 /** The service that listens. */
 function recognizer(): Recognizer {
   const of = () => settings.get().lesson.listen
   const access = () => speechAccess(of().account)
-  return settings.speechAccount(of().account)?.service === 'volcengine' ? volcRecognizer(access, () => of().model) : aliyunRecognizer(access, () => of().model)
+  const model = () => of().model
+  switch (settings.speechAccount(of().account)?.service) {
+    case 'volcengine':
+      return volcRecognizer(access, model)
+    case 'elevenlabs':
+      return elevenRecognizer(access, model)
+    case 'azure':
+      return azureRecognizer(access, model)
+    case 'minimax':
+      return minimaxRecognizer(access, model)
+    default:
+      return aliyunRecognizer(access, model)
+  }
 }
 
 /** How an account with a speech service is reached, as the settings have it now. */
-function speechAccess(id: string): { key: string; url: string; appId: string } {
+function speechAccess(id: string): { key: string; url: string; appId: string; region: string } {
   const account = settings.speechAccount(id)
-  return { key: settings.speechKey(id) ?? '', url: account?.url ?? '', appId: account?.appId ?? '' }
+  return { key: settings.speechKey(id) ?? '', url: account?.url ?? '', appId: account?.appId ?? '', region: account?.region ?? '' }
 }
 
 /** What stands in the way of a lesson, as far as the settings tell. Null: nothing. */
