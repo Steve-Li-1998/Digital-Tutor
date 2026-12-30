@@ -305,7 +305,8 @@ function PastLesson({ info, onOpen, onRemove }: { info: LessonInfo; onOpen: () =
 
 /**
  * The lesson tab. While a lesson goes on: the board, the transcript, and at the bottom what is going on. Else
- * the lessons given before, any of which can be read again and taken up, and the way to begin a new one.
+ * the lessons given before, any of which is taken up by picking it, and the way to begin a new one. A lesson
+ * that cannot be taken up just now (no voice set up, a context that is read-only) is shown to be read.
  */
 export function LessonPanel({ lesson, page, canBegin, shown, quote, onQuote, onQuoteTaken }: { lesson: LessonView; page: number; canBegin: boolean; /** Its tab is the one open. */ shown: boolean; quote: LessonQuote | null; onQuoteTaken: () => void; onQuote: (item: QuoteItem, send: boolean) => void }) {
   const [open, setOpen] = useState<{ info: LessonInfo; entries: LessonEntry[] } | null>(null)
@@ -381,8 +382,15 @@ export function LessonPanel({ lesson, page, canBegin, shown, quote, onQuote, onQ
             key={info.id}
             info={info}
             onOpen={() => {
-              void window.tutor.lessonEntries(info.id).then((result) => {
-                if (result.ok) setOpen({ info, entries: result.value })
+              // Taken up at once, paused: it shows what it held, and nothing is asked until the reader goes on.
+              // Where a lesson cannot be given just now, it is there to read all the same.
+              // A lesson is being begun already, by the click before this one: there is nothing more to do.
+              if (lesson.starting) return
+              void (canBegin ? lesson.begin(info.id, true) : Promise.resolve(false)).then((taken) => {
+                if (taken) return
+                void window.tutor.lessonEntries(info.id).then((result) => {
+                  if (result.ok) setOpen({ info, entries: result.value })
+                })
               })
             }}
             onRemove={() => void lesson.remove(info.id)}

@@ -164,6 +164,11 @@ export class Lesson {
   private digesting: Promise<boolean> | null = null
   /** The lesson is being ended: whatever runs stops once the digest being written is there. */
   private leaving = false
+  /**
+   * Taken up, and not gone on with yet: nothing is asked of the model until the reader has it go on or says
+   * something. Left like this, the lesson stays as it was found.
+   */
+  private waiting = false
 
   private constructor(
     private readonly path: string,
@@ -188,16 +193,32 @@ export class Lesson {
     return lesson
   }
 
-  /** Takes up a lesson there is. Null when there is none of that id. */
-  static resume(path: string, id: string, host: LessonHost, client: Backend, synth: Synthesizer, emit: (event: LessonEvent) => void, page: number): Lesson | null {
+  /**
+   * Takes up a lesson there is, without going on with it: the reader may only want to look, or to ask
+   * something first. Null when there is none of that id.
+   */
+  static resume(path: string, id: string, host: LessonHost, client: Backend, synth: Synthesizer, emit: (event: LessonEvent) => void): Lesson | null {
     const stored = loadLesson(path, id)
     if (!stored) return null
     const lesson = new Lesson(path, stored.lesson, host, client, synth, emit)
     lesson.lines = stored.lines
-    // What the board holds goes first: the lesson may have ended on a passage that was never read out.
-    const board = boardOf(stored.lines)
-    lesson.take([lesson.app([...(board.length ? [lessonBoard(board)] : []), lessonResumes(page)].join('\n'))])
+    lesson.waiting = true
     return lesson
+  }
+
+  /** The reader has a lesson that was taken up go on, with `page` open. Nothing where it goes on already. */
+  go(page: number): void {
+    if (!this.waiting || this.closed) return
+    this.begun()
+    // What the board holds goes first: the lesson may have ended on a passage that was never read out.
+    const board = boardOf(this.lines)
+    this.take([this.app([...(board.length ? [lessonBoard(board)] : []), lessonResumes(page)].join('\n'))])
+  }
+
+  /** A lesson that was taken up goes on from here: how long it lasts is counted from now. */
+  private begun(): void {
+    this.waiting = false
+    this.since = Date.now()
   }
 
   /** What was said so far, as the transcript shows it. */
@@ -618,6 +639,8 @@ export class Lesson {
     const pictures = images.length ? (questionContent('', images) as Content) : []
     await this.interrupt()
     if (this.closed) return null
+    // A lesson taken up goes on with what the reader says, which is answered at once.
+    if (this.waiting) this.begun()
     const tail = this.brokenOff()
     const said = withPoints(text, args.duration ?? 0, args.words, args.points ?? [])
     // What stands on the board is what was read out of it: a passage in what was broken off is not there.
@@ -698,10 +721,17 @@ export class Lesson {
   /** The lesson stops where it is, with nothing more asked of the model: its window is gone. */
   async leave(): Promise<StoredLesson> {
     if (this.closed) return this.lesson
+    if (this.waiting) return this.untouched()
     await this.interrupt()
     this.closed = true
     this.brokenOff()
     return this.rested()
+  }
+
+  /** A lesson that was taken up and never gone on with is left as it was found: nothing is asked, nothing noted. */
+  private untouched(): StoredLesson {
+    this.closed = true
+    return this.lesson
   }
 
   /** Notes when the lesson was left and how long it has gone on. */
@@ -717,6 +747,7 @@ export class Lesson {
    */
   async end(): Promise<StoredLesson> {
     if (this.closed) return this.lesson
+    if (this.waiting) return this.untouched()
     // A digest being written is waited for and kept: broken off, it would be written again from the start below.
     if (this.digesting) {
       this.leaving = true

@@ -787,7 +787,7 @@ function registerIpc(): void {
     const page = Math.max(1, Math.round(Number(args.page)) || 1)
     let lesson: Lesson | null = null
     try {
-      lesson = typeof args.resume === 'string' ? Lesson.resume(path, args.resume, host, getClient(pane), synthesizer(), emit, page) : Lesson.begin(path, host, getClient(pane), synthesizer(), emit, page)
+      lesson = typeof args.resume === 'string' ? Lesson.resume(path, args.resume, host, getClient(pane), synthesizer(), emit) : Lesson.begin(path, host, getClient(pane), synthesizer(), emit, page)
     } catch (error) {
       return failure(error)
     }
@@ -803,6 +803,9 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('lessonProgress', (e, report: LessonProgress): void => paneOf(e)?.lesson?.progress(report))
+
+  // A lesson that was taken up waits until the reader has it go on.
+  ipcMain.handle('lessonGo', (e, page: number): void => paneOf(e)?.lesson?.go(Math.max(1, Math.round(Number(page)) || 1)))
 
   // Whether the lesson is read out is the window's to say, and holds for whichever lesson it has.
   ipcMain.handle('lessonSilent', (e, silent: boolean): void => paneOf(e)?.lesson?.setSilent(silent === true))

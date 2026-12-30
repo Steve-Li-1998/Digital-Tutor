@@ -80,7 +80,8 @@ export interface LessonView {
   /** What a tool of the teacher's is doing just now. */
   action: { kind: string; detail: string } | null
   lessons: LessonInfo[]
-  begin(resume?: string): Promise<void>
+  /** Begins a lesson, or takes one up, which then waits paused. Whether there is a lesson now. `quiet`: why not is not told. */
+  begin(resume?: string, quiet?: boolean): Promise<boolean>
   end(): Promise<void>
   /** Says something to the teacher in writing. Whatever is being read out is broken off, as by speaking. */
   say(text: string, images?: ImageAttachment[]): Promise<void>
@@ -130,6 +131,8 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   const [silent, setSilentState] = useState(false)
   /** The pause turned the microphone off, and the reader has not touched it since: it comes back on with the reading. */
   const pauseMuted = useRef(false)
+  /** A lesson was taken up and has not been gone on with: see `begin`. */
+  const waiting = useRef(false)
   const [paused, setPausedState] = useState(false)
   const [level, setLevel] = useState<number | null>(null)
   const [action, setAction] = useState<{ kind: string; detail: string } | null>(null)
@@ -218,6 +221,7 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     // microphone is undone with it.
     if (pauseMuted.current) setMutedState(false)
     pauseMuted.current = false
+    waiting.current = false
   }, [stopSound])
 
   // The lessons of the PDF that is open. One that goes on belongs to the PDF it was begun on.
@@ -400,10 +404,15 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
       setMutedState(false)
       mic.current?.mute(false)
     }
+    // A lesson that was taken up goes on only now. Where a question ended the pause, it goes on with that already.
+    if (waiting.current) {
+      waiting.current = false
+      void window.tutor.lessonGo(latest.current.page)
+    }
   }, [])
 
-  const begin = useCallback(async (resume?: string): Promise<void> => {
-    if (latest.current.id !== null || starting) return
+  const begin = useCallback(async (resume?: string, quiet = false): Promise<boolean> => {
+    if (latest.current.id !== null || starting) return false
     setStarting(true)
     // The player is there before the first sentence can come; the microphone may be refused, and the lesson goes on without.
     player.current = makePlayer()
@@ -411,8 +420,8 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     if (!result.ok) {
       stopSound()
       setStarting(false)
-      onProblemRef.current(result.message)
-      return
+      if (!quiet) onProblemRef.current(result.message)
+      return false
     }
     setId(result.value.id)
     setEntries(result.value.entries)
@@ -422,6 +431,19 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     for (const entry of result.value.entries) if (entry.by === 'teacher') heard.current.set(entry.id, { done: entry.text, marks: entry.marks })
     setFollowing(true)
     setStarting(false)
+    if (resume) {
+      // A lesson that is taken up is paused: the reader may only want to look, or to ask something first.
+      // Nothing is asked of the model until they have it go on.
+      waiting.current = true
+      setPausedState(true)
+      latest.current.paused = true
+      player.current?.hold()
+      if (!latest.current.muted) {
+        pauseMuted.current = true
+        setMutedState(true)
+        latest.current.muted = true
+      }
+    }
     const ear = new LessonMic({
       onBegin: (sound) => {
         // Whatever is being read stops where it is; whether it goes on is decided by what was said.
@@ -468,6 +490,7 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
       ear.close()
       onProblemRef.current(error instanceof Error && error.name === 'NotAllowedError' ? t('没有麦克风的使用权限，这堂课只能听，不能说话。') : t('没能打开麦克风：{detail}', { detail: error instanceof Error ? error.message : String(error) }))
     }
+    return true
   }, [makePlayer, starting, stopSound, unpause])
 
   const end = useCallback(async (): Promise<void> => {

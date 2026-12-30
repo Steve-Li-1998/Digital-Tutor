@@ -395,7 +395,7 @@ describe('a lesson', () => {
     lesson.progress({ sentence: 2, at: 'started' })
     lesson.progress({ sentence: 2, at: 'cut', heard: 1 })
     await lesson.end()
-    Lesson.resume(s.path, lesson.id, s.host, s.client, s.synth, s.emit, 5)
+    Lesson.resume(s.path, lesson.id, s.host, s.client, s.synth, s.emit)!.go(5)
     await s.until(() => s.asked.length === 3)
     expect(s.asked[2]!.at(-1)).toBe('user: (The board holds 1 passage; the last one ends with "第一步".)\n(The student is back to go on with this lesson. They have page 5 open. Pick up where the lesson was.)')
   })
@@ -410,11 +410,51 @@ describe('a lesson', () => {
     expect(listLessons(s.path)[0]).toMatchObject({ id: lesson.id, summary: 'About linear classifiers.' })
     // What was asked for the list is no part of the lesson.
     expect(loadLesson(s.path, lesson.id)!.lines).toHaveLength(2)
-    const again = Lesson.resume(s.path, lesson.id, s.host, s.client, s.synth, s.emit, 5)!
+    const again = Lesson.resume(s.path, lesson.id, s.host, s.client, s.synth, s.emit)!
+    again.go(5)
     await s.until(() => s.asked.length === 3)
     expect(s.asked[2]!.slice(-2)).toEqual(['assistant: <highlight page="4" x="0" y="0" w="1" h="0.5"/>内容。<wait/>', 'user: (The student is back to go on with this lesson. They have page 5 open. Pick up where the lesson was.)'])
     expect(again.id).toBe(lesson.id)
-    expect(Lesson.resume(s.path, 'nope', s.host, s.client, s.synth, s.emit, 1)).toBeNull()
+    expect(Lesson.resume(s.path, 'nope', s.host, s.client, s.synth, s.emit)).toBeNull()
+  })
+
+  it('asks nothing when a lesson is taken up, until the reader has it go on, and leaves it as it was when they do not', async () => {
+    const s = setup([() => reply(text('内容。<wait/>')), () => reply(text('About it.')), () => reply(text('接着讲。<wait/>'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 4)
+    await s.until(() => s.state() === 'listening' && s.sentences().length === 1)
+    s.hearAll(lesson)
+    await lesson.end()
+    const kept = loadLesson(s.path, lesson.id)!
+
+    // Looked at and left: nothing asked, nothing noted.
+    const looked = Lesson.resume(s.path, lesson.id, s.host, s.client, s.synth, s.emit)!
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(await looked.end()).toEqual(kept.lesson)
+    expect(s.asked).toHaveLength(2)
+    expect(loadLesson(s.path, lesson.id)).toEqual(kept)
+
+    // Gone on with once, however often that is asked for.
+    const again = Lesson.resume(s.path, lesson.id, s.host, s.client, s.synth, s.emit)!
+    again.go(5)
+    again.go(5)
+    await s.until(() => s.state() === 'listening' && s.asked.length === 3)
+    expect(s.asked).toHaveLength(3)
+  })
+
+  it('goes on with what the reader says when a lesson that was taken up is asked something first', async () => {
+    const s = setup([() => reply(text('内容。<wait/>')), () => reply(text('About it.')), () => reply(text('回答。<wait/>'))])
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 4)
+    await s.until(() => s.state() === 'listening' && s.sentences().length === 1)
+    s.hearAll(lesson)
+    await lesson.end()
+    const again = Lesson.resume(s.path, lesson.id, s.host, s.client, s.synth, s.emit)!
+    await again.say({ text: '为什么？', page: 6 })
+    // Having it go on after that asks nothing more.
+    again.go(6)
+    await s.until(() => s.state() === 'listening' && s.asked.length === 3)
+    expect(s.asked[2]!.at(-1)).toContain('为什么？')
+    expect(s.asked[2]!.join('\n')).not.toContain('The student is back')
+    expect(s.asked).toHaveLength(3)
   })
 
   it('shows a sentence in silence, for as long as it takes to read, when the voice fails, and says so once', async () => {

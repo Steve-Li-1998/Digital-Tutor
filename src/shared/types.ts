@@ -893,6 +893,8 @@ export interface TutorApi {
   lessonBegin(args: { page: number; total: number; resume?: string; silent?: boolean }): Promise<ApiResult<{ id: string; entries: import('./lesson').LessonEntry[] }>>
   /** Leaves the lesson. Resolves once it is put away; `onLesson` tells of the lessons there are then. */
   lessonEnd(): Promise<void>
+  /** Has a lesson that was taken up go on, with this page open. It waits until then, or until something is said. */
+  lessonGo(page: number): Promise<void>
   /** Tells how far the reading has come. */
   lessonProgress(report: import('./lesson').LessonProgress): Promise<void>
   /** Says something to the teacher in writing. `points`: where the reader pointed or drew shortly before, in order. */
