@@ -31,7 +31,7 @@ A spoken lesson also needs an account with a speech service (Alibaba Cloud Model
 ## Where your data is kept
 
 - **API keys, the keys of speech services, and the tokens of a ChatGPT sign-in**: in the operating system's credential store, never in a file.
-- **Settings and usage records**: in the app's user data folder (`settings.json`, `usage.jsonl`).
+- **Settings and usage records**: in the app's user data folder (`settings.json`, `usage.db`).
 - **Explanations, lessons and notes of each PDF**: in a `.tutor/<name of the PDF>/` folder beside the PDF. For `C:/course/Lecture 3.pdf` that is `C:/course/.tutor/Lecture 3/`. The notes are a plain `notes.md` that any editor opens.
 
 Images of the pages are sent to the model provider you choose. The whole PDF is uploaded to MinerU only when you use MinerU's online service. In a spoken lesson, the text the model has read out and the sound of what you say are sent to the speech service you chose; the microphone is open only while a lesson goes on, and sound is sent only while you are heard to speak.

@@ -1147,7 +1147,7 @@ void app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'local.digitaltutor.app' : process.execPath)
   settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), keyring)
   setLocale(settings.get().locale, app.getLocale())
-  usageLog = new UsageLog(join(app.getPath('userData'), 'usage.jsonl'))
+  usageLog = new UsageLog(join(app.getPath('userData'), 'usage.db'), join(app.getPath('userData'), 'usage.jsonl'))
   registerIpc()
   createWindow(pdfArgument(process.argv, existsSync))
   app.on('activate', () => {
@@ -1160,6 +1160,7 @@ app.on('will-quit', () => {
   local?.stopService()
   signingIn?.abort()
   discardSignIns()
+  usageLog?.close()
 })
 
 app.on('window-all-closed', () => {

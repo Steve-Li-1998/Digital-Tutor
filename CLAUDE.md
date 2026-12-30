@@ -14,8 +14,9 @@ When the Electron version is raised:
   `all`, `exec` and `close` behave as `store.ts` uses them.
 - Run `npx vitest run src/main/store.test.ts src/main/session.test.ts`. The tests run on the Node of the
   machine, not on Electron's, so also open a PDF with explanations in the built app once.
-- Should the module be removed or changed beyond repair, `store.ts` is the only file that touches it: the
-  `Store` class can be put on another SQLite binding without changing what the rest of the app sees.
+- Should the module be removed or changed beyond repair, two files touch it: `store.ts`, where the `Store`
+  class can be put on another SQLite binding without changing what the rest of the app sees, and
+  `src/main/usage.ts`, which keeps the token usage in a database of its own (`usage.db`, one table).
 
 ## Changing what the database holds
 
