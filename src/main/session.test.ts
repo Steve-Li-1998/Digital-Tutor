@@ -47,6 +47,9 @@ function unstamp(request: SeenRequest): SeenRequest {
   return { ...request, messages, stamps }
 }
 
+/** Messages without the mark of where the cache ends, which a request for a summary has on the explanation. */
+const unmarked = <T>(messages: T): T => JSON.parse(JSON.stringify(messages, (key, value) => (key === 'cache_control' ? undefined : value))) as T
+
 /** A scripted reply in which the model asks to look at a page before going on. */
 type Look = { look: number }
 /** A scripted reply in which the model calls some other tool. */
@@ -264,6 +267,24 @@ describe('Session', () => {
     const off = Session.open(tmpPdf(), config({ cache: { enabled: false, ttl: '5m' } }))
     await off.session.generatePage(fakeClient(['E1'], seen), page(1), noEmit)
     expect('cache_control' in seen[1]).toBe(false)
+  })
+
+  it('has the cache end with the explanation when a summary is asked for, so that the next page reads it', async () => {
+    const seen: SeenRequest[] = []
+    const { session } = Session.open(tmpPdf(), config({ cache: { enabled: true, ttl: '1h' }, summary: { enabled: true, every: 5, keep: 0 } }))
+    const client = fakeClient(['E1', 'S1', 'E2'], seen)
+    await session.generatePage(client, page(1), noEmit)
+    expect(await session.summarizePages(client, noEmit)).toEqual({ ok: true, value: true })
+    const mark = { type: 'ephemeral', ttl: '1h' }
+    // The mark is on the explanation, not on the request as a whole, whose end is what asks for the summary.
+    expect('cache_control' in seen[1]).toBe(false)
+    expect(seen[1].messages).toHaveLength(3)
+    expect(seen[1].messages[1].content).toEqual([{ type: 'thinking', thinking: 'summary', signature: 'sig-E1' }, { type: 'text', text: 'E1', cache_control: mark }])
+    expect(JSON.stringify([seen[1].messages[0], seen[1].messages[2]])).not.toContain('cache_control')
+    // The page after it is sent as ever: the explanation unmarked, the mark at the end of the request.
+    await session.generatePage(client, page(2), noEmit)
+    expect(seen[2].cache_control).toEqual(mark)
+    expect(JSON.stringify(seen[2].messages)).not.toContain('cache_control')
   })
 
   it('reports the token usage of every completed request, refused ones included', async () => {
@@ -796,7 +817,7 @@ describe('Session', () => {
       await run(session, client, [1])
       expect(await session.summarizePages(client, noEmit)).toEqual({ ok: true, value: true })
       // The request goes on from the explanation, thinking included, with the same tools: it reads what the cache holds.
-      expect(seen[1].messages.slice(0, 2)).toEqual([...seen[0].messages, { role: 'assistant', content: [{ type: 'thinking', thinking: 'summary', signature: 'sig-E1' }, { type: 'text', text: 'E1' }] }])
+      expect(seen[1].messages.slice(0, 2)).toEqual([...seen[0].messages, { role: 'assistant', content: [{ type: 'thinking', thinking: 'summary', signature: 'sig-E1' }, { type: 'text', text: 'E1', cache_control: { type: 'ephemeral', ttl: '5m' } }] }])
       expect(seen[1].messages).toHaveLength(3)
       expect(seen[1].messages[2].content).toContain('page 1')
       expect(seen[1].tools).toEqual(seen[0].tools)
@@ -1054,9 +1075,9 @@ describe('Session', () => {
       minutes(6)
       await run(session, client, [5])
       expect(seen[7].messages.map((m) => m.role)).toEqual(['user', 'user', 'assistant', 'user'])
-      expect(seen[7].messages[2].content).toEqual([{ type: 'text', text: 'E4' }])
+      expect(seen[7].messages[2].content).toEqual([{ type: 'text', text: 'E4', cache_control: { type: 'ephemeral', ttl: '5m' } }])
       expect(seen[7].messages[3].content).toContain('page 4')
-      expect(seen[8].messages.slice(0, 3)).toEqual(seen[7].messages.slice(0, 3))
+      expect(seen[8].messages.slice(0, 3)).toEqual(unmarked(seen[7].messages.slice(0, 3)))
       expect(seen[8].messages).toHaveLength(4)
       expect(seen.map(drops).every((d) => d === undefined)).toBe(true)
       expect(pagesOf(pdf)).toEqual([[[4], 5]])
@@ -1084,7 +1105,7 @@ describe('Session', () => {
       // Nothing of the segment is cached for this model: it begins one with the page that still needs its summary.
       expect(seen.slice(3).map((r) => [r.model, r.messages.length])).toEqual([['model-b', 4], ['model-b', 4]])
       expect(texts(seen[3].messages[0].content)[0]).toContain('Page 1: S1')
-      expect(seen[3].messages[2].content).toEqual([{ type: 'text', text: 'E2' }])
+      expect(seen[3].messages[2].content).toEqual([{ type: 'text', text: 'E2', cache_control: { type: 'ephemeral', ttl: '5m' } }])
       expect(segmentsOf(pdf)).toEqual([{ pages: [1, 2], closed: false, model: 'model-a', drop: false }, { pages: [[2], 3], closed: false, model: 'model-b', drop: false }])
 
       // The first model again, while its cache lasts: its segment lacks the page the other explained, so it takes
@@ -1093,7 +1114,7 @@ describe('Session', () => {
       await run(back, fakeClient(['S3', 'E4'], seen), [4])
       expect(seen.slice(5).map((r) => [r.model, r.messages.length])).toEqual([['model-a', 4], ['model-a', 4]])
       expect(texts(seen[5].messages[0].content)[0]).toContain('Page 1: S1\n\nPage 2: S2')
-      expect(seen[5].messages[2].content).toEqual([{ type: 'text', text: 'E3' }])
+      expect(seen[5].messages[2].content).toEqual([{ type: 'text', text: 'E3', cache_control: { type: 'ephemeral', ttl: '5m' } }])
       expect(pagesOf(pdf)).toEqual([[1, 2], [[2], 3], [[3], 4]])
       expect(back.segmentState()).toMatchObject({ pages: 2, kept: [1, 2, 3, 4] })
     })
@@ -1146,7 +1167,8 @@ describe('Session', () => {
       expect(seen[2].messages.map((m) => m.role)).toEqual(['user', 'user', 'assistant', 'user'])
       expect(texts(seen[2].messages[0].content)[0]).toContain('Page 1: L1\n\nPage 2: L2')
       expect(seen[2].messages[3].content).toContain('page 3')
-      expect(seen[3].messages.slice(0, 3)).toEqual(seen[2].messages.slice(0, 3))
+      // But for the mark of where the cache ends, which the request for a summary has on the explanation.
+      expect(seen[3].messages.slice(0, 3)).toEqual(unmarked(seen[2].messages.slice(0, 3)))
       expect(events).toEqual([[4, 'summary', '前面 2 页'], [4, 'summary', '前面 1 页'], [4, 'summary', '第 3 页'], [4, 'summary', ''], [4, 'text', 'E4']])
       expect(summaries(pdf)).toEqual(['L1', 'L2', 'S3', undefined])
       expect(pagesOf(pdf)).toEqual([[[3], 4]])

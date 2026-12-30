@@ -1867,6 +1867,8 @@ export class Session {
         const turn = await client.send({
           model, effort, cache, chain: this.stamped(sending, sentAt), tools, native, dropStaleThinking: dropStale, signal,
           session: sent.segment?.id ?? this.wholeSession(profile, model),
+          // What asks for a summary is in no request after this one: the page that follows goes on from the explanation.
+          ...(lane === 'summary' && chain.length > 1 ? { cacheEnd: chain[chain.length - 2].id } : {}),
           onDelta: (d) => {
             if (lane !== 'summary') emit({ lane, page, ...d })
           },

@@ -29,6 +29,12 @@ export interface SendArgs {
    * Left out: the request stands alone.
    */
   session?: string
+  /**
+   * The line after which the requests to come differ from this one, where that is not its end: what is asked
+   * for a page's summary is in no request after it. Anthropic keeps its cache up to a mark and has to be told;
+   * the other APIs find by themselves how far a request is the same as one before.
+   */
+  cacheEnd?: string
   signal: AbortSignal
   onDelta: (delta: Delta) => void
 }
@@ -116,11 +122,18 @@ const turn = (api: ApiType, raw: unknown): Turn => {
   return { raw, calls: reply.wantsTools ? reply.calls : [], paused: reply.paused, refused: reply.refused, usage: reply.usage }
 }
 
+/** Which message a line became: every line but the system prompt is one. */
+function messageOf(chain: StoreLine[], id: string | undefined): number | null {
+  if (!id) return null
+  const at = chain.filter((line) => (line.raw as { role?: string }).role !== 'system').findIndex((line) => line.id === id)
+  return at < 0 ? null : at
+}
+
 export function anthropicBackend(client: Anthropic): Backend {
   return {
     api: 'anthropic-messages',
     async send(args) {
-      const message = await streamReply(client, args.model, args.effort, args.cache, toRequest(args.chain, args.native), [...args.tools, ...anthropicWebTools(args.native)], args.dropStaleThinking, args.signal, args.onDelta)
+      const message = await streamReply(client, args.model, args.effort, args.cache, messageOf(args.chain, args.cacheEnd), toRequest(args.chain, args.native), [...args.tools, ...anthropicWebTools(args.native)], args.dropStaleThinking, args.signal, args.onDelta)
       return turn('anthropic-messages', message)
     },
     async models() {
@@ -128,7 +141,7 @@ export function anthropicBackend(client: Anthropic): Backend {
       for await (const model of client.models.list()) models.push({ id: model.id, name: model.display_name || model.id })
       return models
     },
-    count: counter((args) => countReply(client, args.model, args.effort, args.cache, toRequest(args.chain, args.native), [...args.tools, ...anthropicWebTools(args.native)], args.dropStaleThinking, args.signal)),
+    count: counter((args) => countReply(client, args.model, args.effort, args.cache, messageOf(args.chain, args.cacheEnd), toRequest(args.chain, args.native), [...args.tools, ...anthropicWebTools(args.native)], args.dropStaleThinking, args.signal)),
   }
 }
 

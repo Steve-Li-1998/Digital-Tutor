@@ -273,18 +273,41 @@ export function keepable(content: unknown, later: unknown = []): unknown[] {
 const ended = (error: unknown): unknown =>
   error instanceof Anthropic.AnthropicError && !(error instanceof Anthropic.APIError) ? new Error(t('接口的回复没有正常结束。')) : error
 
-/** What a request for a reply says besides how long the reply may be. A count of its tokens is asked for with the same. */
-function requestBody(model: string, effort: Effort | null, cache: CacheSettings, request: ClaudeRequest, tools: unknown[]) {
+/**
+ * The messages with the end of what is to be cached marked on the message at `end`: on its last block that
+ * can carry the mark, which thinking cannot. Null where the message has none, or is not there.
+ */
+export function markedAt(messages: Anthropic.MessageParam[], end: number, mark: Anthropic.CacheControlEphemeral): Anthropic.MessageParam[] | null {
+  const message = messages[end]
+  if (!message) return null
+  const blocks: Anthropic.ContentBlockParam[] = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : [...(message.content as Anthropic.ContentBlockParam[])]
+  const at = blocks.findLastIndex((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking' && !(b.type === 'text' && !b.text))
+  if (at < 0) return null
+  blocks[at] = { ...blocks[at], cache_control: mark } as Anthropic.ContentBlockParam
+  return messages.map((m, i) => (i === end ? ({ ...m, content: blocks } as Anthropic.MessageParam) : m))
+}
+
+/**
+ * What a request for a reply says besides how long the reply may be. A count of its tokens is asked for with the same.
+ *
+ * The API keeps in its cache what a request holds up to a mark, and a later request reads it only where it
+ * holds the same up to that mark. Left to itself the mark is at the end of the request, which suits a
+ * conversation that goes on from there. `cacheEnd` is for a request whose end nothing goes on from: the
+ * message (counted from the first) after which the requests to come differ.
+ */
+function requestBody(model: string, effort: Effort | null, cache: CacheSettings, cacheEnd: number | null, request: ClaudeRequest, tools: unknown[]) {
+  const mark = { type: 'ephemeral' as const, ttl: cache.ttl === '1h' ? ('1h' as const) : ('5m' as const) }
+  const marked = cache.enabled && cacheEnd !== null ? markedAt(request.messages, cacheEnd, mark) : null
   return {
     model,
     thinking: REQUEST.thinking,
     // Without an effort the model uses its own default.
     ...(effort ? { output_config: { effort } } : {}),
     // Caches the growing prefix so each next page / question re-reads it cheaply.
-    ...(cache.enabled ? { cache_control: { type: 'ephemeral' as const, ttl: cache.ttl === '1h' ? ('1h' as const) : ('5m' as const) } } : {}),
+    ...(cache.enabled && !marked ? { cache_control: mark } : {}),
     tools: tools as Anthropic.ToolUnion[],
     system: request.system,
-    messages: request.messages,
+    messages: marked ?? request.messages,
   }
 }
 
@@ -297,12 +320,13 @@ export async function countReply(
   model: string,
   effort: Effort | null,
   cache: CacheSettings,
+  cacheEnd: number | null,
   request: ClaudeRequest,
   tools: unknown[],
   dropStaleThinking: boolean,
   signal: AbortSignal,
 ): Promise<number> {
-  const body = requestBody(model, effort, cache, request, tools)
+  const body = requestBody(model, effort, cache, cacheEnd, request, tools)
   // Asked once, and given up on rather than tried again: nothing waits on the number.
   const options = { signal, maxRetries: 0 }
   const counted = dropStaleThinking
@@ -320,6 +344,8 @@ export async function streamReply(
   model: string,
   effort: Effort | null,
   cache: CacheSettings,
+  /** See `requestBody`. */
+  cacheEnd: number | null,
   request: ClaudeRequest,
   /** Not stored with the conversation: every request offers the tools as the app has them now. */
   tools: unknown[],
@@ -332,7 +358,7 @@ export async function streamReply(
   signal: AbortSignal,
   onDelta: (delta: Delta) => void,
 ): Promise<Anthropic.Message> {
-  const body = { ...requestBody(model, effort, cache, request, tools), max_tokens: REQUEST.max_tokens }
+  const body = { ...requestBody(model, effort, cache, cacheEnd, request, tools), max_tokens: REQUEST.max_tokens }
   const stream = dropStaleThinking
     ? client.beta.messages.stream(
         {
