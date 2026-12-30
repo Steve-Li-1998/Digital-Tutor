@@ -7,7 +7,7 @@ import type { Backend, NativeWeb } from './backend'
 import { isStaleThinking, questionContent, type ToolDefinition } from './claude'
 import {
   LESSON_BOARD_INTRO, LESSON_DIGEST_CANCELLED, LESSON_DIGEST_INTRO, LESSON_DIGEST_PROMPT, LESSON_GO_ON, LESSON_HEARD, LESSON_PAGES_INTRO, LESSON_SUMMARY_PROMPT, LESSON_TOOL_NOT_RUN, MAX_TOOL_ROUNDS, STOPPED_TOOL,
-  isTimeTag, lessonBegins, lessonBoard, lessonInterrupted, lessonLooking, lessonResumes, localZone,
+  isTimeTag, lessonBegins, lessonBoard, lessonInterrupted, lessonLooking, lessonResumes, localZone, timeTag,
 } from './config'
 import { t } from './i18n'
 import { addLessonLines, loadLesson, saveLesson, setHeard, type LessonLine, type StoredLesson } from './lessonStore'
@@ -189,7 +189,7 @@ export class Lesson {
     saveLesson(path, lesson.lesson)
     const known = host.summaries()
     const directory = known.length ? `\n\n${LESSON_PAGES_INTRO}\n${known.map((entry) => `Page ${entry.page}: ${entry.summary}`).join('\n')}` : ''
-    lesson.take([lesson.app(lessonBegins(page, host.pages()) + directory)])
+    lesson.take([lesson.app(`${lesson.timeNow()}\n${lessonBegins(page, host.pages())}${directory}`)])
     return lesson
   }
 
@@ -212,7 +212,7 @@ export class Lesson {
     this.begun()
     // What the board holds goes first: the lesson may have ended on a passage that was never read out.
     const board = boardOf(this.lines)
-    this.take([this.app([...(board.length ? [lessonBoard(board)] : []), lessonResumes(page)].join('\n'))])
+    this.take([this.app([this.timeNow(), ...(board.length ? [lessonBoard(board)] : []), lessonResumes(page)].join('\n'))])
   }
 
   /** A lesson that was taken up goes on from here: how long it lasts is counted from now. */
@@ -235,6 +235,15 @@ export class Lesson {
     const line = this.newLine(raw)
     line.meta.step = true
     return line
+  }
+
+  /**
+   * The moment as a message of the reader's says it. What they say has it put before it whenever it is sent;
+   * what the app says when a lesson begins or is taken up says it too, in its own words, kept with them: the
+   * model is to know what time it is, and how long a lesson lay, before the reader has said anything.
+   */
+  private timeNow(): string {
+    return timeTag(this.host.now())
   }
 
   /** A message the app writes into the conversation. */

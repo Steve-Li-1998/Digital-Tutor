@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LessonEvent, LessonSentence } from '../shared/lesson'
 import type { StoreLine } from '../shared/types'
 import type { Backend, SendArgs, Turn } from './backend'
+import { timeTag } from './config'
 import { Lesson, boardOf, lessonEntries, type LessonHost } from './lesson'
 import { listLessons, loadLesson } from './lessonStore'
 import { Stopped, readReply } from './replies'
@@ -18,23 +19,35 @@ const reply = (...content: Block[]) => ({ role: 'assistant', content, stop_reaso
 const text = (t: string): Block => ({ type: 'text', text: t })
 const view = (id: string, page: number): Block => ({ type: 'tool_use', id, name: 'view_page', input: { page } })
 
-/** What a request held, as the model would read it: the role and the text of each message. */
+/** The time a message of the app's begins with, on a line of its own. */
+const TIMED = /^<current_time>.*<\/current_time>\n/
+
+/** The times the app's own messages in a request say, in their order. */
+const timesIn = (chain: StoreLine[]): string[] =>
+  chain.flatMap((line) => {
+    const content = (line.raw as { content: unknown }).content
+    return typeof content === 'string' && TIMED.test(content) ? [content.split('\n')[0]!] : []
+  })
+
+/** What a request held, as the model would read it: the role and the text of each message, without the time the app's own begin with. */
 const seen = (chain: StoreLine[]): string[] =>
   chain.map((line) => {
     const raw = line.raw as { role: string; content: unknown }
-    const said = typeof raw.content === 'string' ? raw.content : (raw.content as Array<{ type: string; text?: string; content?: unknown }>).map((part) => part.text ?? (part.type === 'tool_result' ? `[result ${String(part.content)}]` : `[${part.type}]`)).join(' | ')
+    const said = typeof raw.content === 'string' ? raw.content.replace(TIMED, '') : (raw.content as Array<{ type: string; text?: string; content?: unknown }>).map((part) => part.text ?? (part.type === 'tool_result' ? `[result ${String(part.content)}]` : `[${part.type}]`)).join(' | ')
     return `${raw.role}: ${said}`
   })
 
 function setup(script: Array<(args: SendArgs) => Promise<unknown> | unknown>, limits = { during: 1e9, atRest: 1e9 }) {
   const path = tmpDb()
   const asked: string[][] = []
+  const times: string[][] = []
   const events: LessonEvent[] = []
   const tokens = { next: 100 }
   const client: Backend = {
     api: 'anthropic-messages',
     async send(args): Promise<Turn> {
       asked.push(seen(args.chain))
+      times.push(timesIn(args.chain))
       const step = script.shift()
       if (!step) throw new Error('nothing more was expected to be asked')
       const raw = await step(args)
@@ -72,7 +85,7 @@ function setup(script: Array<(args: SendArgs) => Promise<unknown> | unknown>, li
       lesson.progress({ sentence: sentence.id, at: 'done' })
     }
   }
-  return { path, asked, events, host, client, synth, sentences, until, state, hearAll, tokens, emit: (e: LessonEvent) => void events.push(e) }
+  return { path, asked, times, events, host, client, synth, sentences, until, state, hearAll, tokens, emit: (e: LessonEvent) => void events.push(e) }
 }
 
 describe('a lesson', () => {
@@ -439,6 +452,9 @@ describe('a lesson', () => {
     again.go(5)
     await s.until(() => s.state() === 'listening' && s.asked.length === 3)
     expect(s.asked).toHaveLength(3)
+    // What began the lesson says when that was, and so does what takes it up: the model sees how long it lay.
+    expect(s.times[0]).toEqual([timeTag(new Date('2026-12-28T10:00:00.000Z'))])
+    expect(s.times[2]).toEqual([s.times[0]![0], timeTag(s.host.now())])
   })
 
   it('goes on with what the reader says when a lesson that was taken up is asked something first', async () => {
