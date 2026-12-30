@@ -890,13 +890,15 @@ export interface TutorApi {
   /** What was said in a lesson and heard, in order. */
   lessonEntries(id: string): Promise<ApiResult<import('./lesson').LessonEntry[]>>
   /** Begins a lesson with the reader on `page`, or takes one up again (`resume`). What it says comes through `onLesson`. */
-  lessonBegin(args: { page: number; total: number; resume?: string }): Promise<ApiResult<{ id: string; entries: import('./lesson').LessonEntry[] }>>
+  lessonBegin(args: { page: number; total: number; resume?: string; silent?: boolean }): Promise<ApiResult<{ id: string; entries: import('./lesson').LessonEntry[] }>>
   /** Leaves the lesson. Resolves once it is put away; `onLesson` tells of the lessons there are then. */
   lessonEnd(): Promise<void>
   /** Tells how far the reading has come. */
   lessonProgress(report: import('./lesson').LessonProgress): Promise<void>
   /** Says something to the teacher in writing. `points`: where the reader pointed or drew shortly before, in order. */
   lessonSay(args: { text: string; page: number; points?: Array<import('./lesson').TimedPoint['mark']>; images?: ImageAttachment[] }): Promise<ApiResult<void>>
+  /** Whether the lesson is only shown, not read out: no sentence is sent to be spoken while it is. */
+  lessonSilent(silent: boolean): Promise<void>
   /** More of the sound of what the reader is saying: one channel, 16-bit samples at 16 kHz. */
   lessonHear(sound: Uint8Array): Promise<void>
   /**

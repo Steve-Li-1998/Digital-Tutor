@@ -759,7 +759,7 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('lessonBegin', async (e, args: { page: number; total: number; resume?: string }): Promise<ApiResult<{ id: string; entries: LessonEntry[] }>> => {
+  ipcMain.handle('lessonBegin', async (e, args: { page: number; total: number; resume?: string; silent?: boolean }): Promise<ApiResult<{ id: string; entries: LessonEntry[] }>> => {
     const pane = paneOf(e)
     if (!pane?.session) return noSession()
     if (pane.lesson) return { ok: false, code: 'busy', message: t('已经在上课了。') }
@@ -792,6 +792,7 @@ function registerIpc(): void {
       return failure(error)
     }
     if (!lesson) return { ok: false, code: 'error', message: t('没有找到这一课。') }
+    lesson.setSilent(args.silent === true)
     pane.lesson = lesson
     return { ok: true, value: { id: lesson.id, entries: lesson.entries() } }
   })
@@ -802,6 +803,9 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('lessonProgress', (e, report: LessonProgress): void => paneOf(e)?.lesson?.progress(report))
+
+  // Whether the lesson is read out is the window's to say, and holds for whichever lesson it has.
+  ipcMain.handle('lessonSilent', (e, silent: boolean): void => paneOf(e)?.lesson?.setSilent(silent === true))
 
   // What the reader types in a lesson is said like anything they say aloud. Where they pointed shortly before
   // goes with it: there is no telling at which word, so it all stands after what they wrote. So do pictures.
@@ -1132,16 +1136,16 @@ else {
 
 void app.whenReady().then(() => {
   if (!first) return
-  // Windows shows notifications only for an app it knows by this name: the one the installer registers,
-  // and when run from the sources the program itself.
-  if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'local.digitaltutor.app' : process.execPath)
-  settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), keyring)
   // The app has a light interface only, and says so. A window without a title bar of its own keeps a thin edge
   // of the system's on its left, right and bottom (three pixels wide on a display at 150%), which the system
   // paints by this: left to a dark system it is a black line around a light window, with square corners
   // inside the round ones. Once there is a dark interface, this has to be whichever the interface is (see
   // CLAUDE.md).
   nativeTheme.themeSource = 'light'
+  // Windows shows notifications only for an app it knows by this name: the one the installer registers,
+  // and when run from the sources the program itself.
+  if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'local.digitaltutor.app' : process.execPath)
+  settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), keyring)
   setLocale(settings.get().locale, app.getLocale())
   usageLog = new UsageLog(join(app.getPath('userData'), 'usage.jsonl'))
   registerIpc()

@@ -5,6 +5,7 @@ import { sameImages } from '../images'
 import { ImageStrip, useAttachments } from './ImageStrip'
 import { Icon } from './Icon'
 import { composeQuestion, copyFormulasAsSource, inlineQuote, parseQuestion, type QuoteItem } from '../quote'
+import { QuoteChips, QuotedPassages } from './Quotes'
 import { Markdown } from './Markdown'
 import { NotesApproval } from './NotesApproval'
 import { t } from '../i18n'
@@ -108,8 +109,12 @@ interface Props {
   /** A line above the question box, once the cache has most likely gone. */
   cacheNote: ReactNode
   /** A passage (from this column or from the PDF) to add to the question box, with the remark on it. */
-  quote: { n: number; item: QuoteItem; send: boolean } | null
+  quote: { item: QuoteItem; send: boolean } | null
   onQuote: (item: QuoteItem, send: boolean) => void
+  /** The box has taken the passage: it is held no longer. */
+  onQuoteTaken: () => void
+  /** Told whether the lesson's tab is the one open. */
+  onLessonTab: (open: boolean) => void
 }
 
 const MIN_TEXT_ZOOM = 0.6
@@ -153,6 +158,8 @@ export function AiPanel(props: Props) {
   useEffect(() => {
     if (lessonOn) setTab('lesson')
   }, [lessonOn])
+  const { onLessonTab } = props
+  useEffect(() => onLessonTab(tab === 'lesson'), [tab, onLessonTab])
 
   const onScroll = (): void => {
     const el = scrollRef.current
@@ -203,7 +210,8 @@ export function AiPanel(props: Props) {
       </header>
 
       {tab === 'notes' && props.notes}
-      {tab === 'lesson' && props.lesson.panel}
+      {/* Kept while another tab is open, only out of sight: what is being written in it stays. */}
+      <div style={{ display: tab === 'lesson' ? 'contents' : 'none' }}>{props.lesson.panel}</div>
       <div className="ai-body" ref={scrollRef} onScroll={onScroll} onCopy={onCopy} hidden={tab !== 'explain'} style={{ '--ai-zoom': textZoom } as React.CSSProperties}>
         <Explain {...props} />
         <Qa
@@ -220,12 +228,15 @@ export function AiPanel(props: Props) {
         />
       </div>
 
-      <SelectionToolbar containerRef={scrollRef} scope=".markdown" canAsk={props.canAsk} onAsk={props.onQuote} />
+      {/* What is picked here is of this page, though not on it: it says so, since it may be asked on another. */}
+      <SelectionToolbar containerRef={scrollRef} scope=".markdown" canAsk={props.canAsk} onAsk={(item, send) => props.onQuote({ ...item, page, from: 'explanation' }, send)} />
 
       {liveQuestion?.approval && <NotesApproval page={liveQuestion.page} change={liveQuestion.approval.change} onDecide={liveQuestion.approval.decide} />}
       {props.lesson.approval && <NotesApproval page={LESSON_PAGE} change={props.lesson.approval.change} onDecide={props.lesson.approval.decide} />}
 
-      {tab !== 'lesson' && <Composer
+      {/* Out of sight on the lesson's tab, and kept: what is written in it, the passages and pictures gathered, and the questions that wait. */}
+      <Composer
+        hidden={tab === 'lesson'}
         page={page}
         canAsk={props.canAsk}
         canWrite={props.canWrite}
@@ -241,7 +252,8 @@ export function AiPanel(props: Props) {
         cacheIndicator={props.cacheIndicator}
         cacheNote={props.cacheNote}
         quote={props.quote}
-      />}
+        onQuoteTaken={props.onQuoteTaken}
+      />
     </aside>
   )
 }
@@ -527,47 +539,9 @@ function QuestionBody({ text, images }: { text: string; images: ImageAttachment[
   return (
     <>
       <ImageStrip images={images} />
-      {items.map((item, i) => (
-        <div className="quoted" key={i}>
-          <QuoteChip text={item.quote} />
-          {item.note && <p className="quoted-note">{item.note}</p>}
-        </div>
-      ))}
+      <QuotedPassages items={items} />
       {items.length ? body : text}
     </>
-  )
-}
-
-/**
- * The passages gathered for a question, above the box it is written in: one small chip each, showing the
- * remark on the passage, or the passage itself when nothing was said about it.
- */
-function QuoteChips({ items, onRemove }: { items: QuoteItem[]; onRemove: (index: number) => void }) {
-  if (items.length === 0) return null
-  return (
-    <div className="ask-chips">
-      {items.map((item, i) => (
-        <span className="ask-chip" key={i} title={item.note ? `${item.note}\n\n${t('“{text}”', { text: inlineQuote(item.quote) })}` : item.quote}>
-          <Icon name="message" size={13} />
-          <span className="ask-chip-text">{item.note || t('“{text}”', { text: inlineQuote(item.quote) })}</span>
-          <button onClick={() => onRemove(i)} aria-label={t('移除这段引用')} title={t('移除这段引用')}>
-            <Icon name="x" size={12} />
-          </button>
-        </span>
-      ))}
-    </div>
-  )
-}
-
-/**
- * A quoted passage inside a sent question: a reply arrow and the text in full, with formulas rendered.
- */
-function QuoteChip({ text }: { text: string }) {
-  return (
-    <div className="quote-chip">
-      <Icon name="reply" size={15} />
-      <Markdown text={text} />
-    </div>
   )
 }
 
@@ -811,8 +785,10 @@ interface Waiting {
 }
 
 function Composer({
-  page, canAsk, canWrite, summariesDue, ready, docKey, waitingRef, hint, onAsk, answering, onStop, picker, cacheIndicator, cacheNote, quote,
+  page, canAsk, canWrite, summariesDue, ready, docKey, waitingRef, hint, onAsk, answering, onStop, picker, cacheIndicator, cacheNote, quote, onQuoteTaken, hidden,
 }: {
+  onQuoteTaken: () => void
+  hidden: boolean
   answering: boolean
   onStop: () => void
   page: number
@@ -827,8 +803,8 @@ function Composer({
   picker: ReactNode
   cacheIndicator: ReactNode
   cacheNote: ReactNode
-  /** A passage to add to the box; `n` changes each time, so the same text can be quoted twice. */
-  quote: { n: number; item: QuoteItem; send: boolean } | null
+  /** A passage to add to the box: taken once, and said to be taken. */
+  quote: { item: QuoteItem; send: boolean } | null
 }) {
   const [text, setText] = useState('')
   const [quoted, setQuoted] = useState<QuoteItem[]>([])
@@ -903,16 +879,18 @@ function Composer({
       setQuoted((all) => [...all, quote.item])
       boxRef.current?.focus()
     }
-  }, [quote])
+    onQuoteTaken()
+  }, [quote, onQuoteTaken])
 
-  // Questions belong to a page: passages gathered on one page are not carried to the next. What was typed stays.
-  useEffect(() => setQuoted([]), [page])
+  // Passages gathered stay when the page is turned, as what was typed does: each says which page it is from.
+  // They do not outlive the PDF they are from.
+  useEffect(() => setQuoted([]), [docKey])
 
   const empty = !text.trim() && quoted.length === 0 && attachments.images.length === 0
   // A waiting question is shown on its own page only.
   const here = waiting.filter((item) => item.page === page && item.docKey === docKey)
   return (
-    <footer className="composer">
+    <footer className="composer" hidden={hidden}>
       {canWrite && cacheNote}
       {summariesDue && (
         <div className="summaries-due" role="status">

@@ -13,20 +13,28 @@ export function withQuote(quote: string, body: string): string {
 export interface QuoteItem {
   quote: string
   note: string
+  /** The page it was picked on: from the page itself, or (`from`) from what the column says of that page. */
+  page?: number
+  from?: 'explanation'
 }
 
 /** Opens the line that holds the reader's remark on the quote above it. */
 const NOTE = '↳ '
 
+/** The last line of a quote that says where it is from: `— p. 4`, or `— explanation of p. 4`. */
+const SOURCE = /^— (explanation of )?p\. (\d+)$/
+const sourceLine = (item: QuoteItem): string => (item.page ? `\n> — ${item.from === 'explanation' ? 'explanation of ' : ''}p. ${item.page}` : '')
+
 /**
  * A question as it is sent and stored: each quoted passage as a Markdown quote, followed by the remark on it
- * when there is one, then the question itself. A question with one quote and no remark is exactly what
- * `withQuote` writes, so questions stored before several quotes were possible read the same.
+ * when there is one, then the question itself. A quote that has a page ends with a line saying which. A
+ * question with one quote, no remark and no page is exactly what `withQuote` writes, so questions stored
+ * before several quotes were possible read the same.
  */
 export function composeQuestion(items: QuoteItem[], body: string): string {
   const blocks = items
     .filter((item) => item.quote.trim())
-    .map((item) => formatQuote(item.quote).trimEnd() + (item.note.trim() ? `\n\n${NOTE}${item.note.replace(/\s+/g, ' ').trim()}` : ''))
+    .map((item) => formatQuote(item.quote).trimEnd() + sourceLine(item) + (item.note.trim() ? `\n\n${NOTE}${item.note.replace(/\s+/g, ' ').trim()}` : ''))
   return [...blocks, body.trim()].filter(Boolean).join('\n\n')
 }
 
@@ -41,11 +49,14 @@ export function parseQuestion(text: string): { items: QuoteItem[]; body: string 
     if (start >= lines.length || !lines[start].startsWith('>')) break
     let end = start
     while (end < lines.length && lines[end].startsWith('>')) end++
-    const quote = lines.slice(start, end).map((line) => line.replace(/^> ?/, '')).join('\n')
+    const quoted = lines.slice(start, end).map((line) => line.replace(/^> ?/, ''))
+    const source = quoted.length > 1 ? SOURCE.exec(quoted.at(-1)!) : null
+    if (source) quoted.pop()
+    const quote = quoted.join('\n')
     let next = end
     while (next < lines.length && !lines[next].trim()) next++
     const noted = next < lines.length && lines[next].startsWith(NOTE)
-    items.push({ quote, note: noted ? lines[next].slice(NOTE.length).trim() : '' })
+    items.push({ quote, note: noted ? lines[next].slice(NOTE.length).trim() : '', ...(source ? { page: Number(source[2]), ...(source[1] ? { from: 'explanation' as const } : {}) } : {}) })
     at = noted ? next + 1 : end
   }
   return { items, body: lines.slice(at).join('\n').replace(/^\n+/, '') }

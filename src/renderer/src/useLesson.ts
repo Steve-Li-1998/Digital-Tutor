@@ -67,8 +67,12 @@ export interface LessonView {
   /** The page shown follows the teacher. */
   following: boolean
   follow(): void
+  /** The microphone is off: the reader is not listened to. */
   muted: boolean
   setMuted(muted: boolean): void
+  /** The lesson is not read out: its sentences are shown at the pace of reading, and none is sent to be spoken. */
+  silent: boolean
+  setSilent(silent: boolean): void
   paused: boolean
   setPaused(paused: boolean): void
   /** How loud the microphone is, from 0 to 1. Null without one. */
@@ -119,7 +123,11 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   const [highlight, setHighlight] = useState<HighlightMark | null>(null)
   const [teacherPage, setTeacherPage] = useState<number | null>(null)
   const [following, setFollowing] = useState(true)
+  // Whether the reader is listened to and whether the lesson is read out are the window's, not a lesson's:
+  // they stay as set for as long as the app is open, through the end of a lesson, the next one, and another
+  // PDF. Nothing resets them (see `reset`), and each lesson that begins is told both.
   const [muted, setMutedState] = useState(false)
+  const [silent, setSilentState] = useState(false)
   const [paused, setPausedState] = useState(false)
   const [level, setLevel] = useState<number | null>(null)
   const [action, setAction] = useState<{ kind: string; detail: string } | null>(null)
@@ -139,8 +147,8 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   const heard = useRef(new Map<string, { done: string; marks: LessonEntry['marks'] }>())
   /** The page this hook turned to itself: any other change of page is the reader's. */
   const turned = useRef<number | null>(null)
-  const latest = useRef({ page, numPages, following, paused, muted, id })
-  latest.current = { page, numPages, following, paused, muted, id }
+  const latest = useRef({ page, numPages, following, paused, muted, silent, id })
+  latest.current = { page, numPages, following, paused, muted, silent, id }
   /** What the reader pointed at lately, with the time on the computer's clock. */
   const points = useRef<Array<{ at: number; mark: PointMark | BoardPointMark }>>([])
   const speechBegan = useRef(0)
@@ -204,6 +212,7 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     setPausedState(false)
     setEnding(false)
     setStarting(false)
+    // `muted` and `silent` are left as they are: they belong to the window.
   }, [stopSound])
 
   // The lessons of the PDF that is open. One that goes on belongs to the PDF it was begun on.
@@ -323,7 +332,7 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
           drawnIn.current = null
         }
       },
-    })
+    }, latest.current.silent)
   }, [teacherAt])
 
   // What the main process tells of the lesson.
@@ -378,7 +387,7 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     setStarting(true)
     // The player is there before the first sentence can come; the microphone may be refused, and the lesson goes on without.
     player.current = makePlayer()
-    const result = await window.tutor.lessonBegin({ page: latest.current.page, total: latest.current.numPages, ...(resume ? { resume } : {}) })
+    const result = await window.tutor.lessonBegin({ page: latest.current.page, total: latest.current.numPages, silent: latest.current.silent, ...(resume ? { resume } : {}) })
     if (!result.ok) {
       stopSound()
       setStarting(false)
@@ -480,6 +489,13 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     mic.current?.mute(next)
   }, [])
 
+  const setSilent = useCallback((next: boolean): void => {
+    setSilentState(next)
+    // What has its sound already is no longer heard; what comes after is not sent to be spoken.
+    player.current?.setSilent(next)
+    if (latest.current.id !== null) void window.tutor.lessonSilent(next)
+  }, [])
+
   const setPaused = useCallback((next: boolean): void => {
     setPausedState(next)
     if (next) player.current?.hold()
@@ -555,6 +571,6 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
 
   return {
     active: id !== null, starting, ending, id, state, speaking, hearing, entries, board, partial, highlight, teacherPage, teacherLaser, ownLaser, laserOn, setLaserOn, pen,
-    following, follow, muted, setMuted, paused, setPaused, level, action, lessons, begin, end, say, broken, boardPoint, boardFresh, pointBoard, remove,
+    following, follow, muted, setMuted, silent, setSilent, paused, setPaused, level, action, lessons, begin, end, say, broken, boardPoint, boardFresh, pointBoard, remove,
   }
 }

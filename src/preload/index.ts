@@ -63,6 +63,7 @@ const api: TutorApi = {
   lessonEnd: () => ipcRenderer.invoke('lessonEnd'),
   lessonProgress: (report) => ipcRenderer.invoke('lessonProgress', report),
   lessonSay: (args) => ipcRenderer.invoke('lessonSay', args),
+  lessonSilent: (silent) => ipcRenderer.invoke('lessonSilent', silent),
   lessonHear: (sound) => ipcRenderer.invoke('lessonHear', sound),
   lessonHeard: (args) => ipcRenderer.invoke('lessonHeard', args),
   lessonDelete: (id) => ipcRenderer.invoke('lessonDelete', id),

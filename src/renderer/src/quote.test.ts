@@ -14,6 +14,12 @@ describe('several quotes in one question', () => {
   it('needs no question after the quotes, and keeps a remark on one line', () => {
     expect(parseQuestion(composeQuestion(items, ''))).toEqual({ items, body: '' })
     expect(composeQuestion([{ quote: 'q', note: ' 两行\n备注 ' }], '')).toBe('> q\n\n↳ 两行 备注')
+    // Where a passage is from is its last line.
+    const placed = [{ quote: 'a\nb', note: '备注', page: 4 }, { quote: 'c', note: '', page: 12, from: 'explanation' as const }]
+    expect(composeQuestion(placed, '问')).toBe('> a\n> b\n> — p. 4\n\n↳ 备注\n\n> c\n> — explanation of p. 12\n\n问')
+    expect(parseQuestion(composeQuestion(placed, '问'))).toEqual({ items: placed, body: '问' })
+    // A line like it that is all there is of a quote is the quote.
+    expect(parseQuestion('> — p. 4')).toEqual({ items: [{ quote: '— p. 4', note: '' }], body: '' })
   })
   it('reads a question stored with a single quote as before, and writes that form for one quote without a remark', () => {
     expect(parseQuestion('> 函数为 $f$\n> 第二行\n\n这是什么意思？')).toEqual({ items: [{ quote: '函数为 $f$\n第二行', note: '' }], body: '这是什么意思？' })

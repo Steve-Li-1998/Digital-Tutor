@@ -431,6 +431,22 @@ describe('a lesson', () => {
     expect(s.events.filter((e) => e.type === 'problem')).toEqual([{ type: 'problem', message: 'no voice' }])
   })
 
+  it('asks for no voice while the reader wants none, and shows the sentences at the same pace', async () => {
+    const s = setup([() => reply(text('一二三四五。Hello there.'))])
+    let spoken = 0
+    s.synth.speak = async (said) => {
+      spoken++
+      return { pcm: new Uint8Array(said.length * 320).fill(1), rate: 16000 }
+    }
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)
+    lesson.setSilent(true)
+    await s.until(() => s.sentences().length === 2)
+    expect(spoken).toBe(0)
+    expect(s.sentences().every((x) => x.pcm.every((byte) => byte === 0))).toBe(true)
+    expect(s.sentences().map((x) => Math.round((x.pcm.byteLength / 2 / x.rate) * 1000))).toEqual([1067, 733])
+    expect(s.events.filter((e) => e.type === 'problem')).toEqual([])
+  })
+
   it('tells of a request that failed, and listens again', async () => {
     const s = setup([() => Promise.reject(new Error('no network')), () => reply(text('好。'))])
     const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 1)

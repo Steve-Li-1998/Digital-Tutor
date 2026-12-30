@@ -5,7 +5,12 @@ import type { LessonView } from '../useLesson'
 import { Icon } from './Icon'
 import { ImageStrip, useAttachments } from './ImageStrip'
 import { Markdown } from './Markdown'
-import { selectionToText } from '../quote'
+import { composeQuestion, parseQuestion, selectionToText, type QuoteItem } from '../quote'
+import { QuoteChips, QuotedPassages } from './Quotes'
+import { SelectionToolbar } from './SelectionToolbar'
+
+/** A passage picked for the lesson's line, held until the line has taken it. `send`: said at once. */
+export type LessonQuote = { item: QuoteItem; send: boolean }
 
 /** How tall the transcript is to begin with: room for a question and its answer. */
 const TRANSCRIPT_HEIGHT = 150
@@ -55,7 +60,7 @@ interface BoardPointing {
 }
 
 /** The board above, the transcript below, each scrolling by itself, with a line between them that can be dragged. */
-function BoardAndTranscript({ board, entries, partial, live, pointing }: { board: string[]; entries: LessonEntry[]; partial?: string; live: boolean; pointing?: BoardPointing }) {
+function BoardAndTranscript({ board, entries, partial, live, shown, pointing, onQuote }: { board: string[]; entries: LessonEntry[]; partial?: string; live: boolean; shown: boolean; pointing?: BoardPointing; onQuote?: (item: QuoteItem, send: boolean) => void }) {
   const [height, setHeight] = useState(TRANSCRIPT_HEIGHT)
   const box = useRef<HTMLDivElement>(null)
   const boardRef = useRef<HTMLDivElement>(null)
@@ -66,11 +71,12 @@ function BoardAndTranscript({ board, entries, partial, live, pointing }: { board
   useEffect(() => {
     const el = transcriptRef.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [last?.id, last?.text, partial])
+    // Also when the tab comes back into sight: out of sight nothing can be scrolled.
+  }, [last?.id, last?.text, partial, shown])
   useEffect(() => {
     const el = boardRef.current
     if (el && live) el.scrollTop = el.scrollHeight
-  }, [board.length, live])
+  }, [board.length, live, shown])
 
   // Where the teacher points on the board is shown in red and brought into view, and stays so until they point
   // elsewhere or it is taken away.
@@ -169,12 +175,26 @@ function BoardAndTranscript({ board, entries, partial, live, pointing }: { board
         {entries.map((entry) => (
           <div key={entry.id} className={entry.by === 'reader' ? 'lesson-said reader' : 'lesson-said'}>
             {entry.images && <ImageStrip images={entry.images} />}
-            {entry.text}
+            <Said entry={entry} />
           </div>
         ))}
         {partial && <p className="lesson-said reader partial">{partial}</p>}
       </div>
+      {onQuote && <SelectionToolbar containerRef={box} scope=".lesson-passage .markdown, .lesson-said" canAsk onAsk={onQuote} />}
     </div>
+  )
+}
+
+/** What an entry says: of the reader's, the passages it quotes first, as in a question. */
+function Said({ entry }: { entry: LessonEntry }) {
+  if (entry.by !== 'reader') return <>{entry.text}</>
+  const { items, body } = parseQuestion(entry.text)
+  if (!items.length) return <>{entry.text}</>
+  return (
+    <>
+      <QuotedPassages items={items} />
+      {body}
+    </>
   )
 }
 
@@ -204,21 +224,39 @@ function statusOf(lesson: LessonView, page: number): { main: string; hint: strin
 }
 
 /** A line to write to the teacher in, for when speaking is not the thing to do. */
-function Typed({ lesson }: { lesson: LessonView }) {
+function Typed({ lesson, quote, onQuoteTaken }: { lesson: LessonView; quote: LessonQuote | null; onQuoteTaken: () => void }) {
   const [text, setText] = useState('')
+  // Passages picked from the pages, the board or the transcript: like pictures, they go with what is typed only.
+  const [quoted, setQuoted] = useState<QuoteItem[]>([])
   const attachments = useAttachments()
-  const empty = !text.trim() && attachments.images.length === 0
-  const send = (): void => {
-    if (empty || lesson.ending) return
+  const inputRef = useRef<HTMLInputElement>(null)
+  const empty = !text.trim() && quoted.length === 0 && attachments.images.length === 0
+  const send = (more: QuoteItem[] = []): void => {
+    const all = [...quoted, ...more]
+    if ((!text.trim() && all.length === 0 && attachments.images.length === 0) || lesson.ending) return
     const images = attachments.images
     setText('')
+    setQuoted([])
     attachments.setImages([])
-    void lesson.say(text.trim(), images)
+    void lesson.say(composeQuestion(all, text.trim()), images)
   }
+  const sendRef = useRef(send)
+  sendRef.current = send
+  useEffect(() => {
+    if (!quote) return
+    if (quote.send) sendRef.current([quote.item])
+    else {
+      setQuoted((all) => [...all, quote.item])
+      inputRef.current?.focus()
+    }
+    onQuoteTaken()
+  }, [quote, onQuoteTaken])
   return (
     <div className="lesson-typed" onDrop={lesson.ending ? undefined : attachments.onDrop} onDragOver={lesson.ending ? undefined : attachments.onDragOver}>
+      <QuoteChips items={quoted} onRemove={(i) => setQuoted((all) => all.filter((_, at) => at !== i))} />
       <ImageStrip images={attachments.images} onRemove={attachments.remove} />
       <input
+        ref={inputRef}
         type="text"
         value={text}
         placeholder={t('也可以打字，回车发送')}
@@ -234,7 +272,7 @@ function Typed({ lesson }: { lesson: LessonView }) {
           }
         }}
       />
-      <button className="icon-btn small" onClick={send} disabled={empty || lesson.ending} aria-label={t('发送')} title={t('发送')}>
+      <button className="icon-btn small" onClick={() => send()} disabled={empty || lesson.ending} aria-label={t('发送')} title={t('发送')}>
         <Icon name="arrow-up" size={15} />
       </button>
     </div>
@@ -269,7 +307,7 @@ function PastLesson({ info, onOpen, onRemove }: { info: LessonInfo; onOpen: () =
  * The lesson tab. While a lesson goes on: the board, the transcript, and at the bottom what is going on. Else
  * the lessons given before, any of which can be read again and taken up, and the way to begin a new one.
  */
-export function LessonPanel({ lesson, page, canBegin }: { lesson: LessonView; page: number; canBegin: boolean }) {
+export function LessonPanel({ lesson, page, canBegin, shown, quote, onQuote, onQuoteTaken }: { lesson: LessonView; page: number; canBegin: boolean; /** Its tab is the one open. */ shown: boolean; quote: LessonQuote | null; onQuoteTaken: () => void; onQuote: (item: QuoteItem, send: boolean) => void }) {
   const [open, setOpen] = useState<{ info: LessonInfo; entries: LessonEntry[] } | null>(null)
   // A lesson that is gone is no longer open to read.
   useEffect(() => {
@@ -280,8 +318,8 @@ export function LessonPanel({ lesson, page, canBegin }: { lesson: LessonView; pa
     const { main, hint } = statusOf(lesson, page)
     return (
       <div className="lesson">
-        <BoardAndTranscript board={lesson.board} entries={lesson.entries} partial={lesson.partial} live pointing={{ on: lesson.laserOn, onPoint: lesson.pointBoard, teacher: lesson.boardPoint, fresh: lesson.boardFresh }} />
-        <Typed lesson={lesson} />
+        <BoardAndTranscript board={lesson.board} entries={lesson.entries} partial={lesson.partial} live shown={shown} pointing={{ on: lesson.laserOn, onPoint: lesson.pointBoard, teacher: lesson.boardPoint, fresh: lesson.boardFresh }} onQuote={lesson.ending ? undefined : onQuote} />
+        <Typed lesson={lesson} quote={quote} onQuoteTaken={onQuoteTaken} />
         <div className="lesson-status" role="status">
           <Level level={lesson.muted ? null : lesson.level} />
           <span className="lesson-status-text">
@@ -312,7 +350,7 @@ export function LessonPanel({ lesson, page, canBegin }: { lesson: LessonView; pa
             <Icon name="waves" size={14} /> {t('接着上这一课')}
           </button>
         </div>
-        <BoardAndTranscript board={boardOf(open.entries)} entries={open.entries} live={false} />
+        <BoardAndTranscript board={boardOf(open.entries)} entries={open.entries} live={false} shown={shown} />
       </div>
     )
   }
@@ -356,7 +394,7 @@ export function LessonPanel({ lesson, page, canBegin }: { lesson: LessonView; pa
   )
 }
 
-/** Mute, pause and leave: beside the tabs, so they are there whichever tab is open. */
+/** The microphone, the sound, pause and leave: beside the tabs, so they are there whichever tab is open. */
 export function LessonControls({ lesson }: { lesson: LessonView }) {
   return (
     <div className="lesson-controls">
@@ -364,10 +402,19 @@ export function LessonControls({ lesson }: { lesson: LessonView }) {
         className={lesson.muted ? 'icon-btn small on' : 'icon-btn small'}
         onClick={() => lesson.setMuted(!lesson.muted)}
         aria-pressed={lesson.muted}
-        aria-label={lesson.muted ? t('取消静音') : t('静音')}
-        title={lesson.muted ? t('取消静音') : t('静音：不再听你说话')}
+        aria-label={lesson.muted ? t('打开麦克风') : t('麦克风静音')}
+        title={lesson.muted ? t('打开麦克风') : t('麦克风静音：不再听你说话')}
       >
         <Icon name={lesson.muted ? 'mic-off' : 'mic'} size={15} />
+      </button>
+      <button
+        className={lesson.silent ? 'icon-btn small on' : 'icon-btn small'}
+        onClick={() => lesson.setSilent(!lesson.silent)}
+        aria-pressed={lesson.silent}
+        aria-label={lesson.silent ? t('恢复朗读') : t('朗读静音')}
+        title={lesson.silent ? t('恢复朗读') : t('朗读静音：只显示文字，不合成语音')}
+      >
+        <Icon name={lesson.silent ? 'volume-off' : 'volume'} size={15} />
       </button>
       <button
         className="icon-btn small"

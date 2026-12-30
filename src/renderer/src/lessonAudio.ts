@@ -38,12 +38,24 @@ export class LessonPlayer {
   private frame = 0
   private held = false
   private busy = false
+  private out: GainNode | null = null
 
-  constructor(private readonly events: PlayerEvents) {}
+  constructor(private readonly events: PlayerEvents, private silent = false) {}
 
   private get audio(): AudioContext {
-    this.context ??= new AudioContext()
+    if (!this.context) {
+      this.context = new AudioContext()
+      this.out = this.context.createGain()
+      this.out.gain.value = this.silent ? 0 : 1
+      this.out.connect(this.context.destination)
+    }
     return this.context
+  }
+
+  /** Nothing is heard of what is read, which goes on as it was: for the sentences that had their sound already. */
+  setSilent(silent: boolean): void {
+    this.silent = silent
+    if (this.out) this.out.gain.value = silent ? 0 : 1
   }
 
   add(sentence: LessonSentence): void {
@@ -75,7 +87,7 @@ export class LessonPlayer {
       for (let i = 0; i < samples; i++) channel[i] = view.getInt16(i * 2, true) / 32768
       source = audio.createBufferSource()
       source.buffer = buffer
-      source.connect(audio.destination)
+      source.connect(this.out!)
       duration = buffer.duration * 1000
     }
     const playing: Playing = { sentence, began: audio.currentTime, duration, source, heard: 0, marked: 0 }

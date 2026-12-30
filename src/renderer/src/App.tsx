@@ -100,12 +100,17 @@ export function App() {
     if (settings) knowProfiles(settings.profiles)
   }, [settings])
   // Text selected in the PDF or in the AI column that the reader wants to ask about.
-  const [quote, setQuote] = useState<{ n: number; item: QuoteItem; send: boolean } | null>(null)
+  // It goes to the question box, or to the line of the lesson while a lesson is on and its tab is the one open.
+  // Held only from being picked until the box it is for has taken it.
+  const [quote, setQuote] = useState<{ item: QuoteItem; send: boolean; to: 'ask' | 'lesson' } | null>(null)
+  const quoteTaken = useCallback((): void => setQuote(null), [])
+  const [lessonTab, setLessonTab] = useState(false)
+  const quoteTo = useRef<'ask' | 'lesson'>('ask')
   const quoteSelection = useCallback(
     (item: QuoteItem, send: boolean): void => {
       // What was picked goes to the question box, so that has to be in view.
       setLayout((current) => (current.ai ? current : { ...current, ai: true }))
-      setQuote((q) => ({ n: (q?.n ?? 0) + 1, item, send }))
+      setQuote({ item, send, to: quoteTo.current })
     },
     [],
   )
@@ -235,8 +240,13 @@ export function App() {
       return null
     })
   }, [lessonBroken, lesson.active])
-  // What kept a lesson from beginning is no longer told once one has begun, nor for another PDF.
   const lessonOn = lesson.active
+  quoteTo.current = lessonTab && lesson.active && !lesson.ending ? 'lesson' : 'ask'
+  // What was picked for a lesson and not taken by its end is put away with the lesson.
+  useEffect(() => {
+    if (!lessonOn) setQuote((q) => (q?.to === 'lesson' ? null : q))
+  }, [lessonOn])
+  // What kept a lesson from beginning is no longer told once one has begun, nor for another PDF.
   const lessonDoc = doc?.pdfPath ?? null
   useEffect(() => {
     setLessonError(null)
@@ -1270,8 +1280,8 @@ export function App() {
           page={page}
           numPages={numPages}
           onPage={goto}
-          canAsk={canAsk}
-          onQuote={quoteSelection}
+          canAsk={canAsk || quoteTo.current === 'lesson'}
+          onQuote={(item, send) => quoteSelection({ ...item, page }, send)}
         />
         {layout.ai && (
           <Splitter
@@ -1329,11 +1339,13 @@ export function App() {
               notice={notesNotice}
             />
           }
-          quote={quote}
+          quote={quote?.to === 'ask' ? quote : null}
           onQuote={quoteSelection}
+          onQuoteTaken={quoteTaken}
+          onLessonTab={setLessonTab}
           lesson={{
             active: lesson.active || lesson.ending,
-            panel: <LessonPanel lesson={lesson} page={page} canBegin={!readonly && !opening} />,
+            panel: <LessonPanel lesson={lesson} page={page} canBegin={!readonly && !opening} shown={lessonTab} quote={quote?.to === 'lesson' ? quote : null} onQuote={quoteSelection} onQuoteTaken={quoteTaken} />,
             controls: <LessonControls lesson={lesson} />,
             approval: lessonApproval,
           }}

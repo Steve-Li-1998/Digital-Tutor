@@ -158,6 +158,8 @@ export class Lesson {
   private since = Date.now()
   private rest: ReturnType<typeof setTimeout> | null = null
   private voiceFailed = false
+  /** The reader wants no sound: sentences are shown at the pace of reading, and none is sent to be spoken. */
+  private silent = false
   /** The digest being written just now. */
   private digesting: Promise<boolean> | null = null
   /** The lesson is being ended: whatever runs stops once the digest being written is there. */
@@ -437,6 +439,11 @@ export class Lesson {
     if (reading.marks.length) this.speak(reading, { at: reading.length, text: '' }, signal, true)
   }
 
+  /** Whether the lesson is read out, or only shown. Holds from the next sentence that would be spoken. */
+  setSilent(silent: boolean): void {
+    this.silent = silent
+  }
+
   private speak(reading: Reading, sentence: Sentence, signal: AbortSignal, last: boolean): void {
     const end = sentence.at + sentence.text.length
     const mine = reading.marks.filter((mark) => last || mark.at < end)
@@ -456,7 +463,8 @@ export class Lesson {
       let pcm: Uint8Array = new Uint8Array()
       let rate = 16000
       let words: TimedWord[] | undefined
-      if (sentence.text.trim()) {
+      if (sentence.text.trim() && this.silent) ({ pcm, rate } = silenceFor(sentence.text))
+      else if (sentence.text.trim()) {
         try {
           const spoken = await this.synth.speak(sentence.text, signal)
           ;({ pcm, rate, words } = spoken)
