@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Entry } from '@napi-rs/keyring'
@@ -1136,6 +1136,12 @@ void app.whenReady().then(() => {
   // and when run from the sources the program itself.
   if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'local.digitaltutor.app' : process.execPath)
   settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), keyring)
+  // The app has a light interface only, and says so. A window without a title bar of its own keeps a thin edge
+  // of the system's on its left, right and bottom (three pixels wide on a display at 150%), which the system
+  // paints by this: left to a dark system it is a black line around a light window, with square corners
+  // inside the round ones. Once there is a dark interface, this has to be whichever the interface is (see
+  // CLAUDE.md).
+  nativeTheme.themeSource = 'light'
   setLocale(settings.get().locale, app.getLocale())
   usageLog = new UsageLog(join(app.getPath('userData'), 'usage.jsonl'))
   registerIpc()

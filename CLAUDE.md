@@ -84,3 +84,18 @@ opened, and a screenshot only when a request is put together that sends that pag
 
 Telling whether a segment has run out (`Session.lastSent`) goes through the lines in memory as well. That is
 cheap at any of these sizes and needs nothing done; should it ever show, group the lines by page first.
+
+## When a dark interface is added
+
+The main process tells the system that the app is light (`nativeTheme.themeSource = 'light'` in
+`src/main/index.ts`), because light is all the interface has. With a dark interface, set it to whichever the
+interface is at the moment: `'light'`, `'dark'`, or `'system'` where the interface follows the system.
+
+Why it matters: the window has no title bar of its own (`titleBarStyle: 'hidden'`), and such a window keeps a
+thin edge of the system's on its left, right and bottom: one pixel at 125%, three at 150%. The system paints
+it by this setting. Where it does not match the interface, the edge shows as a line of the other colour, and
+the corners at the bottom look square, since the interface is a rectangle inside the rounded edge. Found on
+Windows 11 in dark mode on a 4K display at 150%; a dark app such as VS Code hides it by being dark.
+
+The same setting decides whether the system's dialogs and menus in the app are light or dark, and what
+`prefers-color-scheme` says in the pages.
