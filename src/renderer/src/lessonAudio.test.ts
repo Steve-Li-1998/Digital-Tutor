@@ -1,5 +1,54 @@
-import { describe, expect, it } from 'vitest'
-import { LessonMic, VoiceGate, loudness, toPcm } from './lessonAudio'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LessonMic, LessonPlayer, VoiceGate, loudness, toPcm } from './lessonAudio'
+
+describe('the player', () => {
+  /** As much of the browser's sound as the player uses, saying whether it runs. */
+  class Sound {
+    static made: Sound[] = []
+    state = 'running'
+    currentTime = 0
+    destination = {}
+    constructor() {
+      Sound.made.push(this)
+    }
+    createGain = () => ({ gain: { value: 1 }, connect: () => {} })
+    createBuffer = (_channels: number, samples: number, rate: number) => ({ duration: samples / rate, getChannelData: () => new Float32Array(samples) })
+    createBufferSource = () => ({ buffer: null, connect: () => {}, start: () => {}, stop: () => {}, onended: null })
+    suspend = async () => void (this.state = 'suspended')
+    resume = async () => void (this.state = 'running')
+    close = async () => {}
+  }
+  const sentence = (id: number) => ({ id, line: 'a', text: 'hello', pcm: new Uint8Array(3200), rate: 16000, times: [0, 20, 40, 60, 80], marks: [] })
+  const player = (): LessonPlayer => {
+    Sound.made = []
+    vi.stubGlobal('AudioContext', Sound)
+    vi.stubGlobal('requestAnimationFrame', () => 0)
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    return new LessonPlayer({ onHeard: () => {}, onMark: () => {}, onProgress: () => {}, onBusy: () => {} })
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('stands still from the first sentence when it was held before any came', () => {
+    const reading = player()
+    reading.hold()
+    reading.add(sentence(1))
+    expect(Sound.made[0]!.state).toBe('suspended')
+    reading.release()
+    expect(Sound.made[0]!.state).toBe('running')
+  })
+
+  it('goes on once what it read is given up, and can be held anew for what comes', () => {
+    const reading = player()
+    reading.add(sentence(1))
+    reading.hold()
+    expect(Sound.made[0]!.state).toBe('suspended')
+    reading.flush()
+    expect(Sound.made[0]!.state).toBe('running')
+    reading.hold()
+    reading.add(sentence(2))
+    expect(Sound.made[0]!.state).toBe('suspended')
+  })
+})
 
 describe('telling speech from silence', () => {
   /** Feeds pieces of 64 ms at a loudness and gives what changed, piece by piece. */

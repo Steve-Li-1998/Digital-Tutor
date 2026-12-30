@@ -128,6 +128,8 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   // PDF. Nothing resets them (see `reset`), and each lesson that begins is told both.
   const [muted, setMutedState] = useState(false)
   const [silent, setSilentState] = useState(false)
+  /** The pause turned the microphone off, and the reader has not touched it since: it comes back on with the reading. */
+  const pauseMuted = useRef(false)
   const [paused, setPausedState] = useState(false)
   const [level, setLevel] = useState<number | null>(null)
   const [action, setAction] = useState<{ kind: string; detail: string } | null>(null)
@@ -212,7 +214,10 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     setPausedState(false)
     setEnding(false)
     setStarting(false)
-    // `muted` and `silent` are left as they are: they belong to the window.
+    // `muted` and `silent` are left as they are: they belong to the window. Only what a pause did to the
+    // microphone is undone with it.
+    if (pauseMuted.current) setMutedState(false)
+    pauseMuted.current = false
   }, [stopSound])
 
   // The lessons of the PDF that is open. One that goes on belongs to the PDF it was begun on.
@@ -364,6 +369,8 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
         whole.add(sentence)
       } else if (event.type === 'flush') {
         player.current?.flush()
+        // Giving up what was read lets the reading go; a pause that still holds, holds what comes next.
+        if (latest.current.paused) player.current?.hold()
         sentences.current.clear()
         setBroken((n) => n + 1)
         // Broken off: what was being drawn ends here and fades.
@@ -381,6 +388,19 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
       }
     })
   }, [reset])
+
+  /** The reading goes on, and the microphone is as it was before the pause, unless the reader set it meanwhile. */
+  const unpause = useCallback((): void => {
+    if (!latest.current.paused) return
+    setPausedState(false)
+    latest.current.paused = false
+    player.current?.release()
+    if (pauseMuted.current) {
+      pauseMuted.current = false
+      setMutedState(false)
+      mic.current?.mute(false)
+    }
+  }, [])
 
   const begin = useCallback(async (resume?: string): Promise<void> => {
     if (latest.current.id !== null || starting) return
@@ -424,6 +444,8 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
           setPartial('')
           ear.busy = false
           if (!heardNow.ok) onProblemRef.current(heardNow.message)
+          // Something was asked: the answer is to be heard, and the pause is over.
+          if (heardNow.ok && heardNow.value) unpause()
           // No speech after all: the reading goes on where it stopped.
           if ((!heardNow.ok || !heardNow.value) && !latest.current.paused) player.current?.release()
         })
@@ -446,7 +468,7 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
       ear.close()
       onProblemRef.current(error instanceof Error && error.name === 'NotAllowedError' ? t('没有麦克风的使用权限，这堂课只能听，不能说话。') : t('没能打开麦克风：{detail}', { detail: error instanceof Error ? error.message : String(error) }))
     }
-  }, [makePlayer, starting, stopSound])
+  }, [makePlayer, starting, stopSound, unpause])
 
   const end = useCallback(async (): Promise<void> => {
     if (latest.current.id === null) return
@@ -471,7 +493,10 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     points.current = []
     const result = await window.tutor.lessonSay({ text, page: latest.current.page, points: made, images })
     if (!result.ok) onProblemRef.current(result.message)
-  }, [])
+    // Something was asked: the answer is to be heard, and the pause is over. Only now, when what was being
+    // read has been given up: nothing more is heard of it.
+    else unpause()
+  }, [unpause])
 
   const follow = useCallback((): void => {
     setFollowing(true)
@@ -485,6 +510,8 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   }, [])
 
   const setMuted = useCallback((next: boolean): void => {
+    // Set by the reader: it is theirs from here, whatever a pause did.
+    pauseMuted.current = false
     setMutedState(next)
     mic.current?.mute(next)
   }, [])
@@ -497,10 +524,17 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   }, [])
 
   const setPaused = useCallback((next: boolean): void => {
-    setPausedState(next)
-    if (next) player.current?.hold()
-    else player.current?.release()
-  }, [])
+    if (!next) return unpause()
+    setPausedState(true)
+    latest.current.paused = true
+    player.current?.hold()
+    // Paused, the reader is not listened to either, until the reading goes on.
+    if (!latest.current.muted) {
+      pauseMuted.current = true
+      setMutedState(true)
+      mic.current?.mute(true)
+    }
+  }, [unpause])
 
   const setLaserOn = useCallback((on: boolean): void => {
     setLaserOnState(on)

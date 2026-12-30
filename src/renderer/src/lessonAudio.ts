@@ -48,6 +48,8 @@ export class LessonPlayer {
       this.out = this.context.createGain()
       this.out.gain.value = this.silent ? 0 : 1
       this.out.connect(this.context.destination)
+      // Held before there was anything to read: it is made standing still.
+      if (this.held) void this.context.suspend()
     }
     return this.context
   }
