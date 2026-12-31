@@ -14,6 +14,11 @@ export interface PlayerEvents {
    * how many milliseconds the reading gets there: the line can be drawn towards it meanwhile.
    */
   onMark(sentence: LessonSentence, mark: Mark, ahead: { mark: PointMark; in: number } | null): void
+  /**
+   * A sentence begins whose first mark goes on with a line, in so many milliseconds: a line left open by the
+   * sentence before can be drawn towards it from the first word on.
+   */
+  onAhead(sentence: LessonSentence, ahead: { mark: PointMark; in: number }): void
   onProgress(report: LessonProgress): void
   /** Whether something is being read out or waits to be. */
   onBusy(busy: boolean): void
@@ -95,6 +100,11 @@ export class LessonPlayer {
     const playing: Playing = { sentence, began: audio.currentTime, duration, source, heard: 0, marked: 0 }
     this.playing = playing
     this.events.onProgress({ sentence: sentence.id, at: 'started' })
+    const first = [...sentence.marks].sort((a, b) => a.at - b.at)[0]
+    const until = first ? (sentence.times[first.at] ?? 0) : 0
+    if (source && first && until > 0 && first.mark.kind === 'point' && (first.mark.line === 'to' || first.mark.line === 'end')) {
+      this.events.onAhead(sentence, { mark: first.mark, in: until })
+    }
     if (source) {
       source.onended = () => {
         if (this.playing === playing) this.finish(playing)

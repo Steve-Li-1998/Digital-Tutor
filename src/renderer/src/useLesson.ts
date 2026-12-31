@@ -119,6 +119,9 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   const ownLaser = useRef(new Laser(true)).current
   /** The message the line the teacher is drawing belongs to: it ends with that message. */
   const drawnIn = useRef<string | null>(null)
+  /** Whether the teacher's turn is over, and whether nothing is being read or waits to be: known as they are told. */
+  const turnOver = useRef(true)
+  const quiet = useRef(true)
   /** The stroke the reader is making: where it has been, with the computer's clock. */
   const stroke = useRef<Array<{ at: number; page: number; x: number; y: number }> | null>(null)
   const [highlight, setHighlight] = useState<HighlightMark | null>(null)
@@ -165,16 +168,18 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
   const turnRef = useRef(turn)
   turnRef.current = turn
 
+  /** The page the teacher is on, known the moment it changes: the state of the same name is for what is shown. */
+  const teacherIs = useRef<number | null>(null)
   const teacherAt = useCallback((next: number): void => {
     if (next < 1 || (latest.current.numPages > 0 && next > latest.current.numPages)) return
-    setTeacherPage((current) => {
-      if (current !== next) {
-        // What was pointed at belongs to the page it was on, and a line that was being drawn there is over.
-        teacherLaser.lift(performance.now())
-        setHighlight((h) => (h && h.page !== next ? null : h))
-      }
-      return next
-    })
+    // Told at once, ahead of anything that is then drawn: what the window shows of it may follow a moment later.
+    if (teacherIs.current !== next) {
+      teacherIs.current = next
+      // What was pointed at belongs to the page it was on, and a line that was being drawn there is over.
+      teacherLaser.lift(performance.now())
+      setHighlight((h) => (h && h.page !== next ? null : h))
+    }
+    setTeacherPage(next)
     if (latest.current.following && latest.current.page !== next) {
       turned.current = next
       turnRef.current(next)
@@ -197,6 +202,8 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     points.current = []
     stroke.current = null
     drawnIn.current = null
+    turnOver.current = true
+    quiet.current = true
     setBoardPoint(null)
     setBoardFresh([])
     boardCount.current = 0
@@ -211,6 +218,7 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
     setBoard([])
     setPartial('')
     setHighlight(null)
+    teacherIs.current = null
     setTeacherPage(null)
     setAction(null)
     setFollowing(true)
@@ -326,6 +334,11 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
           drawnIn.current = sentence.line
         }
       },
+      onAhead: (sentence: LessonSentence, next) => {
+        // A line the sentence before left open goes on towards its next point while the words up to it are spoken.
+        if (drawnIn.current !== sentence.line || teacherLaser.onPage !== next.mark.page) return
+        teacherLaser.to(next.mark.page, next.mark.x, next.mark.y, performance.now(), { over: next.in, draw: true })
+      },
       onProgress: (report) => {
         if (report.at === 'done') {
           sentences.current.get(report.sentence)?.()
@@ -335,8 +348,10 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
       },
       onBusy: (busy) => {
         setSpeaking(busy)
-        // Nothing more to read: a line that was never ended is over with what was said.
-        if (!busy) {
+        quiet.current = !busy
+        // Nothing more to read, and nothing more to come: a line that was never ended is over with what was
+        // said. While the turn goes on, the next sentence may only be late, and the line waits for it.
+        if (!busy && turnOver.current) {
           teacherLaser.lift(performance.now())
           drawnIn.current = null
         }
@@ -359,6 +374,12 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
       if (latest.current.id === null && !player.current) return
       if (event.type === 'state') {
         setState(event.state)
+        turnOver.current = event.state !== 'thinking' && event.state !== 'compacting'
+        // The turn is over with nothing left to read: a line that was never ended is over as well.
+        if (turnOver.current && quiet.current) {
+          teacherLaser.lift(performance.now())
+          drawnIn.current = null
+        }
         if (event.state !== 'thinking') setAction(null)
       } else if (event.type === 'sentence') {
         const sentence = { ...event.sentence, pcm: new Uint8Array(event.sentence.pcm) }

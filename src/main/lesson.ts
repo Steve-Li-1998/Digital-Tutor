@@ -327,8 +327,12 @@ export class Lesson {
         this.busy = false
         this.keep()
         if (!signal.aborted && !this.closed) {
-          this.emit({ type: 'state', state: 'listening' })
           this.restLater()
+          // The reader's turn is told once all that was said has its sound: until then there is more to come.
+          const tell = (): void => {
+            if (!signal.aborted && !this.closed && !this.busy) this.emit({ type: 'state', state: 'listening' })
+          }
+          void this.voice.then(tell, tell)
         }
       })
   }

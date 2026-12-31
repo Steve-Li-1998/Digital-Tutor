@@ -24,7 +24,7 @@ describe('the player', () => {
     vi.stubGlobal('AudioContext', Sound)
     vi.stubGlobal('requestAnimationFrame', () => 0)
     vi.stubGlobal('cancelAnimationFrame', () => {})
-    return new LessonPlayer({ onHeard: () => {}, onMark: () => {}, onProgress: () => {}, onBusy: () => {} })
+    return new LessonPlayer({ onHeard: () => {}, onMark: () => {}, onAhead: () => {}, onProgress: () => {}, onBusy: () => {} })
   }
   afterEach(() => vi.unstubAllGlobals())
 
