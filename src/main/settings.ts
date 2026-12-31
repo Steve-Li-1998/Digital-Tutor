@@ -152,7 +152,7 @@ function speechOf(lesson: Record<string, unknown>, hasKey: (account: string) => 
       const id = text(a.id).trim()
       if (!id || seen.has(id) || !isService(a.service)) continue
       seen.add(id)
-      accounts.push({ id, name: text(a.name).trim() || '未命名', service: a.service, url: SPEECH_WITH_URL.includes(a.service) ? text(a.url).trim() : '', appId: a.service === 'volcengine' ? text(a.appId).trim() : '', region: a.service === 'azure' ? text(a.region).trim() : '' })
+      accounts.push({ id, name: text(a.name).trim() || '未命名', service: a.service, url: SPEECH_WITH_URL.includes(a.service) ? text(a.url).trim() : '', appId: a.service === 'volcengine' ? text(a.appId).trim() : '', region: a.service === 'azure' ? text(a.region).trim() : '', ...(Number.isInteger(a.limit) && (a.limit as number) >= 1 ? { limit: a.limit as number } : {}) })
     }
   } else {
     const aliyun = record(lesson.aliyun)

@@ -25,6 +25,9 @@ const LISTEN_NOTE: Partial<Record<SpeechService, string>> = {
   minimax: 'MiniMax 要等你说完一段才识别，说话的过程中不显示文字。',
 }
 
+/** The requests a minute the limit of an account starts at when it is turned on. */
+const DEFAULT_LIMIT = 20
+
 /** What was typed as the key of an account, by its id. Null: the saved key is to be cleared. */
 type Keys = Record<string, string | null | undefined>
 
@@ -170,7 +173,7 @@ export function LessonSettingsSection({ view, lesson, onLesson, keys, onKeys }: 
                 <span>{t('语音服务')}</span>
                 <Select
                   value={selected.service}
-                  onChange={(value) => patch({ service: value as SpeechService, url: '', appId: '', region: '' })}
+                  onChange={(value) => patch({ service: value as SpeechService, url: '', appId: '', region: '', limit: undefined })}
                   options={(Object.keys(SERVICE_NAMES) as SpeechService[]).map((service) => ({ value: service, label: t(SERVICE_NAMES[service]) }))}
                   aria-label={t('语音服务')}
                 />
@@ -232,6 +235,26 @@ export function LessonSettingsSection({ view, lesson, onLesson, keys, onKeys }: 
                   note={t('不填就用国内平台的地址。国际平台的账号填 https://api.minimax.io。')}
                 />
               )}
+              <label className="check">
+                <input type="checkbox" checked={selected.limit !== undefined} onChange={(e) => patch({ limit: e.target.checked ? DEFAULT_LIMIT : undefined })} />
+                <span>
+                  {withParts(t('限制朗读请求，每分钟最多{n}次'), {
+                    n: (
+                      <input
+                        className="number-input"
+                        type="number"
+                        min={1}
+                        value={selected.limit ?? DEFAULT_LIMIT}
+                        disabled={selected.limit === undefined}
+                        onChange={(e) => patch({ limit: Math.max(0, Math.round(Number(e.target.value) || 0)) })}
+                        onBlur={() => patch({ limit: Math.max(1, selected.limit ?? DEFAULT_LIMIT) })}
+                        aria-label={t('每分钟的朗读请求数')}
+                      />
+                    ),
+                  })}
+                </span>
+              </label>
+              <small className="muted">{t('语音服务限制了每分钟的请求数时勾选。朗读时一句话是一次请求；到了上限，后面的句子等有了余量再发，不会被拒绝。')}</small>
               <div className="profile-actions">
                 {saved && (
                   <button className="link" onClick={() => onKeys({ ...keys, [selected.id]: null })}>

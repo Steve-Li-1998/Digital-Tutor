@@ -18,7 +18,7 @@ import { opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS, fillLessonPrompt, fillTranslationPrompt } from './config'
 import { Lesson, lessonEntries } from './lesson'
 import { deleteLesson, listLessons, loadLesson } from './lessonStore'
-import type { Listening, Recognizer, Synthesizer } from './speech'
+import { paced, type Listening, type Recognizer, type Synthesizer } from './speech'
 import { aliyunRecognizer, aliyunSynthesizer } from './speechAliyun'
 import { volcRecognizer, volcSynthesizer } from './speechVolc'
 import { elevenRecognizer, elevenSynthesizer } from './speechElevenLabs'
@@ -286,6 +286,19 @@ function runConfig(pane: Pane): RunConfig {
 
 /** The service that reads out, as the settings have it now. What it is given is read anew for every sentence. */
 function synthesizer(): Synthesizer {
+  const of = () => settings.get().lesson.speak
+  return paced(bareSynthesizer(), () => {
+    const account = of().account
+    let sent = spokenAt.get(account)
+    if (!sent) spokenAt.set(account, (sent = []))
+    return { limit: settings.speechAccount(account)?.limit ?? null, sent }
+  })
+}
+
+/** When the requests to read out of the last minute were sent, by the account they went to: an account's limit holds across lessons. */
+const spokenAt = new Map<string, number[]>()
+
+function bareSynthesizer(): Synthesizer {
   const of = () => settings.get().lesson.speak
   const access = () => speechAccess(of().account)
   const voice = () => ({ model: of().model, voice: of().voice })

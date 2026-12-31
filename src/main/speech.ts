@@ -20,6 +20,52 @@ export interface Synthesizer {
   speak(text: string, signal: AbortSignal): Promise<Spoken>
 }
 
+/** Waits so many milliseconds, or fails as soon as the signal is aborted. */
+const rest = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason)
+    const stop = (): void => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', stop)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', stop, { once: true })
+  })
+
+const MINUTE = 60_000
+
+/**
+ * A synthesizer that keeps to so many requests a minute: a sentence that would be one too many waits until the
+ * minute has room for it, instead of being sent and refused. `pace` is read anew for every sentence: the most
+ * requests in any one minute (null: as many as there are), and the times of those sent, which whoever makes
+ * this keeps, so that they outlast a lesson.
+ */
+export function paced(
+  synth: Synthesizer,
+  pace: () => { limit: number | null; sent: number[] },
+  clock: { now(): number; rest(ms: number, signal: AbortSignal): Promise<void> } = { now: Date.now, rest },
+): Synthesizer {
+  return {
+    async speak(text, signal) {
+      for (;;) {
+        const { limit, sent } = pace()
+        if (!limit) break
+        const now = clock.now()
+        while (sent.length && sent[0] <= now - MINUTE) sent.shift()
+        if (sent.length < limit) {
+          sent.push(now)
+          break
+        }
+        await clock.rest(sent[sent.length - limit] + MINUTE - now, signal)
+      }
+      return synth.speak(text, signal)
+    },
+  }
+}
+
 /** What the reader said in one go. */
 export interface Heard {
   text: string

@@ -140,6 +140,10 @@ export const en: Dictionary = {
     'The region the speech resource is in, written as the Azure portal writes it, for example eastus or westeurope. The key of that resource goes in as the API key above.',
   'MiniMax 的服务地址（可不填）': 'MiniMax service address (optional)',
   '不填就用国内平台的地址。国际平台的账号填 https://api.minimax.io。': 'Left empty, the address of the platform in China is used. An account of the international platform enters https://api.minimax.io.',
+  '限制朗读请求，每分钟最多{n}次': 'Limit the requests to read out to at most {n} a minute',
+  '每分钟的朗读请求数': 'Requests to read out a minute',
+  '语音服务限制了每分钟的请求数时勾选。朗读时一句话是一次请求；到了上限，后面的句子等有了余量再发，不会被拒绝。':
+    'Tick this where the speech service allows only so many requests a minute. Each sentence read out is one request; at the limit, the sentences that follow wait until there is room again, instead of being refused.',
   '上课中压缩的阈值（token）': 'Size to condense at during a lesson (tokens)',
   '一堂课的对话超过这个长度，就让模型写一份压缩稿，之后从压缩稿接着讲。':
     'Once the conversation of a lesson is longer than this, the model writes a digest of it and the lesson goes on from that.',
@@ -282,6 +286,10 @@ export const de: Dictionary = {
     'Die Region, in der die Sprachressource liegt, so geschrieben wie im Azure-Portal, zum Beispiel eastus oder westeurope. Der Schlüssel dieser Ressource kommt oben als API-Schlüssel hinein.',
   'MiniMax 的服务地址（可不填）': 'Dienstadresse von MiniMax (optional)',
   '不填就用国内平台的地址。国际平台的账号填 https://api.minimax.io。': 'Bleibt das Feld leer, gilt die Adresse der Plattform in China. Ein Konto der internationalen Plattform trägt https://api.minimax.io ein.',
+  '限制朗读请求，每分钟最多{n}次': 'Anfragen zum Vorlesen begrenzen, höchstens {n} pro Minute',
+  '每分钟的朗读请求数': 'Anfragen zum Vorlesen pro Minute',
+  '语音服务限制了每分钟的请求数时勾选。朗读时一句话是一次请求；到了上限，后面的句子等有了余量再发，不会被拒绝。':
+    'Ankreuzen, wenn der Sprachdienst nur eine bestimmte Zahl von Anfragen pro Minute zulässt. Jeder vorgelesene Satz ist eine Anfrage; ist die Grenze erreicht, warten die folgenden Sätze, bis wieder Platz ist, statt abgelehnt zu werden.',
   '上课中压缩的阈值（token）': 'Größe, bei der während der Stunde zusammengefasst wird (Token)',
   '一堂课的对话超过这个长度，就让模型写一份压缩稿，之后从压缩稿接着讲。':
     'Ist das Gespräch einer Stunde länger als dies, schreibt das Modell eine Zusammenfassung, und die Stunde geht von dieser aus weiter.',

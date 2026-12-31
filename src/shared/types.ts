@@ -697,6 +697,11 @@ export interface SpeechAccount {
   appId: string
   /** Azure only: the region the resource is in, as Azure writes it (`eastus`). */
   region: string
+  /**
+   * The most requests to read out that are sent in any one minute, a sentence being one request. Left out: as
+   * many as there are. For an account the service allows only so many a minute.
+   */
+  limit?: number
 }
 
 /** What a spoken lesson goes by. */

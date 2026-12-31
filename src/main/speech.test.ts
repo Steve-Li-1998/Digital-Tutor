@@ -1,6 +1,6 @@
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { durationOf, samplesOf, wavOf, type Socket } from './speech'
+import { durationOf, paced, samplesOf, wavOf, type Socket } from './speech'
 import { aliyunRecognizer, aliyunSynthesizer, aliyunWords } from './speechAliyun'
 import { readVolcFrame, volcFrame, volcRecognizer, volcSynthesizer, volcWords } from './speechVolc'
 import { elevenRecognizer, elevenSynthesizer, elevenWords } from './speechElevenLabs'
@@ -49,6 +49,53 @@ class FakeSocket {
 }
 
 const event = (task: string, name: string, payload: object = {}, header: object = {}): string => JSON.stringify({ header: { task_id: task, event: name, ...header }, payload })
+
+describe('A limit of requests a minute', () => {
+  const none = new AbortController().signal
+  /** A clock that moves only by being waited on, and a synthesizer that notes when it was asked. */
+  const setup = (limit: number | null, sent: number[] = []) => {
+    let time = 1_000_000
+    const asked: number[] = []
+    const clock = {
+      now: () => time,
+      rest: async (ms: number, signal: AbortSignal) => {
+        if (signal.aborted) throw signal.reason
+        time += ms
+      },
+    }
+    const synth = paced({ speak: async () => (asked.push(time), { pcm: new Uint8Array(), rate: 16000 }) }, () => ({ limit, sent }), clock)
+    return { synth, asked, pass: (ms: number) => (time += ms) }
+  }
+
+  it('holds the request that would be one too many until the first of the minute is a minute old', async () => {
+    const { synth, asked, pass } = setup(3)
+    for (let i = 0; i < 3; i++) {
+      await synth.speak('a', none)
+      pass(1000)
+    }
+    await synth.speak('a', none)
+    await synth.speak('a', none)
+    expect(asked.map((at) => at - asked[0])).toEqual([0, 1000, 2000, 60_000, 61_000])
+  })
+
+  it('holds nothing where there is no limit, and counts what was sent before', async () => {
+    const free = setup(null)
+    for (let i = 0; i < 50; i++) await free.synth.speak('a', none)
+    expect(new Set(free.asked).size).toBe(1)
+    const { synth, asked } = setup(1, [1_000_000 - 20_000])
+    await synth.speak('a', none)
+    expect(asked).toEqual([1_040_000])
+  })
+
+  it('gives up the wait when the sentence is no longer wanted', async () => {
+    const { synth, asked } = setup(1)
+    await synth.speak('a', none)
+    const aborter = new AbortController()
+    aborter.abort(new Error('gone'))
+    await expect(synth.speak('a', aborter.signal)).rejects.toThrow('gone')
+    expect(asked).toHaveLength(1)
+  })
+})
 
 describe('Alibaba Cloud', () => {
   it('speaks a sentence as one task and reads the sound and the words', async () => {
