@@ -284,7 +284,7 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .markdown table { border-collapse: collapse; margin: 0 0 10px; display: block; overflow-x: auto; }
 .markdown th, .markdown td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; }
 .markdown hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
-.markdown a { color: var(--accent-ink); }
+.markdown a, .lesson-said a { color: var(--accent-ink); }
 .markdown details { margin: 0 0 10px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; }
 .markdown summary { padding: 6px 0; cursor: pointer; font-weight: 500; }
 .markdown details[open] > summary { margin-bottom: 4px; }
@@ -670,13 +670,13 @@ button.thumb-dot:hover .dot { background: none; box-shadow: inset 0 0 0 1.5px va
 .warning > .icon { flex: none; margin-top: 2px; color: #a16a00; }
 
 /* A cited web source, shown as a small pill with the site's name. */
-.markdown a.cite {
+.markdown a.cite, .lesson-said a.cite {
   /* Inline, not a block in the line: a full stop after it must not be left alone on the next one. */
   margin: 0 2px; padding: 1px 7px 2px; border-radius: 999px; vertical-align: 1px;
   background: var(--bg-app); border: 1px solid var(--border); color: var(--ink-2);
   font-size: 11px; line-height: 17px; text-decoration: none; white-space: nowrap;
 }
-.markdown a.cite:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
+.markdown a.cite:hover, .lesson-said a.cite:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
 
 /* Token counts and cost of one reply, shown while its "i" is hovered or focused. */
 .usage-info { position: relative; display: inline-flex; }

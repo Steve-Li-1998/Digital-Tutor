@@ -132,6 +132,73 @@ describe('marks in what the teacher writes', () => {
     }
   })
 
+  it('take a source out of what is spoken', () => {
+    const cite = (name: string, url: string) => ({ kind: 'cite', name, url })
+    expect(readMarks('双方继续换俘 ([澎湃新闻](https://www.thepaper.cn/expressNews/2026-12-31))；美国方面')).toEqual({
+      text: '双方继续换俘 ；美国方面',
+      marks: [{ at: 7, mark: cite('澎湃新闻', 'https://www.thepaper.cn/expressNews/2026-12-31') }],
+    })
+    // Several in one pair of brackets, the brackets of a Chinese text, an address with brackets of its own.
+    expect(readMarks('甲（[a](https://a.example/x)、[b](https://b.example/y_(z))）乙')).toEqual({
+      text: '甲乙',
+      marks: [{ at: 1, mark: cite('a', 'https://a.example/x') }, { at: 1, mark: cite('b', 'https://b.example/y_(z)') }],
+    })
+    expect(writeMark({ kind: 'cite', name: 'a', url: 'https://a.example/' })).toBe('([a](https://a.example/))')
+    // A link that is part of the sentence, and brackets that hold more than links, stay as they are.
+    for (const kept of ['f(x) = (a + b)', '([1, 2] 是区间)', '([a](ftp://a.example/))', '区间 [0, 1](闭区间) 上', 'a[i] 和 [x]']) expect(readMarks(kept)).toEqual({ text: kept, marks: [] })
+    // What the reader wrote is theirs as it stands.
+    expect(readMarks('看 ([a](https://a.example/))', { cites: false }).text).toBe('看 ([a](https://a.example/))')
+  })
+
+  it('say a link by its name', () => {
+    const link = (name: string, url: string) => ({ kind: 'link', name, url })
+    expect(readMarks('可以看 [这篇教程](https://a.example/t_(1)) 了解。')).toEqual({ text: '可以看 这篇教程 了解。', marks: [{ at: 4, mark: link('这篇教程', 'https://a.example/t_(1)') }] })
+    // With more than the link in the brackets it is a link, not a source; an address for a name is said as its site.
+    expect(readMarks('（见 [a](https://a.example/)）')).toEqual({ text: '（见 a）', marks: [{ at: 3, mark: link('a', 'https://a.example/') }] })
+    expect(readMarks('[https://www.bilibili.com/x](https://www.bilibili.com/x)')).toEqual({ text: 'bilibili', marks: [{ at: 0, mark: link('bilibili', 'https://www.bilibili.com/x') }] })
+    expect(writeMark({ kind: 'link', name: 'a', url: 'https://a.example/' })).toBe('[a](https://a.example/)')
+    expect(readMarks('看 [a](https://a.example/)', { cites: false }).text).toBe('看 [a](https://a.example/)')
+    const source = '甲[乙](https://b.example/x)丙 [0, 1] 丁[戊](不是网址)己'
+    const whole = readMarks(source)
+    expect(whole.text).toBe('甲乙丙 [0, 1] 丁[戊](不是网址)己')
+    for (let size = 1; size <= 9; size++) {
+      const reader = new MarkReader()
+      let text = ''
+      const marks = []
+      for (let i = 0; i < source.length; i += size) {
+        const got = reader.feed(source.slice(i, i + size))
+        text += got.text
+        marks.push(...got.marks)
+      }
+      const rest = reader.end()
+      expect({ text: text + rest.text, marks: [...marks, ...rest.marks] }).toEqual(whole)
+    }
+  })
+
+  it('find a source whatever the pieces it comes in, and hold back no more than may be one', () => {
+    const source = '甲 (乙) 丙([a](https://a.example/x?y=1), [b](https://b.example/))丁 ([1] 戊)己（[c](https://c.example/)）'
+    const whole = readMarks(source)
+    expect(whole.text).toBe('甲 (乙) 丙丁 ([1] 戊)己')
+    expect(whole.marks).toHaveLength(3)
+    for (let size = 1; size <= 9; size++) {
+      const reader = new MarkReader()
+      let text = ''
+      const marks = []
+      for (let i = 0; i < source.length; i += size) {
+        const got = reader.feed(source.slice(i, i + size))
+        text += got.text
+        marks.push(...got.marks)
+      }
+      const rest = reader.end()
+      expect({ text: text + rest.text, marks: [...marks, ...rest.marks] }).toEqual(whole)
+    }
+    const reader = new MarkReader()
+    expect(reader.feed('f(').text).toBe('f')
+    expect(reader.feed('x) 且 ([a](htt').text).toBe('(x) 且 ')
+    // It never closed: it is said as it was written.
+    expect(reader.end().text).toBe('([a](htt')
+  })
+
   it('hold nothing back that cannot become a mark', () => {
     const reader = new MarkReader()
     expect(reader.feed('one <').text).toBe('one ')

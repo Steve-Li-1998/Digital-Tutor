@@ -16,7 +16,7 @@ import { readReply } from './replies'
 import { newLine } from './store'
 import { opensPaused } from './paused'
 import { DEFAULT_SEARCH_RESULTS, fillLessonPrompt, fillTranslationPrompt } from './config'
-import { Lesson, lessonEntries } from './lesson'
+import { LESSON_AHEAD_MS, Lesson, lessonEntries } from './lesson'
 import { deleteLesson, listLessons, loadLesson } from './lessonStore'
 import { paced, type Listening, type Recognizer, type Synthesizer } from './speech'
 import { aliyunRecognizer, aliyunSynthesizer } from './speechAliyun'
@@ -817,6 +817,7 @@ function registerIpc(): void {
       },
       prompt: () => fillLessonPrompt(settings.get().lesson.prompt, contentLanguage()),
       limits: () => ({ during: settings.get().lesson.digestDuring ?? Infinity, atRest: settings.get().lesson.digestAtRest ?? Infinity }),
+      ahead: () => LESSON_AHEAD_MS,
     }
     const emit = (event: LessonEvent): void => {
       // Only while this lesson is the window's: one that is being left has nothing more to show.

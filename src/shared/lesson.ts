@@ -19,6 +19,8 @@
  * the turn to another page, and when the speaker is broken off, whichever comes first.
  */
 
+import { linkName } from './citations'
+
 /** A place on a page: both from 0 to 1, from the left and from the top. */
 export interface PointMark {
   kind: 'point'
@@ -76,7 +78,30 @@ export interface BoardPointMark {
   text?: string
 }
 
-export type Mark = PointMark | HighlightMark | BoardMark | ClearMark | BoardPointMark | PageMark | WaitMark
+/**
+ * A source on the web that what was just said rests on: written as a link alone in brackets,
+ * `([site](address))`, the way every reply cites (see shared/citations). It is not spoken; the transcript shows
+ * it where it stood.
+ */
+export interface CiteMark {
+  kind: 'cite'
+  /** What the link was called. May be empty. */
+  name: string
+  url: string
+}
+
+/**
+ * A link in what is said, `[name](address)`: only its name is spoken and shown, and the transcript makes of
+ * those words a link. The mark stands where the name begins.
+ */
+export interface LinkMark {
+  kind: 'link'
+  /** The words that are spoken for it. */
+  name: string
+  url: string
+}
+
+export type Mark = PointMark | HighlightMark | BoardMark | ClearMark | BoardPointMark | PageMark | WaitMark | CiteMark | LinkMark
 
 /** A mark and the place it stood at: the number of spoken characters before it. */
 export interface PlacedMark {
@@ -119,6 +144,19 @@ const CALL_BEGUN = new RegExp(String.raw`^<(?:｜(?:D(?:S(?:M(?:L(?:｜(?:[a-z_]
 const LONGEST_CALL = 4000
 /** What may still become such a tag with what comes next. */
 const OTHER_TAG_BEGUN = new RegExp(String.raw`^<(?:[A-Za-z_][\w-]*(?:${ATTRIBUTE})*(?:\s+(?:[\w-]+(?:\s*(?:=\s*(?:["“'‘][^"”'’]*)?)?)?)?)?\s*/?)?$`)
+
+/** A link as a citation holds it; an address may have brackets of its own, one pair deep. */
+const LINK = String.raw`\[[^\[\]\n]{0,200}\]\(\s*https?:\/\/(?:[^\s()]|\([^\s()]*\))+\s*\)`
+/** One link or several, alone in brackets, which may be those a Chinese text is typeset with. */
+const CITE = new RegExp(String.raw`^[(（]\s*${LINK}(?:\s*[、,，;；]?\s*${LINK})*\s*[)）]`)
+const CITE_LINK = /\[([^\[\]\n]*)\]\(\s*(https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\s*\)/g
+/** What may still become a citation with what comes next: an open bracket, and after it nothing that a citation could not hold. */
+const CITE_BEGUN = new RegExp(String.raw`^[(（]\s*(?:${LINK}\s*[、,，;；]?\s*)*(?:\[(?:[^\[\]\n]{0,200}(?:\](?:\((?:\s*(?:[^\s()]|\([^\s()]*\)?)*\s*\)?)?)?)?)?)?\s*$`)
+/** A link by itself, and what may still become one. */
+const PLAIN_LINK = /^\[([^\[\]\n]{0,200})\]\(\s*(https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\s*\)/
+const LINK_BEGUN = /^\[(?:[^\[\]\n]{0,200}(?:\](?:\((?:\s*(?:[^\s()]|\([^\s()]*\)?)*\s*)?)?)?)?$/
+/** A citation that has not closed after this much is none. */
+const LONGEST_CITE = 1500
 
 const attributes = (tag: string): Map<string, string> => new Map(Array.from(tag.matchAll(/([a-z]+)\s*=\s*"([^"]*)"/g), (m) => [m[1]!, m[2]!]))
 
@@ -186,6 +224,8 @@ export function writeMark(mark: Mark): string {
   if (mark.kind === 'wait') return '<wait/>'
   if (mark.kind === 'page') return `<page n="${mark.page}"/>`
   if (mark.kind === 'board-point') return `<point board="${mark.passage}"${mark.text ? ` text="${sealed(mark.text)}"` : ''}/>`
+  if (mark.kind === 'cite') return `([${mark.name}](${mark.url}))`
+  if (mark.kind === 'link') return `[${mark.name}](${mark.url})`
   if (mark.kind === 'highlight') return `<highlight page="${mark.page}" x="${short(mark.x)}" y="${short(mark.y)}" w="${short(mark.w)}" h="${short(mark.h)}"/>`
   return `<board>${mark.markdown}</board>`
 }
@@ -198,6 +238,12 @@ export function writeMark(mark: Mark): string {
 export class MarkReader {
   private held = ''
   private spoken = 0
+
+  /**
+   * `cites`: whether links are read as such: one alone in brackets taken out as a citation, any other spoken by
+   * its name. Not in what the reader wrote: that is theirs as it stands.
+   */
+  constructor(private readonly options: { cites: boolean } = { cites: true }) {}
 
   /** How many characters have been given out as spoken. */
   get length(): number {
@@ -219,13 +265,46 @@ export class MarkReader {
     let i = 0
     this.held = ''
     while (i < source.length) {
-      const open = source.indexOf('<', i)
-      if (open < 0) {
+      const found = (this.options.cites ? /[<(（[]/ : /</).exec(source.slice(i))
+      if (!found) {
         text += source.slice(i)
         break
       }
+      const open = i + found.index
       text += source.slice(i, open)
       const rest = source.slice(open)
+      if (found[0] === '[') {
+        const link = PLAIN_LINK.exec(rest)
+        if (link) {
+          const name = linkName(link[1]!, link[2]!)
+          marks.push({ at: this.spoken + text.length, mark: { kind: 'link', name, url: link[2]! } })
+          text += name
+          i = open + link[0].length
+          continue
+        }
+        if (!last && rest.length <= LONGEST_CITE && LINK_BEGUN.test(rest)) {
+          this.held = rest
+          break
+        }
+        text += '['
+        i = open + 1
+        continue
+      }
+      if (found[0] !== '<') {
+        const cite = CITE.exec(rest)
+        if (cite) {
+          for (const link of cite[0].matchAll(CITE_LINK)) marks.push({ at: this.spoken + text.length, mark: { kind: 'cite', name: link[1]!.trim(), url: link[2]! } })
+          i = open + cite[0].length
+          continue
+        }
+        if (!last && rest.length <= LONGEST_CITE && CITE_BEGUN.test(rest)) {
+          this.held = rest
+          break
+        }
+        text += found[0]
+        i = open + 1
+        continue
+      }
       const known = TAGS.find((t) => rest.startsWith(t))
       // The name has to end where it does: `<pointer` is not `<point`.
       const tag = known && (known === '<board>' || rest.length === known.length || /[\s/>]/.test(rest[known.length]!)) ? known : undefined
@@ -295,8 +374,8 @@ export class MarkReader {
 }
 
 /** A whole text at once. */
-export function readMarks(source: string): Spoken {
-  const reader = new MarkReader()
+export function readMarks(source: string, options?: { cites: boolean }): Spoken {
+  const reader = new MarkReader(options)
   const first = reader.feed(source)
   const rest = reader.end()
   return { text: first.text + rest.text, marks: [...first.marks, ...rest.marks] }

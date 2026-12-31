@@ -272,7 +272,11 @@ export function useLesson({ docKey, page, numPages, turn, onProblem }: { docKey:
       onMark: (sentence: LessonSentence, mark: Mark, next) => {
         const so = heard.current.get(sentence.line) ?? { done: '', marks: [] }
         heard.current.set(sentence.line, so)
-        so.marks = [...so.marks, { at: so.done.length, mark }]
+        // A citation or a link is shown where it stood in the sentence; every other mark is kept by the sentence it came with.
+        const written = mark.kind === 'cite' || mark.kind === 'link'
+        const within = written ? (sentence.marks.find((placed) => placed.mark === mark)?.at ?? 0) : 0
+        so.marks = [...so.marks, { at: so.done.length + within, mark }]
+        if (mark.kind === 'cite' || mark.kind === 'link') return
         if (mark.kind === 'board') {
           setBoard((current) => [...current, mark.markdown])
           const passage = ++boardCount.current

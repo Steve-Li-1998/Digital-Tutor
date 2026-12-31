@@ -29,6 +29,13 @@ import { roleOf } from './store'
  * - What the transcript and the board show is what was heard, worked out from the messages and those numbers.
  */
 
+/**
+ * How much sound a lesson makes ahead of what the reader hears, in milliseconds. What is made and then not
+ * heard, because the reader broke in, was paid for in vain; with too little made ahead, a service that is slow
+ * for a moment leaves a gap between two sentences.
+ */
+export const LESSON_AHEAD_MS = 30_000
+
 /** What a lesson is given by the session of its PDF. */
 export interface LessonHost {
   /** The model that teaches, as chosen now. */
@@ -37,6 +44,11 @@ export interface LessonHost {
   prompt(): string
   /** The sizes, in tokens, at which the conversation is replaced by a digest: while the lesson goes on, and when it rests. */
   limits(): { during: number; atRest: number }
+  /**
+   * How much sound, in milliseconds, is made ahead of what the reader hears. A sentence is made into sound only
+   * once less than this is waiting to be read, so that little is made in vain when the reader breaks in.
+   */
+  ahead(): number
   now(): Date
   /** How many pages the PDF has. */
   pages(): number
@@ -86,7 +98,7 @@ export function lessonEntries(lines: readonly LessonLine[]): LessonEntry[] {
       const text = spoken.text.slice(0, heard)
       if (text.trim() || marks.length) entries.push({ id: line.id, by: 'teacher', text, marks })
     } else if (roleOf(line) === 'user' && !line.meta.step) {
-      const said = readMarks(readerText(line))
+      const said = readMarks(readerText(line), { cites: false })
       const images = readerImages(line)
       if (said.text.trim() || images.length) entries.push({ id: line.id, by: 'reader', text: said.text, marks: said.marks, ...(images.length ? { images } : {}) })
     }
@@ -140,6 +152,8 @@ export class Lesson {
   private readonly placed = new Map<number, { line: string; at: number; length: number }>()
   private started = 0
   private done = 0
+  /** How long the sound of each sentence is that was given to the window and has not begun to be read, in milliseconds. */
+  private readonly unread = new Map<number, number>()
   /** How much of each reply was heard, for those not heard to their end. */
   private readonly heardOf = new Map<string, number>()
   /** How long each reply being read out is, in spoken characters. */
@@ -484,7 +498,7 @@ export class Lesson {
     reading.marks = reading.marks.filter((mark) => !mine.includes(mark))
     const marks = mine.map((mark) => ({ at: Math.min(Math.max(mark.at - sentence.at, 0), sentence.text.length), mark: mark.mark }))
     for (const { mark } of marks) {
-      if (mark.kind === 'board' || mark.kind === 'clear' || mark.kind === 'board-point' || mark.kind === 'wait') continue
+      if (mark.kind === 'board' || mark.kind === 'clear' || mark.kind === 'board-point' || mark.kind === 'wait' || mark.kind === 'cite' || mark.kind === 'link') continue
       const [first, lastPage] = this.lesson.pages ?? [mark.page, mark.page]
       this.lesson.pages = [Math.min(first, mark.page), Math.max(lastPage, mark.page)]
     }
@@ -493,6 +507,7 @@ export class Lesson {
     // Until a sentence of a reply is reported heard, nothing of the reply was.
     if (!this.heardOf.has(reading.line)) this.heardOf.set(reading.line, 0)
     this.voice = this.voice.then(async () => {
+      await this.room(signal)
       if (signal.aborted) return
       let pcm: Uint8Array = new Uint8Array()
       let rate = 16000
@@ -512,8 +527,37 @@ export class Lesson {
         }
       }
       if (signal.aborted) return
-      const times = characterTimes(sentence.text, pcm.byteLength ? durationOf({ pcm, rate }) : 0, words)
+      const lasts = pcm.byteLength ? durationOf({ pcm, rate }) : 0
+      this.unread.set(id, lasts)
+      const times = characterTimes(sentence.text, lasts, words)
       this.emit({ type: 'sentence', sentence: { id, line: reading.line, text: sentence.text, pcm, rate, times, marks } })
+    })
+  }
+
+  /**
+   * Resolves once the next sentence may be made into sound: when less sound than the host allows waits to be
+   * read. A sentence that is being read does not count, so there is always one made ahead of it.
+   */
+  private async room(signal: AbortSignal): Promise<void> {
+    const there = (): boolean => {
+      if (signal.aborted) return true
+      let ahead = 0
+      for (const [id, lasts] of this.unread) {
+        if (id <= this.started) this.unread.delete(id)
+        else ahead += lasts
+      }
+      return this.unread.size === 0 || ahead < this.host.ahead()
+    }
+    if (there()) return
+    await new Promise<void>((resolve) => {
+      const check = (): void => {
+        if (!there()) return
+        this.waiters.delete(check)
+        signal.removeEventListener('abort', check)
+        resolve()
+      }
+      this.waiters.add(check)
+      signal.addEventListener('abort', check)
     })
   }
 
@@ -617,6 +661,7 @@ export class Lesson {
       }
     }
     this.placed.clear()
+    this.unread.clear()
     this.started = this.done = this.sentences
   }
 

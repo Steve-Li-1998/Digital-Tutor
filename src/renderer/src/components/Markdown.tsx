@@ -11,7 +11,7 @@ import remarkMath from 'remark-math'
 import type { Source } from '../../../shared/types'
 import { PageLinkContext, pageOfLink } from '../pageLink'
 import { t } from '../i18n'
-import { siteName, urlKey } from '../../../shared/citations'
+import { pillLabel, urlKey } from '../../../shared/citations'
 import { normalizeMath, spacedDetails, splitUnfinishedMath, withoutUnfinishedLink } from '../markdown'
 import { remarkTags, VERBATIM, type MdNode } from '../htmlTags'
 
@@ -40,12 +40,6 @@ function remarkNoLoneNumber() {
   return (tree: MdNode): void => walk(tree)
 }
 
-/** The widest text a pill can have, in Latin letters. A source with a longer one goes by the name of its site. */
-const MAX_PILL = 24
-
-/** About how wide a text is, in Latin letters: a Chinese character takes the room of two. */
-const widthOf = (text: string): number => [...text].reduce((sum, c) => sum + (c.charCodeAt(0) > 0x2e7f ? 2 : 1), 0)
-
 const hoverText = (source: Source): string =>
   [...(source.title === source.url ? [] : [source.title]), source.url, ...(source.quotes ?? []).map((quote) => `“${quote}”`)].join('\n')
 
@@ -64,10 +58,7 @@ type SourceOf = (url: string) => Source | undefined
 function asPill(node: MdNode | undefined, sourceOf: SourceOf): MdNode | null {
   const source = node?.type === 'link' ? sourceOf(node.url ?? '') : undefined
   if (!node || !source || node.children?.length !== 1 || node.children[0].type !== 'text') return null
-  const written = (node.children[0].value ?? '').trim()
-  // An address says no more than the name of its site does.
-  const isAddress = /^(https?:\/\/|www\.)/.test(written) || /^[\w-]+(\.[\w-]+)+$/.test(written)
-  return pill(source, !written || isAddress || widthOf(written) > MAX_PILL ? siteName(source.url) : written)
+  return pill(source, pillLabel(node.children[0].value ?? '', source.url))
 }
 
 /**

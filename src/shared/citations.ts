@@ -15,6 +15,26 @@ export function urlKey(url: string): string {
   }
 }
 
+/** The widest text a pill can have, in Latin letters. A source with a longer one goes by the name of its site. */
+const MAX_PILL = 24
+
+/** About how wide a text is, in Latin letters: a Chinese character takes the room of two. */
+const widthOf = (text: string): number => [...text].reduce((sum, c) => sum + (c.charCodeAt(0) > 0x2e7f ? 2 : 1), 0)
+
+/** What the pill of a source says: what the link to it was called, or the name of its site where that says no more or is too long. */
+export function pillLabel(written: string, url: string): string {
+  const name = linkName(written, url)
+  return widthOf(name) > MAX_PILL ? siteName(url) : name
+}
+
+/** What a link is called: what it was written as, or the name of its site where that is nothing or an address. */
+export function linkName(written: string, url: string): string {
+  const name = written.trim()
+  // An address says no more than the name of its site does.
+  const isAddress = /^(https?:\/\/|www\.)/.test(name) || /^[\w-]+(\.[\w-]+)+$/.test(name)
+  return !name || isAddress ? siteName(url) : name
+}
+
 /**
  * A short name for the site a link goes to, for a citation label: the main part
  * of the host name, without `www.` and the ending. `https://www.bilibili.com/x`

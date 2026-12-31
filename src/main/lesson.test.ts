@@ -43,6 +43,8 @@ function setup(script: Array<(args: SendArgs) => Promise<unknown> | unknown>, li
   const times: string[][] = []
   const events: LessonEvent[] = []
   const tokens = { next: 100 }
+  /** How much sound is made ahead: all there is, unless a test says less. */
+  const ahead = { ms: Infinity }
   const client: Backend = {
     api: 'anthropic-messages',
     async send(args): Promise<Turn> {
@@ -61,6 +63,7 @@ function setup(script: Array<(args: SendArgs) => Promise<unknown> | unknown>, li
     model: () => ({ profile: 'p', model: 'm', effort: null, cache: { enabled: true, ttl: '5m' } }),
     prompt: () => 'SYSTEM',
     limits: () => limits,
+    ahead: () => ahead.ms,
     now: () => new Date('2026-12-28T10:00:00.000Z'),
     pages: () => 9,
     summaries: () => [{ page: 1, summary: 'Title.' }],
@@ -85,7 +88,7 @@ function setup(script: Array<(args: SendArgs) => Promise<unknown> | unknown>, li
       lesson.progress({ sentence: sentence.id, at: 'done' })
     }
   }
-  return { path, asked, times, events, host, client, synth, sentences, until, state, hearAll, tokens, emit: (e: LessonEvent) => void events.push(e) }
+  return { path, asked, times, events, host, client, synth, sentences, until, state, hearAll, tokens, ahead, emit: (e: LessonEvent) => void events.push(e) }
 }
 
 describe('a lesson', () => {
@@ -106,6 +109,33 @@ describe('a lesson', () => {
     const stored = loadLesson(s.path, lesson.id)!
     expect(stored.lines.map((l) => (l.raw as { role: string }).role)).toEqual(['user', 'assistant'])
     expect(stored.lines[1]!.meta).toMatchObject({ api_type: 'anthropic-messages', by: { profile: 'p', model: 'm' }, finish: 'stop' })
+  })
+
+  it('makes only so much sound ahead of what the reader hears', async () => {
+    // A character lasts 10 ms here: each sentence 40 ms, and no more than 50 ms are to wait.
+    const s = setup([() => reply(text('一二三。四五六。七八九。十百千。<wait/>'))])
+    s.ahead.ms = 50
+    const lesson = Lesson.begin(s.path, s.host, s.client, s.synth, s.emit, 3)
+    const settled = async (): Promise<number> => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return s.sentences().length
+    }
+    // Two wait to be read, 80 ms of sound: the third is not made.
+    expect(await settled()).toBe(2)
+    lesson.progress({ sentence: 1, at: 'started' })
+    expect(await settled()).toBe(3)
+    lesson.progress({ sentence: 1, at: 'done' })
+    expect(await settled()).toBe(3)
+    lesson.progress({ sentence: 2, at: 'started' })
+    expect(await settled()).toBe(4)
+    // The reader breaks in: what was not made is not made after all.
+    const again = setup([() => reply(text('一二三。四五六。七八九。十百千。<wait/>')), () => reply(text('好。<wait/>'))])
+    again.ahead.ms = 50
+    const broken = Lesson.begin(again.path, again.host, again.client, again.synth, again.emit, 3)
+    await again.until(() => again.sentences().length === 2)
+    await broken.say({ text: '等一下', page: 3 })
+    await again.until(() => again.state() === 'listening' && again.sentences().some((x) => x.text === '好。'))
+    expect(again.sentences().map((x) => x.text)).toEqual(['一二三。', '四五六。', '好。'])
   })
 
   it('looks at the next page only once the reader has nearly heard this one out', async () => {

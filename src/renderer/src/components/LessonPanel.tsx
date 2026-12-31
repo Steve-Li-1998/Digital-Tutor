@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
-import type { LessonEntry, LessonInfo } from '../../../shared/lesson'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import type { CiteMark, LessonEntry, LessonInfo, LinkMark } from '../../../shared/lesson'
+import { pillLabel } from '../../../shared/citations'
 import { t } from '../i18n'
 import type { LessonView } from '../useLesson'
 import { Icon } from './Icon'
@@ -187,7 +188,35 @@ function BoardAndTranscript({ board, entries, partial, live, shown, pointing, on
 
 /** What an entry says: of the reader's, the passages it quotes first, as in a question. */
 function Said({ entry }: { entry: LessonEntry }) {
-  if (entry.by !== 'reader') return <>{entry.text}</>
+  if (entry.by !== 'reader') {
+    // The sources it cited stand where they were written, as the pills an answer shows them as; of a link
+    // only the name was said, and those words are the link.
+    const linked = entry.marks.filter((placed) => (placed.mark.kind === 'cite' || placed.mark.kind === 'link') && placed.at <= entry.text.length).sort((a, b) => a.at - b.at)
+    if (!linked.length) return <>{entry.text}</>
+    const parts: ReactNode[] = []
+    let from = 0
+    linked.forEach((placed, i) => {
+      const mark = placed.mark as CiteMark | LinkMark
+      if (placed.at < from) return
+      parts.push(entry.text.slice(from, placed.at))
+      // As much of the name as was heard.
+      const to = mark.kind === 'link' ? Math.min(placed.at + mark.name.length, entry.text.length) : placed.at
+      if (mark.kind === 'cite' || to > placed.at) {
+        parts.push(
+          <a key={i} className={mark.kind === 'cite' ? 'cite' : undefined} href={mark.url} target="_blank" rel="noreferrer" title={mark.url}>
+            {mark.kind === 'cite' ? pillLabel(mark.name, mark.url) : entry.text.slice(placed.at, to)}
+          </a>,
+        )
+      }
+      from = to
+    })
+    return (
+      <>
+        {parts}
+        {entry.text.slice(from)}
+      </>
+    )
+  }
   const { items, body } = parseQuestion(entry.text)
   if (!items.length) return <>{entry.text}</>
   return (
