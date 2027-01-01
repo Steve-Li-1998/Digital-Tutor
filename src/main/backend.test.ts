@@ -43,6 +43,24 @@ describe('asking an API how many tokens a request holds', () => {
     expect(asked[1]).toMatchObject({ betas: ['thinking-binding-controls-2026-08-01'], thinking: { block_binding: { prefix_mismatch_behavior: 'drop_block' } } })
   })
 
+  it('counts without the thinking Anthropic refuses as stale, and gives up on any other refusal', async () => {
+    const asked: Array<Record<string, unknown>> = []
+    const refuse = (message: string) => async (body: Record<string, unknown>) => {
+      asked.push(body)
+      throw Object.assign(new Error(message), { status: 400 })
+    }
+    const dropping = async (body: Record<string, unknown>) => (asked.push(body), { input_tokens: 900 })
+    const stale = anthropicBackend({ messages: { countTokens: refuse('400 Invalid `signature` in `thinking` block. The block is bound to a different conversation.') }, beta: { messages: { countTokens: dropping } } } as unknown as Anthropic)
+    expect(await stale.count!(args())).toBe(900)
+    expect(asked).toHaveLength(2)
+    expect(asked[0]).not.toHaveProperty('betas')
+    expect(asked[1]).toMatchObject({ betas: ['thinking-binding-controls-2026-08-01'], thinking: { block_binding: { prefix_mismatch_behavior: 'drop_block' } } })
+    asked.length = 0
+    const other = anthropicBackend({ messages: { countTokens: refuse('400 something else') }, beta: { messages: { countTokens: dropping } } } as unknown as Anthropic)
+    expect(await other.count!(args())).toBeNull()
+    expect(asked).toHaveLength(1)
+  })
+
   it('asks the Responses API with what the model would read, and Chat Completions not at all', async () => {
     const asked: Array<Record<string, unknown>> = []
     const client = { baseURL: 'https://api.openai.com/v1', responses: { inputTokens: { count: async (body: Record<string, unknown>) => (asked.push(body), { input_tokens: 77 }) } } } as unknown as OpenAI

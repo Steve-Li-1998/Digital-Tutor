@@ -314,7 +314,11 @@ function requestBody(model: string, effort: Effort | null, cache: CacheSettings,
 /** With this the API leaves thinking blocks out that no longer match their conversation, instead of refusing the request. */
 const DROP_STALE = { ...REQUEST.thinking, block_binding: { prefix_mismatch_behavior: 'drop_block' as const } }
 
-/** How many tokens the request for a reply would send, as the API counts them. Nothing is written and nothing billed. */
+/**
+ * How many tokens the request for a reply would send, as the API counts them. Nothing is written and nothing billed.
+ * A request the API refuses for thinking that no longer matches its conversation (see `isStaleThinking`) is
+ * counted as it would be sent once the reader has agreed to leave that thinking out: without it.
+ */
 export async function countReply(
   client: Anthropic,
   model: string,
@@ -334,7 +338,10 @@ export async function countReply(
         { ...body, betas: [THINKING_BINDING_BETA], tools: tools as Anthropic.Beta.BetaToolUnion[], thinking: DROP_STALE, messages: body.messages as Anthropic.Beta.BetaMessageParam[] } as never,
         options,
       )
-    : await client.messages.countTokens(body as never, options)
+    : await client.messages.countTokens(body as never, options).catch((error: unknown) => {
+        if (!isStaleThinking(error) || signal.aborted) throw error
+        return countReply(client, model, effort, cache, cacheEnd, request, tools, true, signal).then((input_tokens) => ({ input_tokens }))
+      })
   return counted.input_tokens
 }
 
