@@ -292,10 +292,20 @@ function inputParts(parts: Part[]): InputContent[] {
   })
 }
 
-/** A search as it goes back: the list of pages it came across is only given out, not taken. */
+/**
+ * A step of a search that a provider made its own way: it says what `kind` it is, which the API as OpenAI has
+ * it does not know.
+ */
+const ownStep = (item: InputItem): boolean => (item as { type?: string }).type === 'web_search_call' && 'kind' in item
+
+/**
+ * A search as it goes back: the list of pages it came across is only given out, not taken. A step of a
+ * provider's own search stays whole: it goes back to that provider alone, which wants it as it came (see
+ * `responseBody`).
+ */
 function withoutSources(item: InputItem): InputItem {
   const search = item as { type?: string; action?: { sources?: unknown } | null }
-  if (search.type !== 'web_search_call' || search.action?.sources === undefined) return item
+  if (search.type !== 'web_search_call' || search.action?.sources === undefined || ownStep(item)) return item
   const { sources: _sources, ...action } = search.action
   return { ...item, action } as InputItem
 }
@@ -346,16 +356,18 @@ function responseBody(client: OpenAI, args: Pick<OpenAiArgs, 'model' | 'effort' 
   const provider = providerOf(client)
   const sent = toResponseInput(args.chain, args.model)
   const instructions = sent.instructions
-  const input = provider.input ? provider.input(sent.input) : sent.input
+  const taken = provider.ownSearchSteps ? sent.input : sent.input.filter((item) => !ownStep(item))
+  const input = provider.input ? provider.input(taken) : taken
+  const search = provider.search?.(args.model) ?? { type: 'web_search' }
   // OpenAI marks what its search found by itself. A provider whose search does not has the model told how.
-  const system = args.native?.search === true && provider.toldToCite ? [instructions, CITATIONS].filter(Boolean).join('\n\n') : instructions
+  const system = args.native?.search === true && provider.toldToCite && !search.marks ? [instructions, CITATIONS].filter(Boolean).join('\n\n') : instructions
   return {
     model: args.model,
     ...(provider.systemAsMessage ? { input: [...(system ? [{ role: 'developer' as const, content: system }] : []), ...input] } : { instructions: system, input }),
     tools: [
       ...args.tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown>, strict: false })),
-      // OpenAI's own search runs on its side and comes back as part of the reply.
-      ...(args.native?.search ? [{ type: 'web_search' as const }] : []),
+      // The API's own search runs on its side and comes back as part of the reply.
+      ...(args.native?.search ? [{ type: search.type } as { type: 'web_search' }] : []),
     ],
     // With an effort the model reasons: a summary of the reasoning is shown. Models that do not reason refuse the field.
     ...(args.effort ? { reasoning: { effort: args.effort, summary: 'auto' as const } } : {}),

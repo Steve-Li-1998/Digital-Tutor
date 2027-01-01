@@ -496,6 +496,30 @@ describe('the pages a search came across', () => {
     expect(old.status).toBe('in_progress')
   })
 
+  it('are made with the search a model of DeepSeek takes, whose own steps go back to DeepSeek alone', async () => {
+    // A step as DeepSeek's own search gave it (2027-01).
+    const step = { type: 'web_search_call', id: 'srvtoolu_ds_00_1', status: 'completed', kind: 'deep_search', action: { type: 'search', queries: ['q'], sources: [{ type: 'url', url: 'https://a.example/', title: 'A', snippet: 's' }] } }
+    const answer = { type: 'message', id: 'm', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'ANSWER', annotations: [{ type: 'url_citation', url: 'https://a.example/', title: 'A', start_index: 0, end_index: 6 }] }] }
+    const said = { id: 'a', parent: null, at: '', meta: { lane: 'branch' as const, page: 1, api_type: 'openai-responses' as const }, raw: { role: 'assistant', output: [step, answer] } }
+    const reply = readReply('openai-responses', said.raw)
+    expect(reply.web).toEqual([{ kind: 'search', detail: 'q' }])
+    expect(reply.sources).toEqual([{ url: 'https://a.example/', title: 'A' }])
+    const sent = async (baseURL: string, model: string) => {
+      let body: { instructions?: string; input: unknown[]; tools: Array<{ type: string }> } | undefined
+      const create = async (params: typeof body) => {
+        body = params
+        return (async function* () { yield { type: 'response.completed', response: done } })()
+      }
+      await streamResponse({ baseURL, responses: { create } } as unknown as OpenAI, args({ model, chain: [line({ role: 'system', content: 'SYSTEM' }), said] }) as never)
+      return { told: body!.instructions, steps: body!.input.filter((item) => (item as { type?: string }).type === 'web_search_call'), search: body!.tools.at(-1)!.type }
+    }
+    // As they came, the pages found with them.
+    expect(await sent('https://api.deepseek.com/v1', 'deepseek-flash')).toEqual({ told: 'SYSTEM', steps: [step], search: 'deepseek_web_search' })
+    expect(await sent('https://api.deepseek.com/v1', 'deepseek-v4-pro')).toEqual({ told: `SYSTEM\n\n${CITATIONS}`, steps: [step], search: 'web_search' })
+    expect(await sent('https://api.openai.com/v1', 'deepseek-flash')).toEqual({ told: 'SYSTEM', steps: [], search: 'web_search' })
+    expect(await sent('https://api.moonshot.cn/v1', 'm')).toEqual({ told: `SYSTEM\n\n${CITATIONS}`, steps: [], search: 'web_search' })
+  })
+
   it('stay in the file but are not sent back', () => {
     const action = { type: 'search', query: 'q', sources: [{ type: 'url', url: 'https://a.example/', title: 'A' }] }
     const raw = { role: 'assistant', output: [{ type: 'web_search_call', id: 'w', status: 'completed', action }] }

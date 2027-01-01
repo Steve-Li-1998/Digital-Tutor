@@ -7,6 +7,24 @@ import { sourcesIn } from './sources'
 const line = (id: string, raw: unknown, api?: StoreLine['meta']['api_type']): StoreLine =>
   ({ id, parent: null, at: '2026-12-14T00:00:00Z', meta: { lane: 'branch', page: 1, ...(api ? { api_type: api } : {}) }, raw }) as StoreLine
 
+describe('the sources of a search that counts their places in signs', () => {
+  it('are put where they belong after an emoji, which the string counts as two', () => {
+    // As DeepSeek's own search gave it (2027-01): the places end with the sentences, counted with an emoji as one.
+    const text = '🚗 One. 🤖 Two.'
+    const annotations = [
+      { type: 'url_citation', url: 'https://a.example/x', title: 'A', start_index: 0, end_index: 5 },
+      { type: 'url_citation', url: 'https://b.example/y', title: 'B', start_index: 7, end_index: 12 },
+    ]
+    const message = { type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations }] }
+    const step = { type: 'web_search_call', id: 's', status: 'completed', action: { type: 'search', queries: ['q'] } }
+    const own = readReply('openai-responses', { role: 'assistant', output: [{ ...step, kind: 'deep_search' }, message] }).text
+    expect(own).toBe('🚗 One ([a.example](https://a.example/x)). 🤖 Two ([b.example](https://b.example/y)).')
+    // OpenAI's own search has no such steps, and its places are taken as they are.
+    const plain = readReply('openai-responses', { role: 'assistant', output: [step, message] }).text
+    expect(plain).toBe('🚗 On ([a.example](https://a.example/x))e. 🤖 T ([b.example](https://b.example/y))wo.')
+  })
+})
+
 describe("the API's own web tools", () => {
   const message = {
     role: 'assistant',

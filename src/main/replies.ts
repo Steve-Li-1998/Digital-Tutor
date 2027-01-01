@@ -346,6 +346,9 @@ function readResponse(raw: unknown): Reply {
   const reply: Reply = { thinking: '', text: '', calls: [], refused: false, wantsTools: false, web: [], sources: [], trail: [], paused: false, cutOff: response.status === 'incomplete' && response.incomplete_details?.reason === 'max_output_tokens' }
   if (typeof response.model === 'string') reply.model = response.model
   const summaries: string[] = []
+  // A search of a provider's own making (its steps say what `kind` they are; DeepSeek's) counts the places of
+  // its sources in signs, where the string here counts some signs as two.
+  const bySigns = Array.isArray(response.output) && response.output.some((item) => item.type === 'web_search_call' && 'kind' in item)
   for (const item of Array.isArray(response.output) ? response.output : []) {
     if (item.type === 'reasoning') {
       // OpenAI gives a summary of the reasoning. Others (DeepSeek) give the reasoning itself, as the item's content.
@@ -359,7 +362,7 @@ function readResponse(raw: unknown): Reply {
       let said = ''
       for (const part of item.content ?? []) {
         if (part.type === 'output_text' && typeof part.text === 'string') {
-          said += cited(part.text, part.annotations)
+          said += cited(part.text, bySigns ? fromSigns(part.text, part.annotations) : part.annotations)
           for (const a of part.annotations ?? []) if (a.type === 'url_citation') found(reply, a.url, a.title)
         }
         else if (part.type === 'refusal') reply.refused = true
@@ -389,6 +392,19 @@ function readResponse(raw: unknown): Reply {
     reply.usage = openAiUsage(response.usage.input_tokens, response.usage.output_tokens, response.usage.input_tokens_details, response.usage)
   }
   return reply
+}
+
+/**
+ * Places counted in signs (an emoji is one), as places in the string, where a sign beyond the first 65536
+ * takes two.
+ */
+function fromSigns<T extends { start_index?: unknown; end_index?: unknown }>(text: string, annotations: T[] | undefined): T[] | undefined {
+  if (!annotations?.length) return annotations
+  // For every count of signs, where in the string that many signs end.
+  const ends: number[] = [0]
+  for (const sign of text) ends.push(ends[ends.length - 1] + sign.length)
+  const place = (index: unknown): unknown => (typeof index === 'number' ? ends[Math.max(0, Math.min(index, ends.length - 1))] : index)
+  return annotations.map((annotation) => ({ ...annotation, start_index: place(annotation.start_index), end_index: place(annotation.end_index) }))
 }
 
 /** Why Gemini gave no answer, when it was the content it would not write or read. */

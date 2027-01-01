@@ -18,6 +18,17 @@ export interface Provider {
   input?(items: InputItem[]): InputItem[]
   /** Its own search does not mark what it found: the model is told how to. */
   toldToCite?: boolean
+  /**
+   * The search of its own that a model is offered in place of OpenAI's `web_search`; nothing for a model that
+   * takes that one. `marks`: it says with the answer where each part comes from, as OpenAI's does, so the
+   * model is not told how to.
+   */
+  search?(model: string): { type: string; marks?: boolean } | undefined
+  /**
+   * It takes back the steps of a search of its own making as they came. Such a step says what `kind` it is,
+   * which the API as OpenAI has it does not know: nobody else is sent one.
+   */
+  ownSearchSteps?: boolean
   /** The system prompt leads the conversation as a message, in place of `instructions`. */
   systemAsMessage?: boolean
   /** It takes no settings for its cache. */
