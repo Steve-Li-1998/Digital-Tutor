@@ -5,6 +5,9 @@ import type { ToolDefinition } from './claude'
 import { CITATIONS } from './config'
 import { t } from './i18n'
 import { CHATGPT_API, planProblem } from './chatgpt'
+import { providerOf } from './providers'
+import type { InputItem } from './providers/openai-responses'
+import { onPlan } from './providers/chatgpt/openai-responses'
 
 // Adapter between the stored conversation and OpenAI's two APIs: Chat Completions, which most other
 // providers speak too, and Responses. Messages the app writes itself (pages, questions, tool results) are
@@ -28,18 +31,13 @@ export function makeOpenAI(profile: { urlMode: 'base' | 'full'; url: string }, a
   return new OpenAI(options)
 }
 
-/** The clients whose requests are counted against a ChatGPT plan. What the API takes there differs in places. */
-const onPlan = new WeakSet<OpenAI>()
-
 /**
  * Builds a client for a profile that is signed in to ChatGPT. `token` gives the token for each request, renewed
  * when it has to be. Requests go to OpenAI itself whatever the environment says, and are not repeated by the
  * SDK: one the plan refuses is refused again.
  */
 export function makeChatGpt(token: () => Promise<string>, fetcher?: typeof fetch): OpenAI {
-  const client = new OpenAI({ apiKey: token, baseURL: CHATGPT_API, organization: null, project: null, maxRetries: 0, ...(fetcher ? { fetch: fetcher } : {}) })
-  onPlan.add(client)
-  return client
+  return onPlan(new OpenAI({ apiKey: token, baseURL: CHATGPT_API, organization: null, project: null, maxRetries: 0, ...(fetcher ? { fetch: fetcher } : {}) }))
 }
 
 /** The models a ChatGPT plan offers. The list has a shape of its own, and holds models that are not for choosing. */
@@ -284,7 +282,6 @@ export async function streamChat(client: OpenAI, args: OpenAiArgs): Promise<{ ra
 
 // ---- Responses ----
 
-type InputItem = OpenAI.Responses.ResponseInputItem
 type InputContent = OpenAI.Responses.ResponseInputContent
 
 function inputParts(parts: Part[]): InputContent[] {
@@ -301,15 +298,6 @@ function withoutSources(item: InputItem): InputItem {
   if (search.type !== 'web_search_call' || search.action?.sources === undefined) return item
   const { sources: _sources, ...action } = search.action
   return { ...item, action } as InputItem
-}
-
-/** Whether requests go to OpenAI itself. Told by the address, not by the name of a model. */
-function isOpenAi(client: OpenAI): boolean {
-  try {
-    return /(^|\.)openai\.com$/.test(new URL(client.baseURL).hostname)
-  } catch {
-    return false
-  }
 }
 
 /** Endpoints that refused to be asked which pages a search came across. */
@@ -355,15 +343,15 @@ export function toResponseInput(chain: StoreLine[], model: string): { instructio
 
 /** What a request to the Responses API holds that the model reads. A count of its tokens is asked for with the same. */
 function responseBody(client: OpenAI, args: Pick<OpenAiArgs, 'model' | 'effort' | 'chain' | 'tools' | 'native'>) {
-  const { instructions, input } = toResponseInput(args.chain, args.model)
-  // OpenAI marks what its search found by itself. Others that offer the same search may not (Kimi): the model is told how.
-  const toldToCite = args.native?.search === true && !isOpenAi(client)
-  const system = toldToCite ? [instructions, CITATIONS].filter(Boolean).join('\n\n') : instructions
+  const provider = providerOf(client)
+  const sent = toResponseInput(args.chain, args.model)
+  const instructions = sent.instructions
+  const input = provider.input ? provider.input(sent.input) : sent.input
+  // OpenAI marks what its search found by itself. A provider whose search does not has the model told how.
+  const system = args.native?.search === true && provider.toldToCite ? [instructions, CITATIONS].filter(Boolean).join('\n\n') : instructions
   return {
     model: args.model,
-    // On a ChatGPT plan the system prompt leads the conversation as a message: there are models that never
-    // read `instructions` from the cache, and with every page sent again that is most of what a request costs.
-    ...(onPlan.has(client) ? { input: [...(system ? [{ role: 'developer' as const, content: system }] : []), ...input] } : { instructions: system, input }),
+    ...(provider.systemAsMessage ? { input: [...(system ? [{ role: 'developer' as const, content: system }] : []), ...input] } : { instructions: system, input }),
     tools: [
       ...args.tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown>, strict: false })),
       // OpenAI's own search runs on its side and comes back as part of the reply.
@@ -383,21 +371,20 @@ export async function countResponse(client: OpenAI, args: Omit<OpenAiArgs, 'onDe
 
 /** Streams one reply through the Responses API and resolves with the response as it came back. */
 export async function streamResponse(client: OpenAI, args: OpenAiArgs): Promise<{ raw: unknown; reply: Reply }> {
+  const headers = providerOf(client).headers?.(args.session)
   const create = (searchSources: boolean) => client.responses.create(
     {
       ...responseBody(client, args),
       stream: true,
       // Nothing is kept on OpenAI's side: the conversation lives in the context file and is sent each time.
       store: false,
-      // A ChatGPT plan refuses these settings: its cache has no choices.
-      ...(onPlan.has(client) ? {} : responseCacheOptions(args.cache)),
+      ...(providerOf(client).noCacheOptions ? {} : responseCacheOptions(args.cache)),
       // The reasoning itself comes back sealed so that it can be handed to the model again.
       ...(args.effort || searchSources
         ? { include: [...(args.effort ? ['reasoning.encrypted_content' as const] : []), ...(searchSources ? ['web_search_call.action.sources' as const] : [])] }
         : {}),
     },
-    // A ChatGPT plan keeps its cache by the session a request names, and finds nothing for one that names none.
-    { signal: args.signal, ...(onPlan.has(client) && args.session ? { headers: { 'session-id': args.session } } : {}) },
+    { signal: args.signal, ...(headers ? { headers } : {}) },
   )
   // The pages a search came across are asked for, to tell the links that come from it. Not every endpoint
   // that speaks this API knows the question: one that refuses the request is asked again without it.

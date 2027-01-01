@@ -470,7 +470,30 @@ describe('the pages a search came across', () => {
     }
     expect(await told('https://api.moonshot.cn/v1')).toBe(`SYSTEM\n\n${CITATIONS}`)
     expect(await told('https://api.openai.com/v1')).toBe('SYSTEM')
+    // Whoever is not OpenAI, known by name or not.
+    expect(await told('https://api.example.com/v1')).toBe(`SYSTEM\n\n${CITATIONS}`)
     expect(await told('https://api.moonshot.cn/v1', { native: { search: false, fetch: false } })).toBe('SYSTEM')
+  })
+
+  it('keep a message that was broken off as it came, and send it to Kimi alone as a complete one', async () => {
+    const seen: Array<{ input: unknown[] }> = []
+    const create = async (body: { input: unknown[] }) => (async function* () {
+      seen.push(body)
+      yield { type: 'response.output_item.added', item: { type: 'message', id: 'm', role: 'assistant', status: 'in_progress', content: [] } }
+      yield { type: 'response.output_text.delta', delta: 'HALF' }
+      throw new Error('cut')
+    })()
+    const failed = (await streamResponse({ responses: { create } } as unknown as OpenAI, args() as never).catch((error: unknown) => error)) as { partial: { output: unknown[] } }
+    const old = { type: 'message', id: 'm', role: 'assistant', status: 'in_progress', content: [{ type: 'output_text', text: 'HALF', annotations: [] }] }
+    expect(failed.partial.output).toEqual([old])
+    const cut = { ...old, id: 'n', status: 'incomplete' }
+    const line = { id: 'a', parent: null, at: '', meta: { lane: 'branch' as const, page: 1, api_type: 'openai-responses' as const }, raw: { role: 'assistant', output: [old, cut] } }
+    for (const baseURL of ['https://api.openai.com/v1', 'https://api.moonshot.cn/v1', 'https://api.moonshot.ai/v1', 'https://notmoonshot.ai/v1'])
+      await streamResponse({ baseURL, responses: { create } } as unknown as OpenAI, args({ chain: [line] }) as never).catch(() => null)
+    expect(seen.slice(1).map((body) => (body.input as Array<{ status: string }>).map((item) => item.status))).toEqual([
+      ['in_progress', 'incomplete'], ['completed', 'completed'], ['completed', 'completed'], ['in_progress', 'incomplete'],
+    ])
+    expect(old.status).toBe('in_progress')
   })
 
   it('stay in the file but are not sent back', () => {
